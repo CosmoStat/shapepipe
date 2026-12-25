@@ -1090,10 +1090,11 @@ def fit_scenes(
     )
     sig_floor = on_device(sig_floor_val, np.float32)
 
+    psf_tag = f"p{psf_k.shape[0]}" if psf_k.ndim == 3 else f"{psf_k.shape[0]}"
     if chunk == 1:
         me_key = f"model_err_{dev.platform}_{n_bands}_{stamp_s}"
         fit_key = (
-            f"fit_{dev.platform}_{psf_k.shape[0]}_{n_bands}"
+            f"fit_{dev.platform}_{psf_tag}_{n_bands}"
             f"_{stamp_s}_{x0.shape[1]}"
         )
         fits = []
@@ -1121,7 +1122,7 @@ def fit_scenes(
         room = room_for(chunk)
         me_key = f"model_err_bat_{dev.platform}_{n_bands}_{stamp_s}_{room}"
         fit_key = (
-            f"fit_bat_{dev.platform}_{psf_k.shape[0]}_{n_bands}"
+            f"fit_bat_{dev.platform}_{psf_tag}_{n_bands}"
             f"_{stamp_s}_{x0.shape[1]}_{chunk}"
         )
         fits = []

@@ -257,3 +257,165 @@ def test_grid_averages_accepted_models(tmp_path):
     assert pf.moments(mean)[:2] == pytest.approx((0.04, 0.06), abs=5e-3)
     with pytest.raises(ValueError, match="no accepted PSF"):
         pf.tile_filtered(image, image + 1, w, ccds[1:])
+
+
+def _moffat_stamp(size, fwhm=3.6, beta=2.5):
+    obj = galsim.Moffat(beta=beta, fwhm=fwhm)
+    img = obj.drawImage(nx=size, ny=size, scale=1.0, method="sb").array
+    return (img / img.sum()).astype(np.float64)
+
+
+def test_solve_coadd_exposure_weights_recovers_swarp_weights():
+    w_tile = _make_wcs()
+    ny, nx = 400, 400
+    # Three exposures covering overlapping sub-rectangles with unequal weights
+    # that intentionally disagree with 1/FSCALE^2.
+    rects = [
+        ("exp0", (0, 260, 0, 400), 0.05, 0.50),
+        ("exp1", (140, 400, 0, 400), 0.15, 0.80),
+        ("exp2", (0, 400, 180, 400), 0.08, 0.40),
+    ]
+    tile_wt = np.zeros((ny, nx), dtype=np.float32)
+    ccds = []
+    for exp, (x0, x1, y0, y1), wt, fsc in rects:
+        tile_wt[y0:y1, x0:x1] += wt
+        w_c = w_tile.deepcopy()
+        w_c.wcs.crpix = [w_tile.wcs.crpix[0] - x0, w_tile.wcs.crpix[1] - y0]
+        ccds.append(
+            dict(
+                exp=exp,
+                ccd=0,
+                wcs=w_c,
+                shape=(y1 - y0, x1 - x0),
+                psf_path="",
+                fscale=fsc,
+            )
+        )
+    # Add 5% cosmic-ray / bad-pixel weight drops to verify median robustness.
+    rng = np.random.default_rng(11)
+    tile_wt[rng.random((ny, nx)) < 0.05] *= 0.2
+
+    solved, info = pf.solve_coadd_exposure_weights(w_tile, tile_wt, ccds, n_grid=64)
+    assert info["rank"] == 3
+    assert info["rel_resid"] < 0.01
+    for exp, _, wt, _ in rects:
+        assert solved[exp] == pytest.approx(wt, rel=0.01)
+
+    # Weightless fallback uses 1 / FSCALE.
+    fb, fb_info = pf.solve_coadd_exposure_weights(w_tile, None, ccds)
+    assert fb_info["n_regions"] == 0
+    assert fb["exp0"] / fb["exp1"] == pytest.approx(0.80 / 0.50, rel=1e-6)
+
+
+def test_solve_coadd_exposure_weights_excludes_ccd_edges_and_outliers():
+    w_tile = _make_wcs()
+    ny, nx = 400, 400
+    # exp0 covers the whole tile; exp1 covers the left half (x < 200); exp2 covers
+    # the bottom half (y < 200). On the strip x in [185, 200) inside exp1's CCD
+    # border, exp1 is still present in tile_wt; excluding near_edge points avoids
+    # mislabeling that strip as {exp0} or {exp0, exp2}.
+    rects = [
+        ("exp0", (0, 400, 0, 400), 0.10),
+        ("exp1", (0, 200, 0, 400), 0.25),
+        ("exp2", (0, 400, 0, 200), 0.07),
+    ]
+    tile_wt = np.zeros((ny, nx), dtype=np.float32)
+    ccds = []
+    for exp, (x0, x1, y0, y1), wt in rects:
+        tile_wt[y0:y1, x0:x1] += wt
+        w_c = w_tile.deepcopy()
+        w_c.wcs.crpix = [w_tile.wcs.crpix[0] - x0, w_tile.wcs.crpix[1] - y0]
+        ccds.append(
+            dict(
+                exp=exp,
+                ccd=0,
+                wcs=w_c,
+                shape=(y1 - y0, x1 - x0),
+                psf_path="",
+                fscale=1.0,
+            )
+        )
+    # Add a 4th exposure that only overlaps exp0 in the top-right corner, with a
+    # corrupted weight pocket covering a sub-region to exercise Cauchy IRLS.
+    w_c3 = w_tile.deepcopy()
+    w_c3.wcs.crpix = [w_tile.wcs.crpix[0] - 260, w_tile.wcs.crpix[1] - 260]
+    ccds.append(
+        dict(exp="exp3", ccd=0, wcs=w_c3, shape=(140, 140), psf_path="", fscale=1.0)
+    )
+    tile_wt[260:400, 260:400] += 0.18
+    # Corrupt a small corner where exp1+exp2+exp0 overlap (does not match additive sum)
+    tile_wt[20:60, 20:60] *= 0.4
+
+    solved, info = pf.solve_coadd_exposure_weights(w_tile, tile_wt, ccds, n_grid=80)
+    assert info["rank"] == 4
+    assert info["rel_resid"] < 0.01
+    for exp, _, wt in rects:
+        assert solved[exp] == pytest.approx(wt, rel=0.01)
+    assert solved["exp3"] == pytest.approx(0.18, rel=0.01)
+
+
+def test_coadd_r_psfs_weights_wing_and_medoid(tmp_path):
+    from shapepipe.modules.ngmix_package.exposures import WING_SIZE, with_wing
+
+    w_tile = _make_wcs()
+    ny, nx = 400, 400
+    # Exposure 0: sharp Moffat split into two CCDs with a 20-px vertical gap
+    # right down the middle of the tile (x=190..210) so a naive mean/median
+    # position of objects straddling the gap would land inside the gap.
+    # Exposure 1: broad Moffat covering the whole tile.
+    p_sharp = _moffat_stamp(51, fwhm=2.8, beta=2.5)
+    p_broad = _moffat_stamp(51, fwhm=5.2, beta=2.5)
+    f_sharp = tmp_path / "sharp.psf"
+    f_broad = tmp_path / "broad.psf"
+    _write_psf(f_sharp, p_sharp[None], polnaxis=0, poldeg=0)
+    _write_psf(f_broad, p_broad[None], polnaxis=0, poldeg=0)
+
+    w0_l = w_tile.deepcopy()
+    w0_r = w_tile.deepcopy()
+    w0_r.wcs.crpix = [w_tile.wcs.crpix[0] - 210.0, w_tile.wcs.crpix[1]]
+
+    tile_wt = np.full((ny, nx), 1.0, dtype=np.float32)  # exp1 weight = 1.0
+    tile_wt[:, :190] += 3.0                              # exp0 weight = 3.0
+    tile_wt[:, 210:] += 3.0
+    ccds = [
+        dict(exp="exp0", ccd=0, wcs=w0_l, shape=(ny, 190), psf_path=str(f_sharp), fscale=1.0),
+        dict(exp="exp0", ccd=1, wcs=w0_r, shape=(ny, 190), psf_path=str(f_sharp), fscale=1.0),
+        dict(exp="exp1", ccd=0, wcs=w_tile, shape=(ny, nx), psf_path=str(f_broad), fscale=1.0),
+    ]
+
+    # Symmetric objects on left & right of the gap inside one 1x1 cell, plus
+    # objects inside the gap (exp1 only).
+    x_pix = np.array([100.0, 300.0, 120.0, 280.0, 200.0, 200.0])
+    y_pix = np.array([200.0, 200.0, 200.0, 200.0, 150.0, 250.0])
+    res = pf.coadd_r_psfs(
+        w_tile, (ny, nx), tile_wt, ccds, x_pix, y_pix, size=41, n_cell=1, wing=True
+    )
+    assert res is not None
+    assert res["n_groups"] == 2  # {exp0, exp1} and {exp1}
+
+    # Exact reference from with_wing(101)
+    w_sharp = with_wing(p_sharp[None], None, WING_SIZE)[0]
+    w_broad = with_wing(p_broad[None], None, WING_SIZE)[0]
+    c = WING_SIZE // 2
+    yy, xx = np.mgrid[-20:21, -20:21]
+    in41 = np.hypot(xx, yy) < 20.5
+
+    ref_both = 0.75 * w_sharp[c - 20 : c + 21, c - 20 : c + 21] + 0.25 * w_broad[c - 20 : c + 21, c - 20 : c + 21]
+    ref_both = np.where(in41, ref_both, 0.0)
+    ref_fin_both = float(ref_both.sum())
+    ref_both /= ref_fin_both
+
+    ref_gap = np.where(in41, w_broad[c - 20 : c + 21, c - 20 : c + 21], 0.0)
+    ref_fin_gap = float(ref_gap.sum())
+    ref_gap /= ref_fin_gap
+
+    g_both = res["index"][0]
+    g_gap = res["index"][4]
+    assert g_both != g_gap
+    assert np.all(res["index"][:4] == g_both)
+    assert np.all(res["index"][4:] == g_gap)
+    np.testing.assert_allclose(res["psf"][g_both], ref_both, atol=2e-4)
+    np.testing.assert_allclose(res["psf"][g_gap], ref_gap, atol=2e-4)
+    assert res["wing_scale"][g_both] == pytest.approx(1.0 / ref_fin_both, rel=5e-4)
+    assert res["wing_scale"][g_gap] == pytest.approx(1.0 / ref_fin_gap, rel=5e-4)
+    assert res["wing_scale"][g_gap] > res["wing_scale"][g_both] > 1.005

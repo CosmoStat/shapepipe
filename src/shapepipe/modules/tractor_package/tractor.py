@@ -325,10 +325,11 @@ def fit_tile_arrays(
     if sig_floor is None or sig_floor <= 0.0:
         band_sig_med = []
         for bi in range(n_bands):
-            fwhms = [
-                tile.psf_fwhm_pix(psf[ci, bi])
-                for ci in range(psf.shape[0])
-            ]
+            if psf.ndim == 4:
+                stamps_b = psf[:, bi]
+            else:
+                stamps_b = psf[np.unique(cells[:, bi])]
+            fwhms = [tile.psf_fwhm_pix(p) for p in stamps_b]
             fwhms = [f for f in fwhms if np.isfinite(f) and f > 0.0]
             if fwhms:
                 band_sig_med.append(float(np.median(fwhms)) / 2.35482005)
@@ -667,6 +668,28 @@ def prepare_hsc(
     return pkl
 
 
+def save_r_psf(path: str | Path, r_psf: dict[str, Any]) -> Path:
+    """Write a tile's exposure-summed r coadd PSF bundle to an ``.npz`` file."""
+    out = Path(path)
+    np.savez(
+        out,
+        psf=np.asarray(r_psf["psf"], dtype=np.float32),
+        index=np.asarray(r_psf["index"], dtype=np.int32),
+        wing_scale=np.asarray(r_psf["wing_scale"], dtype=np.float32),
+    )
+    return out
+
+
+def load_r_psf(path: str | Path) -> dict[str, np.ndarray]:
+    """Load a tile's exposure-summed r coadd PSF bundle written by :func:`save_r_psf`."""
+    with np.load(path, allow_pickle=False) as data:
+        return {
+            "psf": np.asarray(data["psf"], dtype=np.float32),
+            "index": np.asarray(data["index"], dtype=np.int32),
+            "wing_scale": np.asarray(data["wing_scale"], dtype=np.float32),
+        }
+
+
 class TractorPhotometry:
     """Multi-band forward-model Tractor photometry stage for one UNIONS tile.
 
@@ -739,6 +762,8 @@ class TractorPhotometry:
         preloaded: dict[str, tuple[np.ndarray, np.ndarray | None, fits.Header]] | None = None,
         prepared: dict[str, str | Path] | None = None,
         unfitted_map: str | Path | None = None,
+        r_psf: dict[str, Any] | None = None,
+        r_psf_path: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -760,6 +785,8 @@ class TractorPhotometry:
         self.preloaded = dict(preloaded) if preloaded else {}
         self.prepared = prepared or {}
         self.unfitted_map = unfitted_map
+        self.r_psf = r_psf
+        self.r_psf_path = None if not r_psf_path else Path(r_psf_path)
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -851,6 +878,12 @@ class TractorPhotometry:
             (height, width), x_pix, y_pix, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
         )
 
+        r_psf = (
+            self.r_psf
+            if self.r_psf is not None
+            else (load_r_psf(self.r_psf_path) if self.r_psf_path is not None else None)
+        )
+
         def _build_psf_for_band(b, img_c, iv_c, inf):
             if psf_override is not None and b in psf_override:
                 psf_b = np.asarray(psf_override[b], dtype=np.float32)
@@ -859,6 +892,23 @@ class TractorPhotometry:
                 )
                 inf["psf_source"] = "override"
                 inf["psf_wing_corr"] = 1.0
+            elif b == "r" and r_psf is not None:
+                psf_b = np.asarray(r_psf["psf"], dtype=np.float32)
+                fw = np.array(
+                    [tile.psf_fwhm_pix(p) * pix_scale for p in psf_b]
+                )
+                idx_r = np.asarray(r_psf["index"], dtype=np.int32)
+                ws_r = np.asarray(r_psf["wing_scale"], dtype=np.float32)
+                inf["psf_source"] = "exposure_psf"
+                inf["psf_groups"] = int(len(psf_b))
+                inf["psf_wing_corr"] = 1.0
+                inf["psf_wing_factor_med"] = (
+                    float(np.median(ws_r[idx_r])) if len(idx_r) else 1.0
+                )
+                if np.any(stars):
+                    inf["psf_flux_scatter"] = tile.psf_star_scatter(
+                        img_c, iv_c, x_pix[stars], y_pix[stars], psf_b, idx_r[stars]
+                    )
             elif not np.any(stars):
                 psf_b = np.zeros((tile.PSF_CELLS**2, NPSF, NPSF), np.float32)
                 fw = np.array([np.nan])
@@ -1007,7 +1057,33 @@ class TractorPhotometry:
                     for _ in bands_loaded
                 ]
 
-        psf_stack = np.stack(psfs, axis=1)
+        r_used_exp = (
+            "r" in bands_loaded
+            and band_info["r"].get("psf_source") == "exposure_psf"
+        )
+        cell10 = tile.cell_index(x_pix, y_pix, (height, width))
+        if r_used_exp:
+            total_c = sum(len(p) for p in psfs)
+            c_pad = 256
+            while c_pad < total_c:
+                c_pad *= 2
+            p_side = psfs[0].shape[-1]
+            psf_stack = np.empty((c_pad, p_side, p_side), dtype=np.float32)
+            cells = np.empty((n_cat, len(bands_loaded)), dtype=np.int32)
+            idx_r = np.asarray(r_psf["index"], dtype=np.int32)
+            offset = 0
+            for bi, (bn, pb) in enumerate(zip(bands_loaded, psfs)):
+                nc = len(pb)
+                psf_stack[offset : offset + nc] = pb
+                cells[:, bi] = offset + (idx_r if bn == "r" else cell10)
+                offset += nc
+            if offset < c_pad:
+                psf_stack[offset:] = psf_stack[0]
+            r_wing_scale = np.asarray(r_psf["wing_scale"], dtype=np.float32)[idx_r]
+        else:
+            psf_stack = np.stack(psfs, axis=1)
+            cells = cell10
+            r_wing_scale = None
         del psfs
 
         # A star whose core the r coadd has lost is known by its wings alone. Where
@@ -1050,7 +1126,10 @@ class TractorPhotometry:
         )
         if self.unfitted_map:
             inside &= flag_positions([str(self.unfitted_map)], ra, dec, w_log=self.w_log) == 0
-        no_psf = psf_override is None and (not np.any(stars) or not keep)
+        no_psf = psf_override is None and (
+            not keep
+            or any(band_info[b].get("psf_source") == "none" for b in bands_loaded)
+        )
         if no_psf:
             # No star gives the tile a PSF: its objects stay unfitted.
             inside[:] = False
@@ -1061,9 +1140,6 @@ class TractorPhotometry:
                 rng.choice(targets, size=self.max_targets, replace=False)
             )
 
-        cells = tile.cell_index(
-            x_pix, y_pix, (height, width)
-        )
         noise_corr = np.array(
             [float(band_info[b]["noise_corr"]) for b in bands_loaded],
             dtype=np.float32,
@@ -1092,6 +1168,22 @@ class TractorPhotometry:
             pix_scale=pix_scale,
         )
         fit_sec = time.perf_counter() - t_fit
+
+        if r_wing_scale is not None and "r" in bands_loaded:
+            ri = bands_loaded.index("r")
+            for key in (
+                "flux",
+                "ferr",
+                "ferr_tot",
+                "ferr_iso",
+                "psf_flux",
+                "psf_ferr",
+                "gaap",
+                "gaap_err",
+                "sw",
+                "sw_err",
+            ):
+                raw_fit[key][:, ri] *= r_wing_scale
 
         # The fit's errors are those of the pixels' noise. Add what the PSF
         # leaves in the tile's stars; the apertures behind the colours feel it

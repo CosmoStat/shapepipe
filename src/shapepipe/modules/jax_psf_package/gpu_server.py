@@ -95,6 +95,7 @@ def _dispatch_request(req: dict) -> dict:
             sp_run=req.get("sp_run"),
             prepared=req.get("prepared"),
             unfitted_map=req.get("unfitted_map"),
+            r_psf_path=req.get("r_psf_path"),
         )
         return inst.process()
     raise ValueError(f"Unknown jax gpu_server op: {op!r}")

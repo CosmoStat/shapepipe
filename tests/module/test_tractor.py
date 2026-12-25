@@ -2348,3 +2348,143 @@ print(f"FLUX={out['flux'][0, 0]:.6f}")
         fluxes.append(line)
     assert len(set(fluxes)) == 1
     assert any(p.name.endswith("-cache") for p in cache_dir.iterdir())
+
+
+def test_pooled_3d_psf_matches_4d_on_cpu_and_batched():
+    """Pooled 3D psf (C_pool, P, P) with 2D cells (N, B) matches 4D (C, B, P, P)
+    with 1D cells across both single-scene CPU and batched GPU code paths."""
+    rng = np.random.default_rng(55)
+    stamp_s = 32
+    fft_n = jax_backend.fft_size(stamp_s)
+    psfs_b0 = np.stack([_gaussian_psf(21, 1.6), _gaussian_psf(21, 2.0)])
+    psfs_b1 = np.stack([_gaussian_psf(21, 1.8), _gaussian_psf(21, 2.8)])
+    psf_4d = np.stack([psfs_b0, psfs_b1], axis=1)  # (2, 2, 21, 21)
+    psf_3d = np.concatenate([psfs_b0, psfs_b1, psfs_b0[:1]], axis=0)  # (5, 21, 21) padded
+
+    pk_4d = jax_backend.precompute_psf_k(psf_4d, fft_n)
+    pk_3d = jax_backend.precompute_psf_k(psf_3d, fft_n)
+
+    th = np.array([[[0.1, -0.1, np.log(2.0), 1.4, 0.1, -0.05]]], dtype=np.float32)
+    fl = np.array([[500.0, 900.0]], dtype=np.float32)
+    x0 = np.array([[16.0], [16.0]], dtype=np.float32)
+    y0 = np.array([[16.0], [16.0]], dtype=np.float32)
+    s0 = _render_scene(th[0], fl, [16.0], [16.0], pk_4d[0], stamp_s)
+    s1 = _render_scene(th[0], fl, [16.0], [16.0], pk_4d[1], stamp_s)
+    data = np.stack([s0, s1], axis=0) + rng.normal(0.0, 0.3, (2, 2, stamp_s, stamp_s)).astype(np.float32)
+    ivar = np.full_like(data, 1.0 / 0.09)
+    th0 = np.repeat(np.array([[[0.0, 0.0, np.log(1.8), 1.2, 0.0, 0.0]]], np.float32), 2, axis=0)
+    active = np.ones((2, 1), dtype=bool)
+    point = np.zeros((2, 1), dtype=bool)
+    pidx_1d = np.array([0, 1], dtype=np.int32)
+    pidx_2d = np.array([[0, 2], [1, 3]], dtype=np.int32)
+
+    for chunk in (1, 8):
+        out4 = jax_backend.fit_scenes(
+            data, ivar, pk_4d, pidx_1d, x0, y0, th0, point, active, n_iter=12, chunk=chunk
+        )
+        out3 = jax_backend.fit_scenes(
+            data, ivar, pk_3d, pidx_2d, x0, y0, th0, point, active, n_iter=12, chunk=chunk
+        )
+        np.testing.assert_allclose(out3["flux"], out4["flux"], rtol=1e-5, atol=1e-4)
+        np.testing.assert_allclose(out3["sw_flux"], out4["sw_flux"], rtol=1e-5, atol=1e-4)
+        np.testing.assert_allclose(out3["gaap"], out4["gaap"], rtol=1e-5, atol=1e-4)
+
+
+def test_tractor_exposure_r_psf_seeing_jump_and_wing_scale(tmp_path):
+    """Exposure-summed r PSF with with_wing removes seeing-jump flux steps,
+    recovers full winged flux with ZPCORR_r=1.0, and round-trips through r_psf_path."""
+    pytest.importorskip("pyarrow")
+    import pyarrow.parquet as pq
+    from shapepipe.modules.ngmix_package.exposures import WING_SIZE, with_wing
+    from shapepipe.modules.tractor_package.tractor import save_r_psf
+
+    ny, nx = 400, 400
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crpix = [200.0, 200.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-PIX_SCALE, 0.0], [0.0, PIX_SCALE]]) / 3600.0
+    hdr = wcs.to_header()
+
+    # Build two Moffat PSFs with realistic extended power-law wings (101x101).
+    def moffat_winged(fwhm):
+        yy, xx = np.mgrid[-25:26, -25:26].astype(np.float64)
+        alpha = fwhm / (2.0 * np.sqrt(2.0 ** (1.0 / 2.5) - 1.0))
+        p51 = (1.0 + (xx * xx + yy * yy) / (alpha * alpha)) ** -2.5
+        p51 /= p51.sum()
+        w101 = with_wing(p51[None], None, WING_SIZE)[0]
+        c = WING_SIZE // 2
+        core = w101[c - 20 : c + 21, c - 20 : c + 21].copy()
+        yc, xc = np.mgrid[-20:21, -20:21]
+        core[np.hypot(xc, yc) >= 20.5] = 0.0
+        f_in = float(core.sum())
+        return w101, (core / f_in).astype(np.float32), np.float32(1.0 / f_in)
+
+    w_sharp, p_sharp, ws_sharp = moffat_winged(2.8)
+    w_broad, p_broad, ws_broad = moffat_winged(5.2)
+    assert ws_broad > 1.01
+    assert ws_broad > ws_sharp > 1.002
+
+    # Place 6 isolated stars on the sharp half (x < 200) and 6 on the broad half (x >= 200)
+    # with identical true flux = 20000 ADU (well inside linear regime < SATURATED['r']
+    # and inside select_stars's 18.0 < MAG_AUTO < 20.5 window so psf_star_scatter runs).
+    true_adu = 20000.0
+    xs = np.array([75, 115, 155, 75, 115, 155, 245, 285, 325, 245, 285, 325], dtype=np.float64)
+    ys = np.array([100, 100, 100, 300, 300, 300, 100, 100, 100, 300, 300, 300], dtype=np.float64)
+    grp = (xs >= 200.0).astype(np.int32)
+    img_r = np.zeros((ny, nx), dtype=np.float32)
+    h101 = WING_SIZE // 2
+    for xi, yi, gi in zip(xs, ys, grp):
+        ix, iy = int(xi), int(yi)
+        stamp = w_sharp if gi == 0 else w_broad
+        img_r[iy - h101 : iy + h101 + 1, ix - h101 : ix + h101 + 1] += true_adu * stamp
+    rng = np.random.default_rng(7)
+    img_r += rng.normal(0.0, 0.05, (ny, nx)).astype(np.float32)
+    wt_r = np.full((ny, nx), 400.0, dtype=np.float32)
+
+    fits.PrimaryHDU(data=img_r, header=hdr).writeto(tmp_path / "CFIS.123.456.r.fits")
+    fits.PrimaryHDU(data=wt_r, header=hdr).writeto(tmp_path / "CFIS.123.456.r.weight.fits")
+
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+    det_path = tmp_path / "det.npz"
+    np.savez(
+        det_path,
+        XWIN_WORLD=ra,
+        YWIN_WORLD=dec,
+        MAG_AUTO=np.full(len(xs), 19.2),
+        FLUX_RADIUS=np.where(grp == 0, 1.5, 2.7),
+        FLAGS=np.zeros(len(xs), dtype=np.int32),
+        STAR_FLAG=np.ones(len(xs), dtype=bool),
+    )
+
+    r_psf = {
+        "psf": np.stack([p_sharp, p_broad], axis=0),
+        "index": grp,
+        "wing_scale": np.array([ws_sharp, ws_broad], dtype=np.float32),
+    }
+    out_mem = tmp_path / "phot_mem.parquet"
+    meta_mem = TractorPhotometry(
+        det_path, "123.456", [tmp_path], out_mem, bands=("r",), backend="cpu", r_psf=r_psf
+    ).process()
+    assert meta_mem["band_info"]["r"]["psf_source"] == "exposure_psf"
+    assert meta_mem["ZPCORR_r"] == 1.0
+    assert meta_mem["band_info"]["r"]["psf_wing_factor_med"] > 1.002
+    assert meta_mem["band_info"]["r"]["psf_flux_scatter"] < 0.01
+
+    r_psf_file = save_r_psf(tmp_path / "r_psf.npz", r_psf)
+    out_file = tmp_path / "phot_file.parquet"
+    TractorPhotometry(
+        det_path, "123.456", [tmp_path], out_file, bands=("r",), backend="cpu", r_psf_path=r_psf_file
+    ).process()
+
+    t_mem = pq.read_table(out_mem)
+    t_file = pq.read_table(out_file)
+    sw_mem = t_mem["FLUX_SW_r"].to_numpy()
+    sw_file = t_file["FLUX_SW_r"].to_numpy()
+    np.testing.assert_allclose(sw_mem, sw_file, rtol=1e-6)
+
+    true_ujy = true_adu * 10.0 ** (-0.4 * (BAND_ZP["r"] - 23.9))
+    # Both halves recover true full-wing flux within 1% and agree across the jump.
+    np.testing.assert_allclose(np.median(sw_mem[grp == 0]) / true_ujy, 1.0, atol=0.01)
+    np.testing.assert_allclose(np.median(sw_mem[grp == 1]) / true_ujy, 1.0, atol=0.01)
+    assert abs(np.median(sw_mem[grp == 0]) - np.median(sw_mem[grp == 1])) / true_ujy < 0.008

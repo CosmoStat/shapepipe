@@ -20,10 +20,13 @@ from concurrent.futures import ThreadPoolExecutor
 import galsim
 import numpy as np
 from astropy.io import fits
+from astropy.wcs.wcs import InvalidCoordinateError
 from scipy import ndimage
 from scipy.fft import irfft2, next_fast_len, rfft2
+from scipy.optimize import nnls
 
 from shapepipe.modules.detection_package.epochs import ccd_candidate_mask
+from shapepipe.modules.ngmix_package.exposures import WING_SIZE, with_wing
 from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_psfex
 from shapepipe.utilities import threads
 
@@ -54,6 +57,7 @@ def collect_ccds(headers_path, exp_ids, psf_dirs, pattern):
                         wcs=h["WCS"],
                         psf_path=path,
                         shape=(int(hd["NAXIS2"]), int(hd["NAXIS1"])),
+                        fscale=float(hd.get("FSCALE", 1.0)),
                     )
                 )
     finally:
@@ -82,13 +86,9 @@ def jacobians_batch(wcs, x, y, origin=0, h=1.0):
     return out
 
 
-def to_tile_grid(stamp, j_ccd, j_tile, size):
-    """Resample a centred CCD-pixel stamp onto a centred tile-pixel grid.
-
-    A tile-pixel offset d_t maps to the CCD-pixel offset
-    inv(j_ccd) @ j_tile @ d_t; the stamp is sampled there (cubic spline)
-    and renormalised to unit sum.
-    """
+def _to_tile_grid_flux(stamp, j_ccd, j_tile, size):
+    """Resample a centred CCD-pixel stamp onto a centred tile-pixel grid,
+    preserving flux per unit sky area through ``|det(inv(j_ccd) @ j_tile)|``."""
     a = np.linalg.solve(j_ccd, j_tile)          # tile offsets -> CCD offsets
     c_out = (size - 1) / 2.0
     c_in = (np.array(stamp.shape) - 1) / 2.0
@@ -97,6 +97,17 @@ def to_tile_grid(stamp, j_ccd, j_tile, size):
     dc = np.tensordot(a, dt, axes=(1, 0))       # (x, y) CCD offsets
     coords = np.stack([dc[1] + c_in[0], dc[0] + c_in[1]])
     out = ndimage.map_coordinates(stamp, coords, order=3, mode="constant")
+    return out * abs(np.linalg.det(a))
+
+
+def to_tile_grid(stamp, j_ccd, j_tile, size):
+    """Resample a centred CCD-pixel stamp onto a centred tile-pixel grid.
+
+    A tile-pixel offset d_t maps to the CCD-pixel offset
+    inv(j_ccd) @ j_tile @ d_t; the stamp is sampled there (cubic spline)
+    and renormalised to unit sum.
+    """
+    out = _to_tile_grid_flux(stamp, j_ccd, j_tile, size)
     return out / out.sum()
 
 
@@ -360,3 +371,427 @@ def tile_filtered(image, weight, wcs, ccds, **gates):
     mean = grid["psf"][covered].mean(axis=0)
     mean /= mean.sum()
     return psf_filtered(image, weight, grid), mean
+
+
+def _ccd_bounds(c, ccd_size):
+    """Return ``(xlo, xhi, ylo, yhi)`` bounds in 0-based CCD pixels."""
+    if ccd_size is not None:
+        return (
+            float(ccd_size[0]),
+            float(ccd_size[1]),
+            float(ccd_size[2]),
+            float(ccd_size[3]),
+        )
+    cny, cnx = c["shape"]
+    return 0.0, float(cnx - 1), 0.0, float(cny - 1)
+
+
+def solve_coadd_exposure_weights(
+    tile_wcs,
+    tile_weight,
+    ccds,
+    ccd_size=None,
+    n_grid=128,
+):
+    """Recover each exposure's additive SWarp coadd weight from ``tile_weight``.
+
+    Samples positive coadd weights on an ``n_grid x n_grid`` lattice, groups
+    points by their unique covering-exposure subset, and solves weighted
+    non-negative least squares ``sum_{e in m} w_e = median(W_coadd | m)`` with
+    a weak ridge toward ``1 / FSCALE`` to split collinear footprints. Falls
+    back to ``1 / FSCALE`` when ``tile_weight`` is ``None`` or empty.
+
+    Returns
+    -------
+    tuple of (dict, dict)
+        ``(weights_by_exp, info)`` mapping each exposure id to a positive
+        weight and summarizing rank and relative median residual.
+    """
+    exps = list(dict.fromkeys(c["exp"] for c in ccds))
+    exp_idx = {e: i for i, e in enumerate(exps)}
+    n_exp = len(exps)
+    if n_exp == 0:
+        return {}, dict(n_regions=0, rank=0, n_exp=0, rel_resid=float("nan"))
+
+    fscales_by_exp = [[] for _ in range(n_exp)]
+    for c in ccds:
+        fs = float(c.get("fscale", 1.0))
+        if np.isfinite(fs) and fs > 0.0:
+            fscales_by_exp[exp_idx[c["exp"]]].append(fs)
+    fscales = np.array(
+        [float(np.median(v)) if v else 1.0 for v in fscales_by_exp],
+        dtype=np.float64,
+    )
+    fallback = 1.0 / np.maximum(fscales, 1e-6)
+    if tile_weight is None:
+        return (
+            {e: float(w) for e, w in zip(exps, fallback)},
+            dict(n_regions=0, rank=0, n_exp=n_exp, rel_resid=float("nan")),
+        )
+
+    ny, nx = tile_weight.shape
+    mx = min(100.0, 0.05 * nx)
+    my = min(100.0, 0.05 * ny)
+    gx = np.linspace(mx, max(mx, nx - 1.0 - mx), min(n_grid, max(16, nx // 2)))
+    gy = np.linspace(my, max(my, ny - 1.0 - my), min(n_grid, max(16, ny // 2)))
+    X, Y = [a.ravel() for a in np.meshgrid(gx, gy)]
+    ix, iy = np.rint(X).astype(int), np.rint(Y).astype(int)
+    w_pix = np.asarray(tile_weight[iy, ix], dtype=np.float64)
+    pos = np.isfinite(w_pix) & (w_pix > 0.0)
+    if not np.any(pos):
+        return (
+            {e: float(w) for e, w in zip(exps, fallback)},
+            dict(n_regions=0, rank=0, n_exp=n_exp, rel_resid=float("nan")),
+        )
+    X, Y, w_pix = X[pos], Y[pos], w_pix[pos]
+    ra, dec = tile_wcs.all_pix2world(X, Y, 0)
+    trig = (np.radians(ra), np.sin(np.radians(dec)), np.cos(np.radians(dec)))
+
+    cov = np.zeros((len(X), n_exp), dtype=np.bool_)
+    near_edge = np.zeros(len(X), dtype=np.bool_)
+    for c in ccds:
+        ei = exp_idx[c["exp"]]
+        xlo, xhi, ylo, yhi = _ccd_bounds(c, ccd_size)
+        pad = min(5.0, 0.02 * min(xhi - xlo, yhi - ylo))
+        near = np.flatnonzero(
+            ccd_candidate_mask(c["wcs"], ra, dec, [xlo, xhi, ylo, yhi], _trig=trig)
+        )
+        if len(near) == 0:
+            continue
+        try:
+            px, py = c["wcs"].all_world2pix(ra[near], dec[near], 0, quiet=True)
+        except InvalidCoordinateError:
+            continue
+        inside_in = (
+            (px >= xlo + pad)
+            & (px <= xhi - pad)
+            & (py >= ylo + pad)
+            & (py <= yhi - pad)
+        )
+        inside_out = (
+            (px >= xlo - pad)
+            & (px <= xhi + pad)
+            & (py >= ylo - pad)
+            & (py <= yhi + pad)
+        )
+        if inside_in.any():
+            cov[near[inside_in], ei] = True
+        edge = inside_out & (~inside_in)
+        if edge.any():
+            near_edge[near[edge]] = True
+
+    keep_pts = ~near_edge
+    if np.any(keep_pts):
+        cov = cov[keep_pts]
+        w_pix = w_pix[keep_pts]
+
+    packed = np.packbits(cov, axis=1)
+    _, first, inv, cnts = np.unique(
+        packed, axis=0, return_index=True, return_inverse=True, return_counts=True
+    )
+    order = np.argsort(inv, kind="mergesort")
+    starts = np.cumsum(np.concatenate(([0], cnts)))
+    nonzero_mask = np.any(cov[first], axis=1)
+    min_cnt = 10 if np.any(nonzero_mask & (cnts >= 10)) else 1
+
+    rows_a, rows_y, rows_wt = [], [], []
+    for g, (f_idx, cnt) in enumerate(zip(first, cnts)):
+        if not nonzero_mask[g] or cnt < min_cnt:
+            continue
+        med_w = float(np.median(w_pix[order[starts[g] : starts[g + 1]]]))
+        if not np.isfinite(med_w) or med_w <= 0.0:
+            continue
+        rows_a.append(cov[f_idx].astype(np.float64))
+        rows_y.append(med_w)
+        rows_wt.append(np.sqrt(float(cnt)))
+
+    if not rows_a:
+        return (
+            {e: float(w) for e, w in zip(exps, fallback)},
+            dict(n_regions=0, rank=0, n_exp=n_exp, rel_resid=float("nan")),
+        )
+
+    a_mat = np.asarray(rows_a, dtype=np.float64)
+    y_vec = np.asarray(rows_y, dtype=np.float64)
+    sw = np.asarray(rows_wt, dtype=np.float64)
+    avg_w1 = float(np.median(y_vec / np.maximum(a_mat.sum(axis=1), 1.0)))
+    prior = fallback * (avg_w1 / np.mean(fallback))
+    lam = 1e-3 * float(np.median(sw))
+    rw = sw
+    for _ in range(4):
+        a_aug = np.vstack([a_mat * rw[:, None], lam * np.eye(n_exp)])
+        y_aug = np.concatenate([y_vec * rw, lam * prior])
+        w_sol, _ = nnls(a_aug, y_aug)
+        rel = np.abs(a_mat @ w_sol - y_vec) / np.maximum(y_vec, 1e-30)
+        rw = sw / np.sqrt(1.0 + (rel / 0.02) ** 2)
+    w_sol = np.where(w_sol > 1e-6 * avg_w1, w_sol, prior)
+    pred = a_mat @ w_sol
+    rel_resid = float(np.median(np.abs(pred - y_vec) / np.maximum(y_vec, 1e-30)))
+    return (
+        {e: float(w) for e, w in zip(exps, w_sol)},
+        dict(
+            n_regions=len(rows_a),
+            rank=int(np.linalg.matrix_rank(a_mat)),
+            n_exp=n_exp,
+            rel_resid=rel_resid,
+        ),
+    )
+
+
+def coadd_r_psfs(
+    tile_wcs,
+    tile_shape,
+    tile_weight,
+    ccds,
+    x_pix,
+    y_pix,
+    *,
+    ccd_size=None,
+    size=41,
+    n_cell=10,
+    max_groups=480,
+    wing=True,
+):
+    """Build the r-band coadd PSF at every object's place from exposure models.
+
+    Objects are grouped by ``(covering_exposures, spatial_cell)`` so no group
+    straddles an exposure seeing jump or CCD gap. Each group is evaluated at
+    its medoid object (guaranteed to lie on every covering exposure's CCD),
+    each covering CCD's fitted model is extended with
+    :func:`~shapepipe.modules.ngmix_package.exposures.with_wing` so photometry
+    and shapes share one PSF, resampled onto the tile grid preserving flux per
+    unit sky area, and summed with the additive coadd weights from
+    :func:`solve_coadd_exposure_weights`.
+
+    Parameters
+    ----------
+    tile_wcs : astropy.wcs.WCS
+        The tile's WCS.
+    tile_shape : tuple of (int, int)
+        ``(ny, nx)`` of the tile image.
+    tile_weight : numpy.ndarray or None
+        Coadd weight map for recovering SWarp exposure weights.
+    ccds : list of dict
+        Exposure CCD metadata from :func:`collect_ccds`.
+    x_pix, y_pix : numpy.ndarray
+        0-indexed tile pixel positions of all catalogue objects.
+    ccd_size : sequence of 4 numbers, optional
+        Active CCD bounds ``[xlo, xhi, ylo, yhi]`` matching ``epochs``.
+    size : int, optional
+        Odd PSF stamp side [pixels], default ``41``.
+    n_cell : int, optional
+        Spatial cells per side within each exposure subset, default ``10``
+        (coarsened to ``5`` if a deep overlap exceeds ``max_groups``).
+    max_groups : int, optional
+        Target ceiling on PSF groups so pooled Tractor PSFs stay in one XLA
+        bucket, default ``480``.
+    wing : bool, optional
+        Extend each exposure PSF with ``with_wing`` and record per-group
+        ``wing_scale = 1 / f_in`` normalizing the ``size x size`` core to the
+        full ``WING_SIZE x WING_SIZE`` winged PSF, default ``True``.
+
+    Returns
+    -------
+    dict or None
+        ``psf`` ``(C, size, size)`` float32 unit-sum stamps inside
+        ``r < size // 2 + 0.5``, ``index`` ``(N,)`` int32 group per object,
+        ``wing_scale`` ``(C,)`` float32 full-wing normalization per group,
+        ``weights``, ``solve_info``, ``n_used_ccds``, ``n_groups``, ``n_cell``.
+        Returns ``None`` if ``ccds`` or ``x_pix`` is empty or no model covers
+        any object.
+    """
+    x_arr = np.asarray(x_pix, dtype=np.float64)
+    y_arr = np.asarray(y_pix, dtype=np.float64)
+    n_obj = len(x_arr)
+    if n_obj == 0 or not ccds:
+        return None
+
+    exps = list(dict.fromkeys(c["exp"] for c in ccds))
+    exp_idx = {e: i for i, e in enumerate(exps)}
+    n_exp = len(exps)
+    weights_by_exp, solve_info = solve_coadd_exposure_weights(
+        tile_wcs, tile_weight, ccds, ccd_size=ccd_size
+    )
+
+    finite = np.isfinite(x_arr) & np.isfinite(y_arr)
+    ra = np.full(n_obj, np.nan, dtype=np.float64)
+    dec = np.full(n_obj, np.nan, dtype=np.float64)
+    if np.any(finite):
+        ra[finite], dec[finite] = tile_wcs.all_pix2world(
+            x_arr[finite], y_arr[finite], 0
+        )
+    fin_idx = np.flatnonzero(finite)
+    ra_f, dec_f = ra[fin_idx], dec[fin_idx]
+    trig = (
+        np.radians(ra_f),
+        np.sin(np.radians(dec_f)),
+        np.cos(np.radians(dec_f)),
+    )
+
+    cov = np.zeros((n_obj, n_exp), dtype=np.bool_)
+    ccd_of = np.full((n_obj, n_exp), -1, dtype=np.int32)
+    for ci, c in enumerate(ccds):
+        if len(fin_idx) == 0:
+            break
+        ei = exp_idx[c["exp"]]
+        xlo, xhi, ylo, yhi = _ccd_bounds(c, ccd_size)
+        near_f = np.flatnonzero(
+            ccd_candidate_mask(
+                c["wcs"], ra_f, dec_f, [xlo, xhi, ylo, yhi], _trig=trig
+            )
+        )
+        if len(near_f) == 0:
+            continue
+        try:
+            px, py = c["wcs"].all_world2pix(
+                ra_f[near_f], dec_f[near_f], 0, quiet=True
+            )
+        except InvalidCoordinateError:
+            continue
+        on = (px > xlo) & (px < xhi) & (py > ylo) & (py < yhi)
+        if on.any():
+            hit = fin_idx[near_f[on]]
+            cov[hit, ei] = True
+            ccd_of[hit, ei] = ci
+
+    ny, nx = tile_shape
+    packed_cov = np.packbits(cov, axis=1)
+
+    def _group(nc):
+        cx = np.where(
+            finite,
+            np.clip((np.nan_to_num(x_arr) / nx * nc).astype(np.int32), 0, nc - 1),
+            0,
+        )
+        cy = np.where(
+            finite,
+            np.clip((np.nan_to_num(y_arr) / ny * nc).astype(np.int32), 0, nc - 1),
+            0,
+        )
+        cell = (cy * nc + cx).astype(np.uint16)
+        key = np.hstack([packed_cov, cell.view(np.uint8).reshape(n_obj, 2)])
+        _, inv_g, cnt_g = np.unique(
+            key, axis=0, return_inverse=True, return_counts=True
+        )
+        return inv_g, cnt_g
+
+    n_cell_used = int(n_cell)
+    inv, cnts = _group(n_cell_used)
+    if len(cnts) > max_groups and n_cell_used > 5:
+        n_cell_used = 5
+        inv, cnts = _group(n_cell_used)
+    n_eval = len(cnts)
+
+    # Medoid object per group: guaranteed to lie on every covering CCD of its
+    # exposure subset (never lands inside a CCD gap on non-convex regions).
+    order = np.argsort(inv, kind="mergesort")
+    starts = np.cumsum(np.concatenate(([0], cnts)))
+    medoids = np.empty(n_eval, dtype=np.int64)
+    for g in range(n_eval):
+        members = order[starts[g] : starts[g + 1]]
+        fm = members[finite[members]]
+        if len(fm) == 0:
+            medoids[g] = members[0]
+        elif len(fm) == 1:
+            medoids[g] = fm[0]
+        else:
+            mx = float(np.median(x_arr[fm]))
+            my = float(np.median(y_arr[fm]))
+            medoids[g] = fm[np.argmin((x_arr[fm] - mx) ** 2 + (y_arr[fm] - my) ** 2)]
+
+    eval_x = x_arr[medoids]
+    eval_y = y_arr[medoids]
+    eval_ra = ra[medoids]
+    eval_dec = dec[medoids]
+    eval_ccd = ccd_of[medoids]
+    eval_fin = finite[medoids]
+
+    jt_all = np.zeros((n_eval, 2, 2), dtype=np.float64)
+    if np.any(eval_fin):
+        jt_all[eval_fin] = jacobians_batch(
+            tile_wcs, eval_x[eval_fin], eval_y[eval_fin]
+        )
+
+    psf_acc = np.zeros((n_eval, size, size), dtype=np.float64)
+    wgt_sum = np.zeros(n_eval, dtype=np.float64)
+    n_used_ccds = 0
+    for ci, c in enumerate(ccds):
+        ei = exp_idx[c["exp"]]
+        g_idx = np.flatnonzero((eval_ccd[:, ei] == ci) & eval_fin)
+        if len(g_idx) == 0:
+            continue
+        try:
+            cx, cy = c["wcs"].all_world2pix(
+                eval_ra[g_idx], eval_dec[g_idx], 0, quiet=True
+            )
+        except InvalidCoordinateError:
+            continue
+        # Every CCD whose photons are in the coadd enters the coadd PSF.
+        stamps = evaluate_psfex(
+            c["psf_path"],
+            np.column_stack([cx + 1.0, cy + 1.0]),
+            star_thresh=1,
+            chi2_thresh=np.inf,
+            reserve_verdict=False,
+        )
+        if not isinstance(stamps, np.ndarray):
+            continue
+        n_used_ccds += 1
+        if wing:
+            stamps = with_wing(stamps, None, WING_SIZE)
+            # Crop with margin around size x size before spline resampling;
+            # unit-sum normalization over WING_SIZE x WING_SIZE is preserved.
+            crop = min(stamps.shape[-1], size + 20)
+            if crop % 2 == 0:
+                crop = min(stamps.shape[-1], crop + 1)
+            pad = (stamps.shape[-1] - crop) // 2
+            if pad > 0:
+                stamps = stamps[:, pad:-pad, pad:-pad]
+        else:
+            stamps = stamps / np.maximum(
+                stamps.sum(axis=(1, 2), keepdims=True), 1e-30
+            )
+        jc_all = jacobians_batch(c["wcs"], cx, cy)
+        wt = float(weights_by_exp[c["exp"]])
+        for k, g in enumerate(g_idx):
+            p_tile = _to_tile_grid_flux(stamps[k], jc_all[k], jt_all[g], size)
+            psf_acc[g] += wt * p_tile
+            wgt_sum[g] += wt
+
+    ok = wgt_sum > 0.0
+    if not np.any(ok):
+        return None
+    psf_acc[ok] /= wgt_sum[ok, None, None]
+    if (~ok).any():
+        psf_acc[~ok] = psf_acc[ok].mean(axis=0)
+
+    half = size // 2
+    yy, xx = np.mgrid[-half : half + 1, -half : half + 1]
+    rr = np.hypot(xx, yy)
+    psf_acc[:, rr >= half + 0.5] = 0.0
+
+    f_in = psf_acc.sum(axis=(1, 2))
+    good_f = np.isfinite(f_in) & (f_in > 0.0)
+    if not np.any(good_f):
+        return None
+    if (~good_f).any():
+        mean_p = psf_acc[good_f].mean(axis=0)
+        psf_acc[~good_f] = mean_p
+        f_in[~good_f] = float(mean_p.sum())
+
+    psf_norm = (psf_acc / f_in[:, None, None]).astype(np.float32)
+    wing_scale = (
+        (1.0 / f_in).astype(np.float32)
+        if wing
+        else np.ones(n_eval, dtype=np.float32)
+    )
+    return dict(
+        psf=psf_norm,
+        index=inv.astype(np.int32),
+        wing_scale=wing_scale,
+        weights=weights_by_exp,
+        solve_info=solve_info,
+        n_used_ccds=n_used_ccds,
+        n_groups=n_eval,
+        n_cell=n_cell_used,
+    )
