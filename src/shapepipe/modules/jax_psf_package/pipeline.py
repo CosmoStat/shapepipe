@@ -19,22 +19,23 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 if os.environ.get("SP_NGMIX_SERVER") or not threads.jax_gpu_visible():
     os.environ.setdefault("JAX_PLATFORMS", "cpu")
 
+import jax
+import jax.numpy as jnp
 import numpy as np
 from astropy.io import fits
 
-from shapepipe.modules.jax_psf_package import cpu_kernels as ck
 from shapepipe.modules.jax_psf_package.chromatic import (
     REF_BLN_MEAN_PSF_STAR,
     REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
     ChromaticConfig,
+    resolve_exposure_chromatic,
 )
 from shapepipe.modules.jax_psf_package.colour_term import (
     GAIA_STAR_COLOUR_TABLE,
     gaia_star_spectral_moments,
     load_exposure_gaia_colours,
 )
-from shapepipe.modules.jax_psf_package.cpu_kernels import N_CCDS_FULL
 from shapepipe.modules.jax_psf_package.data import (
     EmptyExposureError,
     ExposureData,
@@ -57,6 +58,11 @@ from shapepipe.modules.jax_psf_package.pixel_field import (
     prepare_stage2_inputs,
     without_leftover_sky,
 )
+from shapepipe.modules.jax_psf_package.render import (
+    N_CCDS_FULL,
+    model_basis_derivatives,
+    render_stage2_with_mats,
+)
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     GALAXY_REFERENCE_FLUX_SLOT,
     GALAXY_SLOT,
@@ -68,6 +74,8 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
+
+jax.config.update("jax_enable_x64", True)
 
 # Exact MegaCam native CCD polynomial standardization matching R.ccd_coordinates
 MEGACAM_POLZERO1: float = R.XC
@@ -193,11 +201,7 @@ def _build_ccd_meta(
 
 
 def jax_nonaffine_star_fields(
-    exp: ExposureData,
-    cfg: Rung2NonAffineConfig,
-    star_colour_table: str = "",
-    *,
-    backend: str = "auto",
+    exp: ExposureData, cfg: Rung2NonAffineConfig, star_colour_table: str = ""
 ) -> Dict[int, dict]:
     """Fit standalone zero-PSFEx non-affine 40-CCD PSF + Stage-2 GP grids for all 40 CCDs.
 
@@ -208,8 +212,6 @@ def jax_nonaffine_star_fields(
       - ``sampling``, ``lanczos_a``, ``n_train``, ``chi2``, ``meta``, ``seconds``.
     """
     t0 = time.time()
-    use_cpu = ck.use_cpu_backend(backend)
-    resolved_backend = "cpu" if use_cpu else "gpu"
 
     # When no reserve stars are present, both Stage 1 and Stage 2 fit every
     # selected star in a single pass. With a reserve, Stage 1 leaves the reserve
@@ -221,8 +223,8 @@ def jax_nonaffine_star_fields(
     if int(np.sum(tr_base_s1)) < 20:
         return {}
 
-    exp, pre = without_leftover_sky(exp, cfg, tr_base_s1, _return_pre=True, backend=resolved_backend)
-    s1 = fit_rung2_stage1(exp, cfg, tr_base_s1, pre=pre, backend=resolved_backend)
+    exp, pre = without_leftover_sky(exp, cfg, tr_base_s1, _return_pre=True)
+    s1 = fit_rung2_stage1(exp, cfg, tr_base_s1, pre=pre)
     L_glob_40 = s1["L_glob_40"]
     s0_s1 = s1["s0_s1"]
     sampling, a = s1["sampling"], s1["lanczos_a"]
@@ -245,7 +247,7 @@ def jax_nonaffine_star_fields(
     node_geom_parts = [sf.points(c, u_g, v_g) for c in node_ccds]
     geom_nodes = {k: np.concatenate([g[k] for g in node_geom_parts], axis=0) for k in node_geom_parts[0]}
 
-    # Compute node base_theta for all 40 CCDs via chunked adaptive moments (zero HSM)
+    # Compute node base_theta for all 40 CCDs via pure-JAX adaptive moments (zero HSM!)
     n_nodes_tot = N_CCDS_FULL * n_grid
     node_ccd_arr = np.repeat(np.arange(N_CCDS_FULL, dtype=np.int32), n_grid)
     node_psi_fp = np.empty((n_nodes_tot, 6), dtype=np.float64)
@@ -262,10 +264,7 @@ def jax_nonaffine_star_fields(
         node_fx[sl], node_fy[sl] = cx + uc * R.LX, cy + vc * R.LY
         node_psi_fp[sl] = R.ortho_design(uc, vc)
     optics_prior = load_optics_prior(cfg.optics_prior_path) if cfg.use_shared_optics else None
-    if use_cpu:
-        g1_n, g2_n, T_n = ck.basis_moments(st2["L_nat_40"], node_ccd_arr, node_psi_fp)
-    else:
-        g1_n, g2_n, T_n = _basis_moments_chunked(st2["L_nat_40"], node_ccd_arr, node_psi_fp)
+    g1_n, g2_n, T_n = _basis_moments_chunked(st2["L_nat_40"], node_ccd_arr, node_psi_fp)
     node_base_theta_all = np.column_stack([
         g1_n - g1_ref,
         g2_n - g2_ref,
@@ -276,15 +275,8 @@ def jax_nonaffine_star_fields(
     if use_chrom:
         chrom_shift = chrom_ctx["shift"] * (np.sum(chrom_ctx["valid"]) >= 20)
 
-    if use_cpu:
-        ccd_deriv3_fp = ck.model_basis_derivatives_40(L_glob_np[:, 0])
-        ccd_deriv3_fp_j = None
-    else:
-        import jax
-        from shapepipe.modules.jax_psf_package.render import model_basis_derivatives
-
-        ccd_deriv3_fp_j = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
-        ccd_deriv3_fp = np.asarray(ccd_deriv3_fp_j)
+    ccd_deriv3_fp_j = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
+    ccd_deriv3_fp = np.asarray(ccd_deriv3_fp_j)
     use_bf_2d = bool(cfg.use_brighter_fatter and cfg.bf_2d_stage1)
     M_tot = 4 if use_bf_2d else 3
     bf_2d_ortho = np.zeros((n_mod, n_mod), dtype=np.float64)
@@ -349,7 +341,6 @@ def jax_nonaffine_star_fields(
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
             optics_ctx=optics_ctx,
-            backend=resolved_backend,
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]
@@ -426,19 +417,10 @@ def jax_nonaffine_star_fields(
                 d3_star_tr = d3_star_tr + chrom_shift_tr
             d3_star_pad = np.zeros((N_pad, 3), dtype=np.float64)
             d3_star_pad[tr_idx] = d3_star_tr
-            if use_cpu:
-                pred_star_pad = ck.render_stage2(
-                    L_glob_np, ccd_deriv3_fp, s1["ccd_j"], s1["psi_j"],
-                    d3_star_pad, s1["kx_all"], s1["ky_all"],
-                )
-            else:
-                import jax.numpy as jnp
-                from shapepipe.modules.jax_psf_package.render import render_stage2_with_mats
-
-                pred_star_pad = render_stage2_with_mats(
-                    L_glob_40, ccd_deriv3_fp_j, s1["ccd_j"], s1["psi_j"],
-                    jnp.asarray(d3_star_pad), s1["kx_all"], s1["ky_all"],
-                )
+            pred_star_pad = render_stage2_with_mats(
+                L_glob_40, ccd_deriv3_fp_j, s1["ccd_j"], s1["psi_j"],
+                jnp.asarray(d3_star_pad), s1["kx_all"], s1["ky_all"],
+            )
             bf_2d_ortho, x_bar = fit_2d_bf_stamp_stage1(
                 exp, s1, pred_star_pad, f_hat, var, f_np, tr_idx, s2["rob_w_tr"], cfg
             )
@@ -613,22 +595,21 @@ def write_rejected_psf(out_path: str | Path, prior_mode: str) -> None:
 
 
 def resolve_jax_device(backend: str = "auto"):
-    """Resolve ``backend`` (``auto``, ``gpu``, ``cpu``) to ``(name, jax.Device | None)``.
+    """Resolve ``backend`` (``auto``, ``gpu``, ``cpu``) to ``(name, jax.Device)``.
 
-    ``gpu`` fails loudly if no CUDA/GPU JAX device is visible; ``cpu`` uses the
-    zero-compile NumPy/SciPy engine (returning ``None`` so XLA CPU is never started);
-    ``auto`` uses GPU when present and CPU otherwise.
+    ``gpu`` fails loudly if no CUDA/GPU JAX device is visible; ``cpu`` selects
+    the host CPU device explicitly even on GPU nodes; ``auto`` uses GPU when
+    present and CPU otherwise.
     """
     norm = str(backend or "auto").strip().lower()
     if norm not in ("auto", "gpu", "cpu"):
         raise ValueError(
             f"Unsupported JAX PSF backend={backend!r}; expected 'auto', 'gpu', or 'cpu'"
         )
-    if norm == "cpu" or (norm == "auto" and not threads.jax_gpu_visible()):
-        return "cpu", None
-    import jax
-
-    jax.config.update("jax_enable_x64", True)
+    if norm == "cpu" or not threads.jax_gpu_visible():
+        threads.start_jax_on_cpu()
+    if norm == "cpu":
+        return "cpu", jax.devices("cpu")[0]
     try:
         gpus = jax.devices("gpu")
     except RuntimeError:
@@ -639,7 +620,7 @@ def resolve_jax_device(backend: str = "auto"):
         raise RuntimeError(
             "JAX PSF backend='gpu' requested, but no GPU device is available to JAX."
         )
-    return "cpu", None
+    return "cpu", jax.devices("cpu")[0]
 
 
 def fit_and_write_nonaffine_exposure(
@@ -653,7 +634,7 @@ def fit_and_write_nonaffine_exposure(
     backend: str = "auto",
 ) -> Dict[int, dict]:
     """Load an exposure's star catalogues, fit its PSF and write the ``.psf`` files."""
-    resolved, dev = resolve_jax_device(backend)
+    _, dev = resolve_jax_device(backend)
     try:
         exp = load_exposure_from_files(train_paths, reserve_paths)
     except EmptyExposureError:
@@ -670,13 +651,8 @@ def fit_and_write_nonaffine_exposure(
                 exp.b_ln, exp.v_dcr_45, exp.chrom_valid = b_ln, v_dcr, valid
                 star_colour_table = GAIA_STAR_COLOUR_TABLE
 
-        if dev is not None:
-            import jax
-
-            with jax.default_device(dev):
-                entries = jax_nonaffine_star_fields(exp, cfg, star_colour_table, backend=resolved)
-        else:
-            entries = jax_nonaffine_star_fields(exp, cfg, star_colour_table, backend=resolved)
+        with jax.default_device(dev):
+            entries = jax_nonaffine_star_fields(exp, cfg, star_colour_table)
     for c, out_path in out_psf_paths_by_ccd.items():
         if c in entries:
             write_nonaffine_psf(out_path, entries[c], prior_mode)

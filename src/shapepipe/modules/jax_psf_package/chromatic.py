@@ -25,9 +25,13 @@ from dataclasses import dataclass, field
 import math
 from typing import Optional
 
+import jax.numpy as jnp
 import numpy as np
 
-from shapepipe.modules.jax_psf_package import cpu_kernels as ck
+from shapepipe.modules.jax_psf_package.render import (
+    jax_adaptive_moments,
+    render_lanczos_batch,
+)
 from shapepipe.modules.jax_psf_package.colour_term import (
     LAM_REF_NM as LAM_REF_NM,
     MAUNAKEA_LAT_DEG as MAUNAKEA_LAT_DEG,
@@ -239,14 +243,14 @@ def resolve_exposure_chromatic(
 
     geom = exp.obs_geom or {}
     if T_psf_arcsec2 is None:
-        mean_nat = ck.render_lanczos_batch(
-            np.asarray(mean_model, dtype=np.float64)[None],
-            np.zeros((1, 2), dtype=np.float64),
+        mean_nat = render_lanczos_batch(
+            jnp.asarray(mean_model, dtype=jnp.float64)[None],
+            jnp.zeros((1, 2), dtype=jnp.float64),
             float(sampling),
             int(n_nat),
             int(lanczos_a),
         )
-        _, _, T_px = ck.adaptive_moments(mean_nat)
+        _, _, T_px = jax_adaptive_moments(mean_nat)
         T_psf = max(float(T_px[0]) * (0.187**2), 0.03)
     else:
         T_psf = max(float(T_psf_arcsec2), 0.03)
