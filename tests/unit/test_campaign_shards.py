@@ -5,6 +5,7 @@ import importlib.util
 import io
 import json
 import os
+import signal
 import subprocess
 import sys
 import tarfile
@@ -506,3 +507,17 @@ def test_stream_survives_missing_exposure_on_done_and_keeps_stopped_fetch_files(
     s.fetch = record_fetch
     s.step()
     assert kept == {"shard_001": True}
+
+
+def test_a_second_term_after_snakemake_has_ended_does_not_stop_publishing(tmp_path):
+    """The handler marks the job partial and forgives that its child is gone."""
+    prev = signal.getsignal(signal.SIGTERM), signal.getsignal(signal.SIGINT)
+    status = {"partial": False}
+    try:
+        assert allocation.run_snakemake(
+            tmp_path, os.environ, [sys.executable, "-c", "pass"], status) == 0
+        os.kill(os.getpid(), signal.SIGTERM)
+        assert status["partial"]
+    finally:
+        signal.signal(signal.SIGTERM, prev[0])
+        signal.signal(signal.SIGINT, prev[1])

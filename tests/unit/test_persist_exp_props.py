@@ -153,6 +153,19 @@ def test_lost_validation_catalogues_are_refused(store, found, status):
     assert not store.manifest.exists()
 
 
+def test_a_stopped_pack_leaves_nothing_that_publishing_reads(store, monkeypatch):
+    """psf_headers opens every exp/*/*/psf/*.tar, also after a job ran out of time."""
+    _seed(store)
+
+    def stopped(*args, **kwargs):
+        raise OSError("disk full")
+
+    monkeypatch.setattr(persist.tarfile.TarFile, "add", stopped)
+    with pytest.raises(OSError, match="disk full"):
+        store.pack()
+    assert not list(store.dest.glob("*.tar"))
+
+
 @pytest.mark.parametrize("n_rejected", [0, 1, 2])
 def test_forest_records_exposures_without_a_psf(tmp_path, monkeypatch, n_rejected):
     """A tile keeps going while one exposure has a PSF, and stops when none has."""

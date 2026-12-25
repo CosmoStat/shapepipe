@@ -16,6 +16,7 @@ import argparse
 import hashlib
 import json
 import math
+import os
 import sys
 import tarfile
 from pathlib import Path
@@ -189,14 +190,16 @@ def main() -> None:
 
     args.dest.mkdir(parents=True, exist_ok=True)
     tar_path = args.dest / f"{args.exp}.tar"
+    part = args.dest / f"{args.exp}.tar.part"  # a name that *.tar leaves out
     files = []
-    with tarfile.open(tar_path, "w") as tf:
+    with tarfile.open(part, "w") as tf:
         for path in sorted(found, key=lambda path: path.name):
             tf.add(path, arcname=path.name)
             data = path.read_bytes()
             files.append({"name": path.name, "product": found[path],
                           "bytes": len(data),
                           "sha256": hashlib.sha256(data).hexdigest()})
+    os.replace(part, tar_path)
     body = {
         "stage": "exp_persist", "level": "exp", "unit": args.exp,
         "status": "complete", "tar": str(tar_path),

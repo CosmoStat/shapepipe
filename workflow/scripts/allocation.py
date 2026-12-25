@@ -259,6 +259,13 @@ def copy_tree(src, dest, exclude=()):
         shutil.copy2(p, dest / rel)
 
 
+def write_whole(path, text):
+    """Write a file that others see complete or not at all."""
+    part = path.with_name(f".part.{path.name}")
+    part.write_text(text)
+    os.replace(part, path)
+
+
 def publish(local, dest, status, with_exp=False):
     """Copy the compact products to dest, then STATUS, COMPLETE, the manifest.
     `with_exp` copies the per-exposure trees too."""
@@ -279,7 +286,8 @@ def publish(local, dest, status, with_exp=False):
     if (local / "sp.log").exists():
         shutil.copy2(local / "sp.log", dest / "logs" / "sp.log")
     status["n_final_tiles"] = len(list(dest.glob("products/tiles/*/*/final_cat-*.hdf5")))
-    (dest / "STATUS.json").write_text(json.dumps(status, indent=1) + "\n")
+    verdict = json.dumps(status, indent=1) + "\n"
+    write_whole(dest / "STATUS.json", verdict)
     complete = (status["exit_code"] == 0 and not status["partial"]
                 and status["n_final_tiles"] == status["n_tiles"])
     files = sorted(p for name in PUBLISHED[:-2] for p in
@@ -288,7 +296,7 @@ def publish(local, dest, status, with_exp=False):
     (dest / "MANIFEST.sha256").write_text(
         "".join(f"{sha256(p)}  {p.relative_to(dest)}\n" for p in files))
     if complete:
-        shutil.copy2(dest / "STATUS.json", dest / "COMPLETE.json")
+        write_whole(dest / "COMPLETE.json", verdict)
     else:  # the next attempt removes sp.log
         shutil.copy2(local / "sp.log", dest / "logs" / f"sp-{status['job']}.log")
     return complete
@@ -335,7 +343,8 @@ def run_snakemake(local, env, cmd, status):
         print(f"sp: caught signal {signum}; stopping the campaign and publishing "
               "what exists", flush=True)
         status["partial"] = True
-        os.killpg(proc.pid, signal.SIGTERM)
+        with contextlib.suppress(ProcessLookupError):  # it may have ended
+            os.killpg(proc.pid, signal.SIGTERM)
 
     signal.signal(signal.SIGTERM, stop)
     signal.signal(signal.SIGINT, stop)
@@ -347,7 +356,8 @@ def run_snakemake(local, env, cmd, status):
         if status["partial"]:
             stopped_at = stopped_at or time.time()
             if time.time() - stopped_at > 60:
-                os.killpg(proc.pid, signal.SIGKILL)
+                with contextlib.suppress(ProcessLookupError):
+                    os.killpg(proc.pid, signal.SIGKILL)
         time.sleep(2)
     return 143 if status["partial"] else rc
 
