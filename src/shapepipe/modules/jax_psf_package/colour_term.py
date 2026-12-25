@@ -27,6 +27,7 @@ from shapepipe.utilities.gaia import stars_near
 ARCMIN_PER_PIX: float = 0.187 / 60.0
 LAM_REF_NM: float = 644.20
 V_DCR_REF_ARCSEC2: float = 47.86e-4
+MAUNAKEA_LAT_DEG: float = 19.825252
 
 # Mean North UNIONS PSF-star spectral moments on the LAM_REF_NM=644.20 nm scale
 # (DESI-spectra-calibrated zero-flux PSF star mean).
@@ -276,6 +277,148 @@ def focal_plane_arcmin(ccd: int, pos_ccd: np.ndarray) -> tuple[np.ndarray, np.nd
     fx = cx + (sign * u_loc) * R.LX
     fy = cy + (sign * v_loc) * R.LY
     return fx * ARCMIN_PER_PIX, fy * ARCMIN_PER_PIX
+
+
+def parse_sexagesimal(val: str | float, is_hours: bool = False) -> float:
+    """Parse FITS sexagesimal string or float into degrees."""
+    if isinstance(val, (int, float, np.floating)):
+        return float(val) * (15.0 if is_hours else 1.0)
+    s = str(val).strip().strip("'\"")
+    if ":" not in s:
+        return float(s) * (15.0 if is_hours else 1.0)
+    sign = -1.0 if s.startswith("-") else 1.0
+    parts = [float(p) for p in s.lstrip("+-").split(":")]
+    deg = parts[0] + (parts[1] / 60.0 if len(parts) > 1 else 0.0) + (parts[2] / 3600.0 if len(parts) > 2 else 0.0)
+    return sign * deg * (15.0 if is_hours else 1.0)
+
+
+def observing_geometry(
+    ha_deg: float,
+    dec_deg: float,
+    *,
+    airmass: Optional[float] = None,
+    lat_deg: float = MAUNAKEA_LAT_DEG,
+) -> dict[str, float]:
+    """Compute zenith angle, tan(z), parallactic angle q, and FP/sky DCR spin-2 unit vector."""
+    ha = math.radians(float(ha_deg))
+    dec = math.radians(float(dec_deg))
+    lat = math.radians(float(lat_deg))
+    cos_z = max(1e-4, min(1.0, math.sin(lat) * math.sin(dec) + math.cos(lat) * math.cos(dec) * math.cos(ha)))
+    z_rad = math.acos(cos_z)
+    if airmass is not None and np.isfinite(airmass) and airmass >= 1.0:
+        tan_z = math.sqrt(max(float(airmass) ** 2 - 1.0, 0.0))
+        z_deg = math.degrees(math.atan(tan_z))
+    else:
+        tan_z = math.tan(z_rad)
+        z_deg = math.degrees(z_rad)
+        airmass = 1.0 / cos_z
+
+    num = math.sin(ha) * math.cos(lat)
+    den = math.sin(lat) * math.cos(dec) - math.cos(lat) * math.sin(dec) * math.cos(ha)
+    q_rad = math.atan2(num, den)
+    return dict(
+        airmass=float(airmass),
+        zenith_deg=float(z_deg),
+        tan_z=float(tan_z),
+        tan2_z=float(tan_z * tan_z),
+        parang_rad=float(q_rad),
+        parang_deg=float(math.degrees(q_rad)),
+        dcr_u1=float(-math.cos(2.0 * q_rad)),
+        dcr_u2=float(-math.sin(2.0 * q_rad)),
+    )
+
+
+def exposure_geometry_from_header(hdr, *, lat_deg: float = MAUNAKEA_LAT_DEG) -> dict[str, float]:
+    """Extract observing geometry from a MegaCam FITS header.
+
+    When hour angle (``HA`` / ``OBJCTHA``) is absent, sets ``dcr_u1 = dcr_u2 = 0``
+    (zero directional DCR ellipticity rather than assuming a meridian angle) while
+    still computing ``tan2_z`` from ``AIRMASS`` when available.
+    """
+    ha_raw = hdr.get("HA", hdr.get("OBJCTHA", None))
+    has_ha = ha_raw is not None and (not isinstance(ha_raw, str) or bool(ha_raw.strip()))
+    ha_deg = 0.0
+    if has_ha:
+        try:
+            ha_deg = parse_sexagesimal(ha_raw, is_hours=isinstance(ha_raw, str) and ":" in ha_raw)
+            if not math.isfinite(ha_deg):
+                has_ha = False
+                ha_deg = 0.0
+        except (TypeError, ValueError):
+            has_ha = False
+            ha_deg = 0.0
+
+    dec_raw = hdr.get("DEC", hdr.get("DEC_DEG", 45.0))
+    ra_raw = hdr.get("RA", hdr.get("RA_DEG", 0.0))
+    try:
+        dec_deg = parse_sexagesimal(dec_raw, is_hours=False)
+        if not math.isfinite(dec_deg):
+            dec_deg = 45.0
+    except (TypeError, ValueError):
+        dec_deg = 45.0
+    try:
+        ra_deg = parse_sexagesimal(ra_raw, is_hours=isinstance(ra_raw, str) and ":" in ra_raw)
+        if not math.isfinite(ra_deg):
+            ra_deg = 0.0
+    except (TypeError, ValueError):
+        ra_deg = 0.0
+
+    airmass_raw = hdr.get("AIRMASS", None)
+    airmass_val: Optional[float] = None
+    if airmass_raw is not None and (not isinstance(airmass_raw, str) or bool(airmass_raw.strip())):
+        try:
+            am_f = float(airmass_raw)
+            if math.isfinite(am_f) and am_f >= 1.0:
+                airmass_val = am_f
+        except (TypeError, ValueError):
+            airmass_val = None
+
+    g = observing_geometry(ha_deg, dec_deg, airmass=airmass_val, lat_deg=lat_deg)
+    if not has_ha:
+        g["dcr_u1"] = 0.0
+        g["dcr_u2"] = 0.0
+        if airmass_val is None:
+            g["tan_z"] = 0.0
+            g["tan2_z"] = 0.0
+    g["ha_valid"] = bool(has_ha)
+    g["ra_deg"] = float(ra_deg)
+    g["dec_deg"] = float(dec_deg)
+    g["ha_deg"] = float(ha_deg)
+    g["exptime"] = float(hdr.get("EXPTIME", 180.0))
+    g["mjd"] = float(hdr.get("MJD-OBS", 0.0))
+    return g
+
+
+def predict_physical_chromatic_moments(
+    b_ln: np.ndarray,
+    v_dcr_45: np.ndarray,
+    tan2_z: float,
+    dcr_u1: float,
+    dcr_u2: float,
+    T_psf_arcsec2: float,
+    *,
+    xa_arcmin: Optional[np.ndarray] = None,
+    ya_arcmin: Optional[np.ndarray] = None,
+    params: MegacamChromaticTensor = MEGACAM_CALIBRATED,
+    b_ln_ref: float = 0.0,
+    v_dcr_ref: float = V_DCR_REF_ARCSEC2,
+) -> np.ndarray:
+    """Predict physical chromatic PSF moment shifts ``(N, 3) = (dg1, dg2, dlnT)``."""
+    db = np.asarray(b_ln, dtype=np.float64) - float(b_ln_ref)
+    dv = np.asarray(v_dcr_45, dtype=np.float64) - float(v_dcr_ref)
+    T_safe = max(float(T_psf_arcsec2), 0.03)
+    x_deg = np.zeros_like(db) if xa_arcmin is None else np.asarray(xa_arcmin, dtype=np.float64) / 60.0
+    y_deg = np.zeros_like(db) if ya_arcmin is None else np.asarray(ya_arcmin, dtype=np.float64) / 60.0
+
+    dT_opt_fp = params.dT_opt_arcsec2 + params.dT_opt_x_arcsec2 * x_deg + params.dT_opt_y_arcsec2 * y_deg
+    dlnT = (params.p_see + dT_opt_fp / T_safe) * db + params.c_dcr_size * (dv * float(tan2_z) / T_safe)
+
+    dcr_e_amp = params.c_dcr_ellip * (dv * float(tan2_z) / (2.0 * T_safe))
+    M1_opt_fp = params.M1_opt_arcsec2 + params.M1_opt_x_arcsec2 * x_deg + params.M1_opt_y_arcsec2 * y_deg
+    M2_opt_fp = params.M2_opt_arcsec2 + params.M2_opt_x_arcsec2 * x_deg + params.M2_opt_y_arcsec2 * y_deg
+    dg1 = dcr_e_amp * float(dcr_u1) + (M1_opt_fp / T_safe) * db
+    dg2 = dcr_e_amp * float(dcr_u2) + (M2_opt_fp / T_safe) * db
+    return np.column_stack([dg1, dg2, dlnT])
 
 
 def evaluate_chromatic_3_from_header(

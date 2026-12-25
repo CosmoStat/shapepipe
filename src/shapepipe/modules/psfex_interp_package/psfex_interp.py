@@ -14,19 +14,11 @@ import threading
 
 import numpy as np
 from astropy.io import fits
-from cs_util import size as cs_size
-from scipy.ndimage import map_coordinates
 
-from shapepipe.modules.psfex_reg_package.psfex_reg import (
-    _ccd_id_from_path,
-    ccd_coordinates,
-)
+from shapepipe.modules.psfex_reg_package.psfex_reg import _ccd_id_from_path
+from shapepipe.modules.psfex_reg_package.star_field import on_ccd_grid
 from shapepipe.pipeline import file_io
 from shapepipe.utilities import threads
-from shapepipe.pipeline.sqlite_store import (
-    ImmutableSqliteDict,
-    write_sqlitedict,
-)
 
 try:
     import galsim
@@ -178,17 +170,6 @@ def native_psf_stamps(psfs, sampling, offsets=None, lanczos_a=3):
     return stamps
 
 
-def on_ccd_grid(grid, pos):
-    """Bilinear values ``(n, k)`` at pixel positions ``pos`` of ``k`` maps
-    ``(k, ny, nx)`` whose nodes span the CCD edge to edge."""
-    u, v = ccd_coordinates(np.asarray(pos, dtype=float))
-    ny, nx = grid.shape[1:]
-    at = [(v + 1) / 2 * (ny - 1), (u + 1) / 2 * (nx - 1)]
-    return np.column_stack(
-        [map_coordinates(g, at, order=1, mode="nearest") for g in grid]
-    )
-
-
 def star_field_stamps(hdu_list, pos, slot=GALAXY_SLOT):
     """Star-field correction to the model stamps at ``pos``, ``(n, n_model,
     n_model)``.
@@ -322,40 +303,45 @@ def _cached_mgrid_1based(ny, nx):
     return val
 
 
-def _compute_psf_shapes_batch(stamps, wcs_list=None):
+def compute_psf_shapes_batch(
+    stamps, wcs_list=None, *, badpix=None, return_details=False
+):
     """HSM adaptive + vectorized fourth moments for a batch of PSF stamps."""
     if import_fail:
         raise ImportError("Galsim is required to get shapes information")
-    stamps = np.asarray(stamps)
+    stamps = np.asarray(stamps, dtype=float)
     n_obj = len(stamps)
     if n_obj == 0:
-        return np.empty((0, len(_HSM_ROW)), dtype=float)
-    if wcs_list is not None:
-        psf_moms = [
-            hsm.FindAdaptiveMom(
-                Image(psf, wcs=wcs), strict=False, use_sky_coords=True
+        empty = np.empty((0, len(_HSM_ROW)), dtype=float)
+        if return_details:
+            return (
+                empty,
+                np.empty(0, dtype=float),
+                np.empty(0, dtype=float),
+                np.empty(0, dtype=np.int64),
             )
-            for psf, wcs in zip(stamps, wcs_list)
-        ]
-    else:
-        psf_moms = [
-            hsm.FindAdaptiveMom(Image(psf), strict=False) for psf in stamps
-        ]
+        return empty
 
-    out = np.zeros((n_obj, len(_HSM_ROW)), dtype=float)
-    valid_idx = []
-    for i, m in enumerate(psf_moms):
-        out[i, 0] = m.observed_shape.g1
-        out[i, 1] = m.observed_shape.g2
-        out[i, 2] = m.moments_sigma
-        out[i, 6] = m.moments_rho4
-        if m.error_message:
-            out[i, 3] = 1.0
+    badpix_arr = None if badpix is None else np.asarray(badpix, dtype=bool)
+    psf_moms = []
+    for i, psf in enumerate(stamps):
+        mask = (
+            None
+            if badpix_arr is None
+            else Image(np.ascontiguousarray(badpix_arr[i], dtype=np.int32))
+        )
+        if wcs_list is not None:
+            m = hsm.FindAdaptiveMom(
+                Image(np.ascontiguousarray(psf), wcs=wcs_list[i]),
+                badpix=mask,
+                strict=False,
+                use_sky_coords=True,
+            )
         else:
-            valid_idx.append(i)
-
-    if not valid_idx:
-        return out
+            m = hsm.FindAdaptiveMom(
+                Image(np.ascontiguousarray(psf)), badpix=mask, strict=False
+            )
+        psf_moms.append(m)
 
     ny, nx = stamps.shape[1], stamps.shape[2]
     y_grid, x_grid = _cached_mgrid_1based(ny, nx)
@@ -363,6 +349,29 @@ def _compute_psf_shapes_batch(stamps, wcs_list=None):
     y0 = 0.5 * (ny + 1)
     dx_grid = x_grid - x0
     dy_grid = y_grid - y0
+
+    out = np.zeros((n_obj, len(_HSM_ROW)), dtype=float)
+    cx_off = np.full(n_obj, np.nan, dtype=float)
+    cy_off = np.full(n_obj, np.nan, dtype=float)
+    statuses = np.zeros(n_obj, dtype=np.int64)
+    valid_idx = []
+    for i, m in enumerate(psf_moms):
+        out[i, 0] = m.observed_shape.g1
+        out[i, 1] = m.observed_shape.g2
+        out[i, 2] = m.moments_sigma
+        out[i, 6] = m.moments_rho4
+        statuses[i] = m.moments_status
+        if m.error_message:
+            out[i, 3] = 1.0
+        else:
+            cx_off[i] = m.moments_centroid.x - x0
+            cy_off[i] = m.moments_centroid.y - y0
+            valid_idx.append(i)
+
+    if not valid_idx:
+        if return_details:
+            return out, cx_off, cy_off, statuses
+        return out
 
     valid_arr = np.asarray(valid_idx, dtype=np.int64)
     chunk = 256
@@ -414,6 +423,8 @@ def _compute_psf_shapes_batch(stamps, wcs_list=None):
         sx2 = std_x * std_x
         sy2 = std_y * std_y
         iw = np.exp(-0.5 * (sx2 + sy2)) * stamps[idx_sub]
+        if badpix_arr is not None:
+            iw = np.where(badpix_arr[idx_sub], 0.0, iw)
         iw_norm = np.sum(iw, axis=(1, 2))
         m40_m04 = np.sum(iw * (sx2 * sx2 - sy2 * sy2), axis=(1, 2)) / iw_norm
         m13_m31 = (
@@ -423,7 +434,12 @@ def _compute_psf_shapes_batch(stamps, wcs_list=None):
         )
         out[idx_sub, 4] = m40_m04
         out[idx_sub, 5] = m13_m31
+    if return_details:
+        return out, cx_off, cy_off, statuses
     return out
+
+
+_compute_psf_shapes_batch = compute_psf_shapes_batch
 
 
 def _fourth_moments(image, moms, wcs=None):
@@ -596,6 +612,8 @@ def _hsm_columns(shapes, obj):
         Column name -> values.
 
     """
+    from cs_util import size as cs_size
+
     shapes = np.asarray(shapes)
     col = {name: shapes[..., i] for i, name in enumerate(_HSM_ROW)}
     out = {
@@ -1681,6 +1699,8 @@ class PSFExInterpolator(object):
         self._dot_psf_pattern = dot_psf_pattern
 
         if os.path.isfile(f_wcs_path):
+            from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
+
             self._f_wcs_file = ImmutableSqliteDict(f_wcs_path)
         else:
             raise ValueError(f"Cound not find file {f_wcs_path}.")
@@ -1922,6 +1942,8 @@ class PSFExInterpolator(object):
             Dictionnary of outputs to save
 
         """
+        from shapepipe.pipeline.sqlite_store import write_sqlitedict
+
         write_sqlitedict(
             self._output_path + self._img_number + ".sqlite",
             output_dict,

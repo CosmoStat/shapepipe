@@ -36,9 +36,6 @@ from shapepipe.modules.frostz_package.frostz import (
     MAG_PIVOT,
     MAG_RANGE,
 )
-from shapepipe.modules.jax_psf_package.chromatic import (
-    spectral_moments_from_sed,
-)
 
 N_GROUPS = 6
 LAM_MAX_REST_UM = 1.2
@@ -75,9 +72,9 @@ SFHZ_FILES = (
 )
 
 
-def redshift_grid(z_max=3.5, step=0.008):
+def redshift_grid(z_max=3.5, step=0.008, z_min=0.005):
     """Return the redshift nodes, uniform in ``ln(1 + z)``."""
-    return np.expm1(np.arange(np.log(1.005), np.log1p(z_max), step))
+    return np.expm1(np.arange(np.log1p(z_min), np.log1p(z_max), step))
 
 
 def igm_transmission(lam_obs_um, z):
@@ -101,6 +98,10 @@ def r_band_moments(wave, f_nu, z_grid):
 
     Uses the same function as the PSF stars, so both sit on one scale.
     """
+    from shapepipe.modules.jax_psf_package.chromatic import (
+        spectral_moments_from_sed,
+    )
+
     f_lam = f_nu / wave**2
     b_ln = np.empty((len(z_grid), len(f_nu)), np.float32)
     v_dcr = np.empty_like(b_ln)
@@ -223,10 +224,7 @@ def build_template_library(
     )
     n_tpl = len(f_nu_raw)
 
-    near_uv = f_nu_raw[:, (wave_um > 0.33) & (wave_um < 0.39)].mean(1)
-    red = f_nu_raw[:, (wave_um > 0.56) & (wave_um < 0.68)].mean(1)
-    rank = np.argsort(np.argsort(-2.5 * np.log10(near_uv / red)))
-    group = (rank * N_GROUPS // n_tpl).astype(np.int64)
+    group, _ = colour_groups(wave_um, f_nu_raw, n_groups=N_GROUPS)
 
     z_grid = redshift_grid()
     dln = np.log(wave_um[1] / wave_um[0])
@@ -261,18 +259,37 @@ def build_template_library(
     return out_path
 
 
-def make_hat_basis(wave_um: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+def colour_groups(
+    wave_um: np.ndarray, t0: np.ndarray, n_groups: int = N_GROUPS
+) -> tuple[np.ndarray, np.ndarray]:
+    """Partition templates into ``n_groups`` equal-size rest-frame colour groups."""
+    w = np.asarray(wave_um, dtype=np.float64)
+    t = np.asarray(t0, dtype=np.float64)
+    blue = t[:, (w > 0.33) & (w < 0.39)].mean(axis=1)
+    red = t[:, (w > 0.56) & (w < 0.68)].mean(axis=1)
+    colour = -2.5 * np.log10(np.maximum(blue, 1e-30) / np.maximum(red, 1e-30))
+    rank = np.argsort(np.argsort(colour))
+    grp = (rank * n_groups // len(colour)).astype(np.int64)
+    return grp, colour
+
+
+def make_hat_basis(
+    wave_um: np.ndarray,
+    *,
+    lmin_um: float = 0.0912,
+    lmax_um: float = LAM_MAX_REST_UM,
+    step: float = KNOT_STEP,
+    dtype=np.float32,
+) -> tuple[np.ndarray, np.ndarray]:
     """Piecewise-linear hat basis ``H [Nw, M]`` in ``ln(wave)``."""
-    x = np.log(wave_um)
-    knots = np.arange(
-        np.log(0.0912), np.log(LAM_MAX_REST_UM) + KNOT_STEP, KNOT_STEP
-    )
+    x = np.log(np.asarray(wave_um, dtype=np.float64))
+    knots = np.arange(np.log(lmin_um), np.log(lmax_um) + step, step)
     m = len(knots)
-    basis = np.zeros((len(x), m), dtype=np.float32)
+    basis = np.zeros((len(x), m), dtype=dtype)
     idx = np.clip(np.searchsorted(knots, x) - 1, 0, m - 2)
-    frac = np.clip((x - knots[idx]) / KNOT_STEP, 0.0, 1.0)
-    basis[np.arange(len(x)), idx] = (1.0 - frac).astype(np.float32)
-    basis[np.arange(len(x)), idx + 1] = frac.astype(np.float32)
+    frac = np.clip((x - knots[idx]) / step, 0.0, 1.0)
+    basis[np.arange(len(x)), idx] = (1.0 - frac).astype(dtype)
+    basis[np.arange(len(x)), idx + 1] = frac.astype(dtype)
     return knots, basis
 
 

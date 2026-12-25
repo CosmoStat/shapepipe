@@ -18,6 +18,7 @@ adds their product to the model stamps wherever the PSF is evaluated.
 
 import galsim
 import numpy as np
+from scipy.ndimage import map_coordinates
 
 from shapepipe.modules.psfex_reg_package import psfex_reg as reg
 
@@ -63,3 +64,14 @@ def grid_nodes():
         np.linspace(-1, 1, GRID_NY), np.linspace(-1, 1, GRID_NX), indexing="ij"
     )
     return u.ravel(), v.ravel()
+
+
+def on_ccd_grid(grid, pos):
+    """Bilinear values ``(n, k)`` at pixel positions ``pos`` of ``k`` maps
+    ``(k, ny, nx)`` whose nodes span the CCD edge to edge."""
+    u, v = reg.ccd_coordinates(np.asarray(pos, dtype=float))
+    ny, nx = grid.shape[1:]
+    at = [(v + 1) / 2 * (ny - 1), (u + 1) / 2 * (nx - 1)]
+    return np.column_stack(
+        [map_coordinates(g, at, order=1, mode="nearest") for g in grid]
+    )
