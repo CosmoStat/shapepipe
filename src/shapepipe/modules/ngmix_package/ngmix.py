@@ -525,6 +525,7 @@ class HscZBand:
     def stamps(self, ra, dec, noise=None):
         """Yield each position's list of z stamp dicts, empty where unusable."""
         if self.visits is not None:
+            from shapepipe.modules.ngmix_package import numba_metacal
             from shapepipe.utilities.hsc import apply_astrometric_offset
 
             for stamps in self.visits.stamps(

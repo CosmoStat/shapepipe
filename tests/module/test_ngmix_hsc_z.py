@@ -393,3 +393,18 @@ def test_row_takes_z_accounts_for_z_psf_offset(backend):
     assert not pid.row_takes_z(
         row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(0.0, 0.0)
     )
+
+
+def test_a_visit_whose_psf_has_no_moments_is_left_out():
+    """The other visits of the galaxy stay in its fit."""
+    import galsim
+    from types import SimpleNamespace
+
+    wcs = galsim.JacobianWCS(0.168, 0.0, 0.0, 0.168)
+    psf = galsim.Gaussian(sigma=0.3).drawImage(nx=51, ny=51, wcs=wcs).array.astype(float)
+    good, bad = dict(psf=psf, wcs=wcs), dict(psf=np.zeros((51, 51)), wcs=wcs)
+    band = object.__new__(sp_ngmix.HscZBand)
+    band.offset = (0.0, 0.0)
+    band.visits = SimpleNamespace(stamps=lambda ra, dec, size, noise: [[good, bad], [bad]])
+    first, second = band.stamps([10.0, 10.1], [40.0, 40.0])
+    assert len(first) == 1 and first[0] is good and second == []
