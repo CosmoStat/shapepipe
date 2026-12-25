@@ -18,7 +18,6 @@ from sqlitedict import SqliteDict
 from shapepipe.modules.merge_headers_package.merge_headers import merge_headers
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.ngmix_runner import ngmix_runner
-from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import MergeSep
 from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.tile_photometry_runner import tile_photometry_runner
 from shapepipe.pipeline.config import CustomParser
@@ -132,19 +131,19 @@ def test_zero_object_tile_modules_and_publication(
         with fits.open(ngout / f"ngmix{number}.fits") as hdus:
             assert len(hdus) == 6
             assert all(len(h.data) == 0 for h in hdus[1:])
-    merged = output("run_sp_tile_Ms", "merge_sep_cats_runner")
     first = run / "output/run_sp_tile_ngmix_Ng1u/ngmix_runner/output" / f"ngmix{number}.fits"
-    MergeSep([str(first)], number, ["ngmix"], [".fits"], str(merged),
-             n_chunks, "error", log).process()
-    manifest("tile_merge_cats")
     finalout = output("run_sp_tile_Mc", "make_cat_runner")
     config = CustomParser()
-    options = {"SHAPE_MEASUREMENT_TYPE": "ngmix", "SAVE_PSF_DATA": "True"}
+    options = {
+        "SHAPE_MEASUREMENT_TYPE": "ngmix",
+        "N_CHUNKS": str(n_chunks),
+        "SAVE_PSF_DATA": "True",
+    }
     if epoch_slots is not None:
         options["N_EPOCH_SLOTS"] = str(epoch_slots)
     config.read_dict({"MAKE_CAT_RUNNER": options})
     assert make_cat_runner(
-        [str(cat), str(psfpath), str(merged / f"ngmix{number}.fits")],
+        [str(cat), str(psfpath), str(first)],
         {"output": str(finalout)}, number, config, "MAKE_CAT_RUNNER", log,
     ) == (None, None)
     final = finalout / f"final_cat{number}.hdf5"

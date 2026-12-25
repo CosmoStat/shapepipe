@@ -10,7 +10,7 @@ import numpy as np
 
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.module_decorator import module_runner
-from shapepipe.utilities import mask_query
+from shapepipe.utilities import mask_query, threads
 
 
 @module_runner(
@@ -44,7 +44,7 @@ def make_cat_runner(
     """
     tile_sexcat_path = input_file_list[0]
     galaxy_psf_path = input_file_list[1]
-    shape_cat_paths = list(input_file_list[2:])
+    shape_cat_paths = input_file_list[2:]
 
     # Fetch shape measurement type
     shape_type_list = config.getlist(
@@ -74,17 +74,25 @@ def make_cat_runner(
     w_log.info("Save SExtractor data")
     final_cat = make_cat.read_sextractor_data(tile_sexcat_path)
 
-    if "ngmix" in [s.lower() for s in shape_type_list]:
-        idx = [s.lower() for s in shape_type_list].index("ngmix")
-        make_cat.expand_slots(final_cat, shape_cat_paths[idx])
+    n_chunks = (
+        int(config.getexpanded(module_config_sec, "N_CHUNKS"))
+        if config.has_option(module_config_sec, "N_CHUNKS")
+        else 1
+    )
+    shape_cats = {
+        shape_type.lower(): make_cat.read_chunks(path, n_chunks)
+        for shape_type, path in zip(shape_type_list, shape_cat_paths)
+    }
+    if "ngmix" in shape_cats:
+        make_cat.expand_slots(final_cat, shape_cats["ngmix"])
 
     sc_inst = make_cat.SaveCatalogue(
         final_cat, len(final_cat["NUMBER"]), w_log
     )
     w_log.info("Save shape measurement data")
-    for idx, shape_type in enumerate(shape_type_list):
-        w_log.info(f"Save {shape_type.lower()} data")
-        err_msg = sc_inst.process(shape_type.lower(), shape_cat_paths[idx])
+    for shape_type, shape_cat in shape_cats.items():
+        w_log.info(f"Save {shape_type} data")
+        err_msg = sc_inst.process(shape_type, shape_cat)
         # An incomplete catalogue is never written.
         if err_msg is not None:
             w_log.info(err_msg)
@@ -147,6 +155,28 @@ def make_cat_runner(
             final_cat["PSF_COLOUR_OWN"] = np.zeros(
                 len(final_cat["NUMBER"]), dtype="int8"
             )
+
+    # Photometry and photo-z of every row on its own five images.
+    if (
+        config.has_option(module_config_sec, "APERTURE_BUNDLE")
+        and (bundle := config.getexpanded(module_config_sec, "APERTURE_BUNDLE").strip())
+    ):
+        from shapepipe.modules.aperture_photometry_package import AperturePhotometry
+
+        band_dirs, bands = (
+            config.getexpanded(module_config_sec, key).split(",")
+            for key in ("APERTURE_BAND_DIRS", "APERTURE_BANDS")
+        )
+        apertures = AperturePhotometry(
+            file_number_string, band_dirs,
+            config.getexpanded(module_config_sec, "APERTURE_DUST_MAP"),
+            bundle, bands=bands, n_workers=threads.claimed(), w_log=w_log,
+        )
+        final_cat |= apertures.measure(final_cat)
+        w_log.info(
+            f"aperture photometry of {len(final_cat['NUMBER'])} rows; zeros of"
+            f" the coadds [counts]: {apertures.sky}"
+        )
 
     make_cat.write_final_cat(
         make_cat.get_output_name(run_dirs["output"], file_number_string),

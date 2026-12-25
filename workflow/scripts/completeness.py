@@ -103,7 +103,6 @@ COMPLETENESS = {
     # sexcat, plus tractor_phot when SP_TRACTOR_BANDS is set, plus frostz_sed
     # when SP_FROSTZ_BUNDLE is set.
     "tile_photometry":    {"tile_photometry_runner": dict(expect=1)},
-    "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
     "tile_vignets": {
         "fitted": {
             "psfex_interp_runner": dict(expect=1),
@@ -117,7 +116,6 @@ COMPLETENESS = {
     # One check runs inside run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u per chunk,
     # so expect=1 is the correct per-chunk count.
     "tile_ngmix":     {"ngmix_runner":          dict(expect=1)},
-    "tile_merge_cats": {"merge_sep_cats_runner": dict(expect=1)},
     "tile_make_cat":  {"make_cat_runner":       dict(expect=1)},
 }
 
@@ -207,10 +205,8 @@ STAGE_DIR = {
     "exp_psf":             ("exp",  "run_sp_exp_SxSePsf"),
     "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
     "tile_photometry":     ("tile", "run_sp_tile_Ph"),
-    "tile_aperture":       ("tile", "run_sp_tile_Ap"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
-    "tile_merge_cats":     ("tile", "run_sp_tile_Ms"),
     "tile_make_cat":       ("tile", "run_sp_tile_Mc"),
 }
 

@@ -66,18 +66,19 @@ def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag)
         tiles = campaign.root / "inputs" / campaign.name / "tiles"
         ph = dag.jobs_for("tile_photometry")[0].params.pre
         ngmix = dag.jobs_for("tile_ngmix")[0].params.pre
+        make_cat = dag.jobs_for("tile_make_cat")[0].params.pre
         psf = dag.jobs_for("exp_psf")[0].params.pre
         merge = dag.jobs_for("final_cat_merge")[0].shellcmd
-    assert {"tile_photometry", "tile_aperture"} <= rules
+    assert "tile_photometry" in rules
+    assert "export SP_FROSTZ_BUNDLE=" in make_cat
     assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in ph
     assert f"export SP_HSC_Z_DIR='{tiles}'" in ph
     assert f"export SP_HSC_Z_DIR='{tiles}'" in ngmix
     assert re.search(r"^export SP_UNFITTED_MAP='.*_n8\.hsp'$", ph, re.MULTILINE)
     assert "export SP_PSFEX_REG_PRIOR='stack5'" in psf
     assert f"export SP_GAIA_COLOUR_CAT='{campaign.root}/inputs/aux/gaia_dr3_unions.h5'" in psf
-    for name in ("hsc", "hsc_z", "per_image", "colour", "tractor", "frostz"):
+    for name in ("hsc", "hsc_z", "per_image", "colour", "tractor", "frostz", "aperture"):
         assert f"final_cat_{name}.param" in merge
-    assert "--aperture-param" in merge
 
 
 def test_every_example_is_tested():

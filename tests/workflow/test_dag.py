@@ -15,7 +15,7 @@ BASE_RULES = {
     "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
     "exp_get_images", "exp_split", "exp_psf", "clean_exposure",
     "tile_exp_forest", "tile_merge_headers", "tile_photometry", "tile_vignets",
-    "tile_ngmix", "tile_merge_cats", "tile_make_cat", "clean_tile",
+    "tile_ngmix", "tile_make_cat", "clean_tile",
     "final_cat_merge",
 }
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
@@ -271,7 +271,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     campaign.write_config()
     with resolve_dag(campaign) as dag:
         steps = [job for job in dag.jobs if "shapepipe_run" in (job.shellcmd or "")]
-        assert {"exp_psf", "tile_photometry", "tile_aperture"} <= {
+        assert {"exp_psf", "tile_photometry", "tile_make_cat"} <= {
             job.rule.name for job in steps}
         for job in steps:
             assert job.shellcmd.startswith(
@@ -279,7 +279,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
                 " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
             )
         density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
-        assert density["tile_aperture"] > density["tile_photometry"] > density["tile_vignets"] > density["tile_ngmix"]
+        assert density["tile_make_cat"] > density["tile_photometry"] > density["tile_vignets"] > density["tile_ngmix"]
 
 
 def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
@@ -331,7 +331,7 @@ def test_mixed_band_tile_list_sets_per_tile_photometry_and_hsc_z(tmp_path, resol
     tiles_dir = campaign.root / "inputs" / campaign.name / "tiles"
     with resolve_dag(campaign) as dag:
         photometry = {j.wildcards.tile: j.params.pre for j in dag.jobs_for("tile_photometry")}
-        aperture = {j.wildcards.tile: j.params.pre for j in dag.jobs_for("tile_aperture")}
+        aperture = {j.wildcards.tile: j.params.pre for j in dag.jobs_for("tile_make_cat")}
         assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in photometry["123.220"]
         assert "export SP_TRACTOR_BANDS='u,r'" in photometry["124.220"]
         assert f"export SP_HSC_Z_DIR='{tiles_dir}'" in photometry["123.220"]
@@ -347,9 +347,8 @@ def test_mixed_band_tile_list_sets_per_tile_photometry_and_hsc_z(tmp_path, resol
         assert ngmix["124.220"].resources.mem_mb == 1600
 
         (merge,) = dag.jobs_for("final_cat_merge")
-        for name in ("hsc_z", "per_image", "colour", "tractor", "frostz"):
+        for name in ("hsc_z", "per_image", "colour", "tractor", "frostz", "aperture"):
             assert f"final_cat_{name}.param" in merge.shellcmd
-        assert "--aperture-param" in merge.shellcmd
 
     # Unknown band on a tile line is refused at parse time.
     campaign.tile_list.write_text("123.220 u,y\n124.220 u,r\n")

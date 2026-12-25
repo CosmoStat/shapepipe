@@ -264,8 +264,7 @@ tractor:
 frostz:
   bundle:
 
-# Fluxes in every band and a photo-z for each row of the finished catalogue on each of its
-# five metacalibrated images (aperture_photometry_runner, config_tile_Ap.ini), to
-# aperture_phot-<tile>.parquet beside it, row for row: with them a redshift bin responds to
-# shear as the sky's does. Made wherever there is photo-z.
+# Fluxes in every band and a photo-z for each row of the catalogue on each of its
+# five metacalibrated images: with them a redshift bin responds to shear as the sky's
+# does. Made wherever there is photo-z.
 aperture_photometry: true

@@ -188,30 +188,28 @@ def test_fitted_flux_without_z_snr_takes_the_fits_own_error():
 
 def test_parallel_bands_match_serial(tmp_path, monkeypatch):
     """Measuring coadd bands across threads matches serial execution bit for bit."""
-    import h5py
     from shapepipe.modules.aperture_photometry_package import aperture_photometry as ap_mod
     from shapepipe.modules.ngmix_package.batches import TYPES
 
-    cat_path = tmp_path / "final_cat.hdf5"
     n = 6
-    with h5py.File(cat_path, "w") as f:
-        f["OBJECT_ID"] = np.arange(n, dtype=np.int64)
-        f["NGMIX_SLOT"] = np.zeros(n, dtype=np.int32)
-        f["XWIN_WORLD"] = np.linspace(10.0, 10.1, n)
-        f["YWIN_WORLD"] = np.linspace(20.0, 20.1, n)
-        f["MAG_AUTO"] = np.full(n, 21.0)
-        f["FLAGS"] = np.zeros(n, dtype=np.int32)
-        for t in TYPES:
-            u = t.upper()
-            f[f"NGMIX_T_{u}"] = np.full(n, 0.4)
-            f[f"NGMIX_G1_{u}"] = np.full(n, 0.1)
-            f[f"NGMIX_G2_{u}"] = np.full(n, -0.05)
-            f[f"NGMIX_FLUX_{u}"] = np.linspace(50.0, 100.0, n)
-            f[f"NGMIX_SNR_{u}"] = np.full(n, 20.0)
-            f[f"NGMIX_FLAGS_{u}"] = np.zeros(n, dtype=np.int32)
-            f[f"NGMIX_DETECTED_{u}"] = np.ones(n, dtype=np.int32)
-            f[f"NGMIX_RA_{u}"] = np.linspace(10.0, 10.1, n)
-            f[f"NGMIX_DEC_{u}"] = np.linspace(20.0, 20.1, n)
+    cat = {}
+    cat["OBJECT_ID"] = np.arange(n, dtype=np.int64)
+    cat["NGMIX_SLOT"] = np.zeros(n, dtype=np.int32)
+    cat["XWIN_WORLD"] = np.linspace(10.0, 10.1, n)
+    cat["YWIN_WORLD"] = np.linspace(20.0, 20.1, n)
+    cat["MAG_AUTO"] = np.full(n, 21.0)
+    cat["FLAGS"] = np.zeros(n, dtype=np.int32)
+    for t in TYPES:
+        u = t.upper()
+        cat[f"NGMIX_T_{u}"] = np.full(n, 0.4)
+        cat[f"NGMIX_G1_{u}"] = np.full(n, 0.1)
+        cat[f"NGMIX_G2_{u}"] = np.full(n, -0.05)
+        cat[f"NGMIX_FLUX_{u}"] = np.linspace(50.0, 100.0, n)
+        cat[f"NGMIX_SNR_{u}"] = np.full(n, 20.0)
+        cat[f"NGMIX_FLAGS_{u}"] = np.zeros(n, dtype=np.int32)
+        cat[f"NGMIX_DETECTED_{u}"] = np.ones(n, dtype=np.int32)
+        cat[f"NGMIX_RA_{u}"] = np.linspace(10.0, 10.1, n)
+        cat[f"NGMIX_DEC_{u}"] = np.linspace(20.0, 20.1, n)
 
     monkeypatch.setattr(ap_mod.tile, "lookup_ebv", lambda ra, dec, _p: np.full(len(ra), 0.02))
 
@@ -231,13 +229,13 @@ def test_parallel_bands_match_serial(tmp_path, monkeypatch):
     monkeypatch.setattr(ap_mod.AperturePhotometry, "load_coadd", lambda *_: blank)
 
     out_serial = ap_mod.AperturePhotometry(
-        cat_path, "000.000", [str(tmp_path)], str(tmp_path / "ebv"),
-        str(tmp_path / "bundle"), tmp_path / "s.parquet", n_workers=1,
-    ).process()
+        "000.000", [str(tmp_path)], str(tmp_path / "ebv"),
+        str(tmp_path / "bundle"), n_workers=1,
+    ).measure(cat)
     out_par = ap_mod.AperturePhotometry(
-        cat_path, "000.000", [str(tmp_path)], str(tmp_path / "ebv"),
-        str(tmp_path / "bundle"), tmp_path / "p.parquet", n_workers=4,
-    ).process()
+        "000.000", [str(tmp_path)], str(tmp_path / "ebv"),
+        str(tmp_path / "bundle"), n_workers=4,
+    ).measure(cat)
 
     assert set(out_serial) == set(out_par)
     for k in out_serial:
@@ -272,7 +270,6 @@ def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others
     """When a partial coadd band has no clean PSF stars or no empty sky grid
     point, its coadd fluxes stay NaN, any joint HSC-z rows survive, and
     photo-z uses the remaining bands."""
-    import h5py
     from astropy.wcs import WCS
     from shapepipe.modules.aperture_photometry_package import (
         aperture_photometry as ap_mod,
@@ -296,31 +293,30 @@ def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others
     ra, dec = wcs.all_pix2world(xs, ys, 0)
     n = len(xs)
 
-    cat_path = tmp_path / "final_cat.hdf5"
-    with h5py.File(cat_path, "w") as f:
-        f["OBJECT_ID"] = np.arange(1, n + 1, dtype=np.int64)
-        f["NGMIX_SLOT"] = np.zeros(n, dtype=np.int32)
-        f["XWIN_WORLD"] = ra
-        f["YWIN_WORLD"] = dec
-        f["MAG_AUTO"] = np.array([19.0, 21.0, 21.5, 22.0, 21.2])
-        f["FLAGS"] = np.zeros(n, dtype=np.int32)
-        for t in TYPES:
-            u = t.upper()
-            f[f"NGMIX_T_{u}"] = np.array([0.0, 0.3, 0.4, 0.35, 0.45])
-            f[f"NGMIX_G1_{u}"] = np.zeros(n)
-            f[f"NGMIX_G2_{u}"] = np.zeros(n)
-            f[f"NGMIX_FLUX_{u}"] = np.array([4000.0, 400.0, 300.0, 250.0, 350.0])
-            f[f"NGMIX_SNR_{u}"] = np.array([150.0, 25.0, 20.0, 18.0, 22.0])
-            f[f"NGMIX_FLAGS_{u}"] = np.zeros(n, dtype=np.int32)
-            f[f"NGMIX_DETECTED_{u}"] = np.ones(n, dtype=np.int32)
-            f[f"NGMIX_RA_{u}"] = ra
-            f[f"NGMIX_DEC_{u}"] = dec
-            # Row 1 has a joint HSC-z shape fit that must survive empty coadd z.
-            f[f"NGMIX_HSC_Z_{u}"] = np.array([0, 1, 0, 0, 0], dtype=np.int32)
-            f[f"NGMIX_SNR_R_{u}"] = np.array([150.0, 20.0, 20.0, 18.0, 22.0])
-            f[f"NGMIX_FLUX_Z_{u}"] = np.array([0.0, 500.0, 0.0, 0.0, 0.0])
-            f[f"NGMIX_FLUX_ERR_Z_{u}"] = np.full(n, 30.0)
-            f[f"NGMIX_SNR_Z_{u}"] = np.array([0.0, 15.0, 0.0, 0.0, 0.0])
+    cat = {}
+    cat["OBJECT_ID"] = np.arange(1, n + 1, dtype=np.int64)
+    cat["NGMIX_SLOT"] = np.zeros(n, dtype=np.int32)
+    cat["XWIN_WORLD"] = ra
+    cat["YWIN_WORLD"] = dec
+    cat["MAG_AUTO"] = np.array([19.0, 21.0, 21.5, 22.0, 21.2])
+    cat["FLAGS"] = np.zeros(n, dtype=np.int32)
+    for t in TYPES:
+        u = t.upper()
+        cat[f"NGMIX_T_{u}"] = np.array([0.0, 0.3, 0.4, 0.35, 0.45])
+        cat[f"NGMIX_G1_{u}"] = np.zeros(n)
+        cat[f"NGMIX_G2_{u}"] = np.zeros(n)
+        cat[f"NGMIX_FLUX_{u}"] = np.array([4000.0, 400.0, 300.0, 250.0, 350.0])
+        cat[f"NGMIX_SNR_{u}"] = np.array([150.0, 25.0, 20.0, 18.0, 22.0])
+        cat[f"NGMIX_FLAGS_{u}"] = np.zeros(n, dtype=np.int32)
+        cat[f"NGMIX_DETECTED_{u}"] = np.ones(n, dtype=np.int32)
+        cat[f"NGMIX_RA_{u}"] = ra
+        cat[f"NGMIX_DEC_{u}"] = dec
+        # Row 1 has a joint HSC-z shape fit that must survive empty coadd z.
+        cat[f"NGMIX_HSC_Z_{u}"] = np.array([0, 1, 0, 0, 0], dtype=np.int32)
+        cat[f"NGMIX_SNR_R_{u}"] = np.array([150.0, 20.0, 20.0, 18.0, 22.0])
+        cat[f"NGMIX_FLUX_Z_{u}"] = np.array([0.0, 500.0, 0.0, 0.0, 0.0])
+        cat[f"NGMIX_FLUX_ERR_Z_{u}"] = np.full(n, 30.0)
+        cat[f"NGMIX_SNR_Z_{u}"] = np.array([0.0, 15.0, 0.0, 0.0, 0.0])
 
     rng = np.random.default_rng(11)
     yy, xx = np.mgrid[:side, :side]
@@ -373,9 +369,9 @@ def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others
 
     with caplog.at_level("WARNING"):
         out = ap_mod.AperturePhotometry(
-            cat_path, "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
-            str(bundle), tmp_path / "ap.parquet", bands=("r", "z", "z2"), n_workers=1,
-        ).process()
+            "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
+            str(bundle), bands=("r", "z", "z2"), n_workers=1,
+        ).measure(cat)
 
     expected_msg = "no clean PSF stars" if reason == "no_stars" else "no clear sky"
     assert any(
@@ -402,6 +398,6 @@ def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others
         )
         with pytest.raises(ValueError, match="boom"):
             ap_mod.AperturePhotometry(
-                cat_path, "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
-                str(bundle), tmp_path / "ap2.parquet", bands=("r", "z", "z2"), n_workers=1,
-            ).process()
+                "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
+                str(bundle), bands=("r", "z", "z2"), n_workers=1,
+            ).measure(cat)

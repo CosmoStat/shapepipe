@@ -16,7 +16,7 @@ from pathlib import Path
 # "expected" (a declared unit with no manifest for one of these is not run).
 TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
                "tile_merge_headers", "tile_photometry", "tile_vignets",
-               "tile_ngmix", "tile_merge_cats", "tile_make_cat"]
+               "tile_ngmix", "tile_make_cat"]
 EXP_STAGES = ["exp_get_images", "exp_split", "exp_psf"]
 
 # exp_persist is excluded: its manifest lives on products_dir, while this

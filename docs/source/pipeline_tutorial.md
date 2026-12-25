@@ -136,7 +136,7 @@ single exposure — inside that unit's own directory:
 | --- | --- |
 | tile, prepare phase | `tile_get_images` → `tile_uncompress` → `tile_find_exposures` |
 | exposure | `exp_get_images` → `exp_split` → `exp_psf` → `exp_persist` → `clean_exposure` |
-| tile, compute phase | `tile_exp_forest` → `tile_merge_headers` → `tile_photometry` → `tile_vignets` → `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `clean_tile` |
+| tile, compute phase | `tile_exp_forest` → `tile_merge_headers` → `tile_photometry` → `tile_vignets` → `tile_ngmix` → `tile_make_cat` → `clean_tile` |
 
 Each rule calls
 
@@ -332,11 +332,8 @@ writing its own `run_sp_tile_ngmix_Ng<X>u` output directory.
 
 ## Paste catalogues
 
-`tile_merge_cats` merges the parallel `ngmix` output files from the previous
-step into one file with `merge_sep`, in `run_sp_Ms`.
-
-`tile_make_cat` then pastes the previously obtained information into a _final_
-shape catalogue via `make_cat`, in `run_sp_Mc`. Included are galaxy detection
+`tile_make_cat` pastes the parallel `ngmix` output files and the other information
+obtained so far into a _final_ shape catalogue via `make_cat`, in `run_sp_Mc`. Included are galaxy detection
 and basic measurement parameters, the PSF model at galaxy positions, and the
 shape measurement. The rule publishes that
 catalogue onto the persistent root as

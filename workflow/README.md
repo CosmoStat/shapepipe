@@ -78,7 +78,7 @@ Each shard writes `<products_dir>/shard_<pixel>/products/`:
 - `final_cat_<run>_shard_<pixel>.hdf5` — galaxy shapes, photometry, and photo-z (one table per tile)
 - `full_starcat_<run>_shard_<pixel>.hdf5` — PSF validation and fitted stars
 - `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>_shard_<pixel>.hsp` — exposure footprint/defect maps
-- `tiles/<prefix>/<tile>/` — per-tile catalogue, `tractor_phot`, `frostz_sed`, and `aperture_phot`
+- `tiles/<prefix>/<tile>/` — per-tile catalogue, `tractor_phot` and `frostz_sed`
 - `exp/<prefix>/<exposure>/psf/<exposure>.tar` — PSF models and validation tables (with `shards.publish_exp: true`)
 
 Beside `products/` sit `COMPLETE.json` (written only when every tile finishes), `STATUS.json`
@@ -104,8 +104,8 @@ r coadd header (`rules/prepare.smk`), then Pass 2 runs exposures and tiles (`rul
 | Exposure masks | `exp_get_images`, `exp_split`, `exp_weightmask` | split 40 CCDs; mask saturation, bleed trails, cosmic rays, satellites; calibrate inverse-variance weights |
 | PSF | `exp_psf`, `exp_persist`, `exp_maps` | detect stars, veto manual mask and Gaia DR4 binaries, fit one focal-plane pixel+colour PSF across 40 CCDs, archive `.psf` + validation tables, rasterize footprint/defect maps |
 | Detection, photometry & photo-z | `tile_exp_forest`, `tile_merge_headers`, `tile_photometry` | link tile's exposures, merge WCS headers; detect on PSF-filtered r coadd, align Subaru z and g for the shapes, multi-band Tractor fluxes (`u,g,r,i,z/z2`), frostz photo-z + spectral moments |
-| Galaxy PSF & shapes | `tile_vignets`, `tile_ngmix` (16 chunks), `tile_merge_cats` | interpolate per-epoch PSF at galaxy positions/colours; detect and fit metacalibrated shapes (joint with Subaru's z and g when `hsc_z_dir` and `hsc_g_dir` are set) |
-| Assembly & apertures | `tile_make_cat`, `tile_aperture`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | assemble per-tile catalogue with sky masks, measure per-metacal-image aperture fluxes/photo-z, merge shard catalogues |
+| Galaxy PSF & shapes | `tile_vignets`, `tile_ngmix` (16 chunks) | interpolate per-epoch PSF at galaxy positions/colours; detect and fit metacalibrated shapes (joint with Subaru's z and g when `hsc_z_dir` and `hsc_g_dir` are set) |
+| Assembly & apertures | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | join the chunks into a catalogue per tile with sky masks, measure per-metacal-image aperture fluxes/photo-z, merge shard catalogues |
 
 ## Configuration
 

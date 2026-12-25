@@ -1,10 +1,13 @@
 """One tile, from its exposures to its catalogue:
 
-    tile_exp_forest -> tile_merge_headers -> tile_photometry -> tile_vignets -> tile_ngmix x N
-                       -> tile_merge_cats -> tile_make_cat -> tile_aperture
+    tile_exp_forest -> tile_merge_headers -> tile_photometry
+                                          -> tile_vignets -> tile_ngmix x N
+                                                          -> tile_make_cat
 
-tile_photometry finds the objects and, with tractor.bands, fits Tractor and frostz;
-tile_aperture runs with photo-z and aperture_photometry (config.yaml).
+tile_photometry detects on the r coadd, prepares the planes that later steps read
+($SP_RUN/prepared/) and, with tractor.bands, fits Tractor photometry and photo-z.
+tile_make_cat joins the chunks of tile_ngmix, measures every row's photometry and photo-z
+on its own images where aperture_photometry is on (config.yaml), and writes the catalogue.
 
 A tile waits for the manifests of its exposures. ShapePipe finds their files through the
 "forest", a directory of links per tile (build_forest.py), which is $SP_EXP.
@@ -76,7 +79,7 @@ if PSF_MODEL == "fitted":
 
 def photometry_env(tile):
     """What Tractor and frostz read, on the coadds (config_tile_Ph.ini) and on each
-    image (config_tile_Ap.ini)."""
+    image (config_tile_Mc.ini)."""
     env = {}
     if TRACTOR_PHOTOMETRY:
         env["SP_TRACTOR_BAND_DIRS"] = ",".join(TRACTOR_CFG["band_dirs"])
@@ -209,8 +212,8 @@ rule tile_vignets:
 
 
 # Detection and shapes on each metacalibrated image, in chunks of the tile's sky, from the
-# exposures themselves. Each chunk writes a directory of its own, and merge_sep_cats finds
-# chunks 2 to N from the path of the first.
+# exposures themselves. Each chunk writes a directory of its own, and tile_make_cat reads
+# chunks 1 to N from the path of the first.
 rule tile_ngmix:
     input:
         vignets  = rules.tile_vignets.output.manifest,
@@ -255,33 +258,17 @@ def ngmix_chunkdirs(wc):
             for k in range(1, NGMIX_CHUNKS + 1)]
 
 
-# The gather: merge the N chunk catalogues. N_SPLIT_MAX comes from the workflow's
-# own chunk count via $NGMIX_N_CHUNKS (env-expanded by the module).
-rule tile_merge_cats:
-    input:
-        manifests = ngmix_manifests,
-        chunkdirs = ngmix_chunkdirs,
-    output:
-        manifest = f"{TILE_DIR}/manifests/tile_merge_cats.json"
-    log:
-        f"{TILE_DIR}/logs/tile_merge_cats.json"
-    params:
-        pre = lambda wc: unit_pre("tile_merge_cats", wc.tile,
-                                  env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS}),
-    priority: 80
-    threads: 1
-    resources:
-        mem_mb = lambda wc, attempt: 1000 * attempt,
-    shell:
-        sp_shell("tile_merge_cats", "config_tile_Ms.ini")
+MAKE_CAT_THREADS = 4 if APERTURE_PHOTOMETRY else 1
 
-# The tile's catalogue.
+# The tile's catalogue: the chunks of tile_ngmix, the sky masks, Tractor's photometry and
+# photo-z, and the photometry of every row on its own images.
 rule tile_make_cat:
     input:
         vignets = rules.tile_vignets.output.manifest,
-        ms    = rules.tile_merge_cats.output.manifest,
         exp_maps = tile_exp_maps,
         ph    = rules.tile_photometry.output.manifest,
+        ngmix = ngmix_manifests,
+        chunkdirs = ngmix_chunkdirs,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",
@@ -299,14 +286,15 @@ rule tile_make_cat:
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
-                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {})},
+                 **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
+                 **(photometry_env(wc.tile) if APERTURE_PHOTOMETRY else {})},
         ),
-    priority: 80
-    threads: 1
+    priority: 80 * MAKE_CAT_THREADS
+    threads: MAKE_CAT_THREADS
     resources:
-        mem_mb = lambda wc, attempt: 1000 * attempt,
+        mem_mb = lambda wc, attempt: (7500 if APERTURE_PHOTOMETRY else 1000) * attempt,
     shell:
-        sp_shell("tile_make_cat", "config_tile_Mc.ini",
+        sp_shell("tile_make_cat", "config_tile_Mc.ini", batch="1",
                  post="if [ $rc -eq 0 ]; then\n"
                       '  cp -f "$(ls -1 "$SP_RUN"/output/run_sp_tile_Mc/make_cat_runner'
                       '/output/final_cat*.hdf5 | head -1)" {output.final_cat}\n'
@@ -314,39 +302,10 @@ rule tile_make_cat:
                       '  mv -f {output.stats}.tmp {output.stats}\n'
                       + (
                           '  rm -rf "$SP_RUN/output/run_sp_tile_PiViVi"'
-                          ' "$SP_RUN/output/run_sp_tile_Ms"'
                           ' "$SP_RUN/output/run_sp_tile_Mc"\n'
                           if config["clean"] else ""
                       )
                       + "fi\n")
-
-
-# --- photometry of each image -------------------------------------------------
-# Fluxes and photo-z of every row of the catalogue on its own five images.
-if APERTURE_PHOTOMETRY:
-
-    rule tile_aperture:
-        input:
-            cat = lambda wc: final_cat(wc.tile),
-        output:
-            table = f"{PROD_TILE_DIR}/aperture_phot-{{tile}}.parquet",
-        params:
-            pre = lambda wc: unit_pre(
-                "tile_aperture", wc.tile, env=photometry_env(wc.tile)
-            ),
-        priority: 280
-        threads: 4
-        resources:
-            mem_mb = lambda wc, attempt: 7500 * attempt,
-        shell:
-            THREADS_ENV
-            + "{params.pre}\n"
-            "set -euo pipefail\n"
-            'mkdir -p "$SP_RUN/aperture_input"\n'
-            'ln -sfn "{input.cat}" "$SP_RUN/aperture_input/final_cat$SP_UNIT_NUM.hdf5"\n'
-            'shapepipe_run -c "$SP_CONFIG/config_tile_Ap.ini" -b 1\n'
-            'cp "$SP_RUN/output/run_sp_tile_Ap/aperture_photometry_runner/output/'
-            'aperture_phot$SP_UNIT_NUM.parquet" "{output.table}"\n'
 
 
 # --- cleaning ---------------------------------------------------------------
@@ -355,7 +314,6 @@ rule clean_tile:
     input:
         lambda wc: final_cat(wc.tile),
         rules.tile_make_cat.output.stats,
-        lambda wc: [aperture_phot(wc.tile)] if APERTURE_PHOTOMETRY else []
     output:
         touch(f"{TILE_DIR}/cleaned")
     params:
@@ -371,7 +329,6 @@ rule clean_tile:
 rule final_cat_merge:
     input:
         [final_cat(t) for t in TILES],
-        aperture_targets()
     output:
         FINAL_CAT
     threads: 1
@@ -384,5 +341,4 @@ rule final_cat_merge:
         # final_cat.param followed by the optional stages' lists.
         f" --param-file <(cat '{CONFIG_DIR}/final_cat.param'"
         + "".join(f" '{path}'" for path in FINAL_CAT_EXTRA_PARAMS) + ")"
-        + (f" --aperture-param '{APERTURE_PARAM}'" if APERTURE_PHOTOMETRY else "") +
         f" --snapshot-json '{SNAPSHOT_JSON}'"

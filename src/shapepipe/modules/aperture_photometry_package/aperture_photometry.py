@@ -1,6 +1,6 @@
 """APERTURE PHOTOMETRY OF A SHAPE CATALOGUE.
 
-Measures every row of a finished catalogue with per-image detection on each
+Measures every row of a catalogue with per-image detection on each
 metacalibrated image's own terms: u, g, i and z on the tile's coadds, r from
 the shape fit.
 
@@ -16,9 +16,7 @@ shapes.
 
 from concurrent.futures import ThreadPoolExecutor
 import logging
-from pathlib import Path
 
-import h5py
 import numpy as np
 
 from scipy.spatial import cKDTree
@@ -136,55 +134,34 @@ class AperturePhotometry:
 
     Parameters
     ----------
-    cat_path : path-like
-        ``final_cat`` made with per-image detection.
     tile_id : str
         The tile, for the names of its coadds.
     band_dirs : iterable of path-like
         Directories that hold the coadds and their weights.
     dust_map_path, bundle_path : path-like
         HEALPix map of ``E(B-V)``, and the frostz weights.
-    output_path : path-like
-        The table to write, row for row with ``cat_path``.
     bands : iterable of str
-        Bands to measure; the table holds NaN for the others.
+        Bands to measure; the others are NaN.
     n_workers : int
         Threads for coadd-band measurement and the photo-z.
     """
 
     def __init__(
-        self, cat_path, tile_id, band_dirs, dust_map_path, bundle_path,
-        output_path, bands=BANDS, n_workers=1, w_log=None,
+        self, tile_id, band_dirs, dust_map_path, bundle_path,
+        bands=BANDS, n_workers=1, w_log=None,
     ):
-        self.cat_path = cat_path
         self.tile_id = tile_id
         self.band_dirs = band_dirs
         self.dust_map_path = dust_map_path
         self.bundle_path = bundle_path
-        self.output_path = Path(output_path)
         self.bands = tuple(bands)
         self.n_workers = n_workers
         self.w_log = LOGGER if w_log is None else w_log
         self.sky = {}  # what each coadd's zero was moved by [counts]
 
-    def process(self):
-        """Measure, write the table, and return it as a dict of columns."""
-        with h5py.File(self.cat_path) as f:
-            keys = ("T", "G1", "G2", "FLUX", "SNR", "FLAGS", "DETECTED", "RA", "DEC")
-            names = [f"NGMIX_{k}_{t.upper()}" for k in keys for t in TYPES]
-            names += [
-                "OBJECT_ID", "NGMIX_SLOT", "XWIN_WORLD", "YWIN_WORLD",
-                "MAG_AUTO", "FLAGS",
-            ]
-            hsc = [b for b in HSC_BANDS if f"NGMIX_HSC_{b.upper()}_NOSHEAR" in f]
-            names += [
-                f"NGMIX_{k}_{t.upper()}" for t in TYPES
-                for k in (["SNR_R"] if hsc else []) + [
-                    f"{k}_{b.upper()}"
-                    for b in hsc for k in ("HSC", "SNR", "FLUX", "FLUX_ERR")
-                ]
-            ]
-            cat = {name: f[name][()] for name in names}
+    def measure(self, cat):
+        """The columns of photometry and photo-z for the rows of ``cat``, the
+        columns of a final catalogue made with per-image detection."""
         ebv = tile.lookup_ebv(
             cat["XWIN_WORLD"], cat["YWIN_WORLD"], self.dust_map_path
         )
@@ -192,6 +169,7 @@ class AperturePhotometry:
         n = len(ebv)
         flux = np.full((len(TYPES), n, len(BANDS)), np.nan)
         err = flux.copy()
+        hsc = [b for b in HSC_BANDS if f"NGMIX_HSC_{b.upper()}_NOSHEAR" in cat]
 
         r_light = (
             tile.smooth_light(*self.load_coadd("r")[:2])
@@ -227,7 +205,7 @@ class AperturePhotometry:
                 flux[t, :, k], err[t, :, k] = f * scale, np.sqrt(v) * scale
 
         bundle = load_bundle(self.bundle_path)
-        out = {key: cat[key] for key in ("OBJECT_ID", "NGMIX_SLOT")}
+        out = {}
         r = BANDS.index("r")
         for t, name in enumerate(TYPES):
             name = name.upper()
@@ -240,7 +218,6 @@ class AperturePhotometry:
             for k, band in enumerate(BANDS):
                 out[f"FLUX_AP_{band}_{name}"] = flux[t, :, k].astype("f4")
                 out[f"FLUXERR_AP_{band}_{name}"] = err[t, :, k].astype("f4")
-        self.write(out)
         return out
 
     def load_coadd(self, band):
@@ -311,11 +288,3 @@ class AperturePhotometry:
             seen = np.where(missing <= MAX_MISSING, 1 - missing, np.nan)
             flux[rows], var[rows] = f / seen, v / seen**2
             yield flux * wings, var * wings**2
-
-    def write(self, columns):
-        """Write the table."""
-        import pyarrow as pa
-        import pyarrow.parquet as pq
-
-        self.output_path.parent.mkdir(parents=True, exist_ok=True)
-        pq.write_table(pa.table(columns), self.output_path)

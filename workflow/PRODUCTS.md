@@ -9,7 +9,7 @@ its verdict (`psf_headers.json`, `psf_gate.json`).
 | `final_cat_<run>.hdf5` | the galaxies: one dataset per tile, in the group `patches/<run>` |
 | `full_starcat_<run>.hdf5` | the PSF at its validation stars, one dataset per exposure in `exposures/`; the fitted stars in `psfex_stars/` |
 | `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>.hsp` | maps of the exposures |
-| `tiles/<prefix>/<tile>/` | each tile's own catalogue, `tractor_phot`, `frostz_sed` and `aperture_phot` tables, and `tile_make_cat.json` |
+| `tiles/<prefix>/<tile>/` | each tile's own catalogue, `tractor_phot` and `frostz_sed` tables, and `tile_make_cat.json` |
 | `exp/<prefix>/<exposure>/psf/<exposure>.tar` | with `shards.publish_exp: true`, the PSF models and validation catalogues of its CCDs (`scripts/persist_exp.py`) |
 | `index/run_report.json` | what succeeded and what failed |
 
@@ -50,11 +50,9 @@ sky of the tile, whatever the tile detection found, which adds
 | `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how the PSF-filtered image found it (1 with an island of its own, 2 with one that covers several outlines, 3 with one closer than 5 pixels to its outline, 4 with one on empty sky, where the outline is a disc of 2.5 pixels' radius, and a pixel in two such discs belongs to the nearer centre; -1 not found), its peak significance, and its outline's area [pixels] |
 | `TILE_OBJECT_DIST` | distance [arcsec] from (`RA`, `DEC`) to the tile object whose `NUMBER` the row carries; beyond 1″ the repeated tile-object columns (`Z_PHOT`, `FLUX_*`, `MAG_AUTO`, `B_LN`, `V_DCR`) belong to another galaxy, `PSF_COLOUR_OWN` is 0, and the PSF uses the sample mean colour |
 
-With `aperture_photometry`, the merged catalogue adds each row's own photometry
-on every image (`config/cfis/final_cat_aperture.param`): `FLUX_AP_<band>_<TYPE>`
-and `FLUXERR_AP_<band>_<TYPE>` [uJy], NaN where the band has no data, and
-`Z_PHOT_<TYPE>`. They stay in `aperture_phot-<tile>.parquet` beside each tile's
-`final_cat`, which does not hold them.
+With `aperture_photometry`, the catalogue has each row's own photometry on every
+image (`config/cfis/final_cat_aperture.param`): `FLUX_AP_<band>_<TYPE>` and `FLUXERR_AP_<band>_<TYPE>`
+[uJy], NaN where the band has no data, and `Z_PHOT_<TYPE>`.
 
 `TILE_OBJECT_DIST` is a diagnostic: **never cut or bin on it**. The rows far
 from a tile object are the galaxies the tile's one detection missed, so

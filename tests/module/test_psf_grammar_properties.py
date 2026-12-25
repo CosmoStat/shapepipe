@@ -46,7 +46,7 @@ from astropy.io import fits
 from hypothesis import given, settings
 from hypothesis import strategies as st
 
-from shapepipe.modules.make_cat_package.make_cat import SaveCatalogue
+from shapepipe.modules.make_cat_package.make_cat import SaveCatalogue, read_chunks
 
 
 # ---------------------------------------------------------------------------
@@ -163,7 +163,7 @@ def _run_save_ngmix(ngmix_path, obj_ids, cat_size_target=None):
     )
     inst._w_log = _NullLogger()
 
-    err_msg = inst._save_ngmix_data(str(ngmix_path))
+    err_msg = inst._save_ngmix_data(read_chunks(ngmix_path))
     assert err_msg is None
     return inst._output_dict
 

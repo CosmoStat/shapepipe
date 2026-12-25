@@ -14,6 +14,7 @@ from concurrent.futures import ThreadPoolExecutor
 
 import h5py
 import numpy as np
+from astropy.io import fits
 from sqlitedict import decode as _sqlite_decode
 
 from shapepipe.modules.ngmix_package.batches import HSC_BANDS
@@ -114,7 +115,7 @@ def read_sextractor_data(sexcat_path, remove_vignet=True):
     raw = sexcat_file.get_data()
     skip = ("VIGNET", "SEG_VIGNET", "SEG_LABEL") if remove_vignet else ()
     columns = {
-        name: np.array(raw[name], copy=True)
+        name: raw[name].astype(raw[name].dtype.newbyteorder("="))
         for name in raw.dtype.names
         if name not in skip
     }
@@ -142,7 +143,54 @@ def slots(numbers):
     return out
 
 
-def expand_slots(final_cat, ngmix_cat_path):
+def chunk_path(first, n):
+    """Path of chunk ``n``'s catalogue, from that of chunk 1.
+
+    The number changes in the run directory's name alone
+    (``run_sp_tile_ngmix_Ng1u``), as the directories above hold digits too.
+    """
+    parts = str(first).split(os.sep)
+    for idx in reversed(range(len(parts))):
+        if parts[idx].startswith("run_") and "1" in parts[idx]:
+            parts[idx] = parts[idx].replace("1", str(n), 1)
+            return os.sep.join(parts)
+    raise ValueError(f"no run directory in {first} has the number of chunk 1")
+
+
+def read_chunks(first, n_chunks=1):
+    """The shape catalogue that ``n_chunks`` files hold in parts.
+
+    Parameters
+    ----------
+    first : str
+        Chunk 1's catalogue; :func:`chunk_path` finds the others
+    n_chunks : int
+        Number of chunks
+
+    Returns
+    -------
+    dict
+        For each table of the files (ngmix: ``1M``, ``1P``, ``2M``, ``2P``
+        and ``NOSHEAR``), column name to array
+    """
+    chunks = []
+    for path in [first] + [chunk_path(first, n) for n in range(2, n_chunks + 1)]:
+        with fits.open(path, memmap=False) as hdus:
+            chunks.append({hdu.name: hdu.data for hdu in hdus[1:]})
+
+    def column(table, name):
+        parts = [np.asarray(chunk[table][name]) for chunk in chunks]
+        # A chunk without galaxies has float columns, whatever the others' type.
+        parts = [part for part in parts if len(part)] or parts[:1]
+        return np.concatenate(parts, dtype=parts[0].dtype.newbyteorder("="))
+
+    return {
+        table: {name: column(table, name) for name in data.dtype.names}
+        for table, data in chunks[0].items()
+    }
+
+
+def expand_slots(final_cat, tables):
     """Give every row of per-image detection its row of the final catalogue.
 
     With ``PER_IMAGE_DETECTION`` an ngmix row names the tile object nearest
@@ -174,16 +222,13 @@ def expand_slots(final_cat, ngmix_cat_path):
     ----------
     final_cat : dict
         Final catalogue columns, updated in place; must hold ``NUMBER``
-    ngmix_cat_path : str
-        Path to the ngmix catalogue
+    tables : dict
+        The ngmix catalogue, from :func:`read_chunks`
 
     @sc [decision:detection.per_image_detection]
     """
-    ngmix_cat = file_io.FITSCatalogue(ngmix_cat_path)
-    ngmix_cat.open()
-    data = ngmix_cat.get_data()
-    if "detected" not in data.dtype.names:
-        ngmix_cat.close()
+    data = tables["NOSHEAR"]
+    if "detected" not in data:
         return
     numbers = data["id"].tolist()
     counts = Counter(numbers)
@@ -191,7 +236,6 @@ def expand_slots(final_cat, ngmix_cat_path):
         zip(numbers, slots(numbers).tolist()),
         zip(data["ra_stamp"].tolist(), data["dec_stamp"].tolist()),
     ))
-    ngmix_cat.close()
 
     repeats = [max(counts[number], 1) for number in final_cat["NUMBER"].tolist()]
     for name, values in final_cat.items():
@@ -451,7 +495,7 @@ class SaveCatalogue:
     def process(
         self,
         mode="",
-        cat_path=None,
+        cat=None,
         moments=False,
         n_epoch_slots=None,
         epoch_slots=True,
@@ -461,9 +505,10 @@ class SaveCatalogue:
         Parameters
         ----------
         mode : str
-            Run mode, options are ``ngmix`` or ``psf``
-        cat_path : str
-            Path to input catalogue
+            Run mode, options are ``ngmix``, ``genshear`` or ``psf``
+        cat : dict or str
+            The shape catalogue (:func:`read_chunks`), or in ``psf`` mode the
+            path of the PSF catalogue
         moments : bool
             Option to run ``ngmix`` mode with moments
         n_epoch_slots : int, optional
@@ -484,11 +529,11 @@ class SaveCatalogue:
 
         err_msg = None
         if mode == "ngmix":
-            err_msg = self._save_ngmix_data(cat_path, moments)
+            err_msg = self._save_ngmix_data(cat, moments)
         elif mode == "genshear":
-            err_msg = self._save_genshear_data(cat_path)
+            err_msg = self._save_genshear_data(cat)
         elif mode == "psf":
-            self._save_psf_data(cat_path, n_epoch_slots, epoch_slots)
+            self._save_psf_data(cat, n_epoch_slots, epoch_slots)
         else:
             err_msg = (
                 f"Invalid process mode ({mode}) for "
@@ -542,7 +587,7 @@ class SaveCatalogue:
         else:
             self._output_dict[key] = value
 
-    def _save_ngmix_data(self, ngmix_cat_path, moments=False):
+    def _save_ngmix_data(self, tables, moments=False):
         """Save NGMIX Data.
 
         Save the NGMIX catalogue into the final one.
@@ -573,8 +618,8 @@ class SaveCatalogue:
 
         Parameters
         ----------
-        ngmix_cat_path : str
-            Path to NGMIX catalogue
+        tables : dict
+            The ngmix catalogue, from :func:`read_chunks`
         moments : bool, optional
             If True, write the parallel ``NGMIXm_*`` (moments-branch) columns.
 
@@ -600,25 +645,24 @@ class SaveCatalogue:
         """
         self._key_ends = ["1M", "1P", "2M", "2P", "NOSHEAR"]
 
-        ngmix_cat_file = file_io.FITSCatalogue(ngmix_cat_path)
-        ngmix_cat_file.open()
+        first = tables[self._key_ends[0]]
 
-        ngmix_n_epoch = ngmix_cat_file.get_data()["n_epoch_model"]
+        ngmix_n_epoch = first["n_epoch_model"]
         # A low match fraction can be valid (e.g. missing PSFs). Warn but
         # continue; unmatched detections retain their pre-filled sentinels.
         # Completeness gates reject premature or incomplete merges.
         if self._cat_size_target and len(ngmix_n_epoch) / self._cat_size_target < 0.1:
             warning = (
-                f"Merged shape catalogue {ngmix_cat_path} contains only "
+                "The shape catalogue contains only "
                 f"{len(ngmix_n_epoch)} of {self._cat_size_target} target "
                 "objects (<10%); continuing with sentinels for unmatched "
                 "detections."
             )
             self._w_log.warning(warning)
 
-        ngmix_mcal_types_fail = ngmix_cat_file.get_data()["mcal_types_fail"]
+        ngmix_mcal_types_fail = first["mcal_types_fail"]
         # Per-object blend flag: galaxy-only (non-moments), like N_EPOCH.
-        ngmix_neighbour_flag = ngmix_cat_file.get_data()["neighbour_flag"]
+        ngmix_neighbour_flag = first["neighbour_flag"]
         # Failed-epoch count (ngmix.do_ngmix_metacal) and defect diagnostics
         # (ngmix Postage_stamp.record_defects).
         defect_columns = {
@@ -630,13 +674,12 @@ class SaveCatalogue:
             "NGMIX_MIN_DIST_NOISEFILL": "min_dist_noisefill",
         }
         ngmix_defects = {
-            out: ngmix_cat_file.get_data()[col]
-            for out, col in defect_columns.items()
+            out: first[col] for out, col in defect_columns.items()
         }
         # Needed in both moments and non-moments modes (used unconditionally
         # below), so read them outside the branch.
-        ngmix_mcal_flags = ngmix_cat_file.get_data()["mcal_flags"]
-        ngmix_id = ngmix_cat_file.get_data()["id"]
+        ngmix_mcal_flags = first["mcal_flags"]
+        ngmix_id = first["id"]
 
         n_obj = len(self._obj_id)
         self._w_log.info(f"writing ngmix info for {n_obj} objects")
@@ -684,7 +727,7 @@ class SaveCatalogue:
             f"{prefix}_FLAGS_",
             np.full(n_obj, get_type_flags(never_fit), dtype=float),
         )
-        has_nfev = "nfev_fit" in ngmix_cat_file.get_data(self._key_ends[0]).dtype.names
+        has_nfev = "nfev_fit" in tables[self._key_ends[0]]
         if has_nfev:
             self._update_dict(
                 f"{prefix}_NFEV_FIT_",
@@ -742,7 +785,7 @@ class SaveCatalogue:
 
         if found.any():
             for key in self._key_ends:
-                ncf_data = ngmix_cat_file.get_data(key)
+                ncf_data = tables[key]
                 col_map = [
                     (f"{prefix}_G1_{key}", "g1"),
                     (f"{prefix}_G2_{key}", "g2"),
@@ -803,7 +846,7 @@ class SaveCatalogue:
 
         if per_image and not moments:
             for key in self._key_ends:
-                data = ngmix_cat_file.get_data(key)
+                data = tables[key]
                 for col, (fill, dtype) in PER_IMAGE_COLUMNS.items():
                     values = np.full(n_obj, fill, dtype=dtype)
                     values[found] = data[col][src_idx]
@@ -814,10 +857,9 @@ class SaveCatalogue:
         # NGMIX_SNR_<B> and NGMIX_FLUX[_ERR]_<B> per metacal type, and the
         # object's PSF in it from the noshear table. Rows ngmix never fit get
         # HSC_<B> 0 and NaN elsewhere.
-        names = ngmix_cat_file.get_data().dtype.names
-        bands = [band for band in HSC_BANDS if f"hsc_{band}" in names]
+        bands = [band for band in HSC_BANDS if f"hsc_{band}" in first]
         for key in self._key_ends if bands else ():
-            data = ngmix_cat_file.get_data(key)
+            data = tables[key]
             for col in ["s2n_r", *(c for b in bands for c in hsc_columns(b))]:
                 if "psf" not in col:
                     out = f"{col.upper().replace('S2N', 'SNR')}_{key}"
@@ -828,8 +870,6 @@ class SaveCatalogue:
                 values = np.full(n_obj, 0 if col.startswith("hsc") else np.nan)
                 values[found] = data[col][src_idx]
                 self._add2dict(f"NGMIX_{out}", values)
-
-        ngmix_cat_file.close()
 
         return None
 
@@ -968,9 +1008,8 @@ class SaveCatalogue:
 
         self._output_dict = {"N_EPOCH": n_epoch, **self._output_dict}
 
-    def _save_genshear_data(self, genshear_cat_path):
+    def _save_genshear_data(self, tables):
         """Save GENSHEAR Data into the final tile catalogue, matched by NUMBER."""
-        from astropy.io import fits
         from shapepipe.modules.genshear_package.genshear_measure import (
             DEFAULT_SIZE_CUTS,
             genshear_column_defaults,
@@ -980,48 +1019,24 @@ class SaveCatalogue:
         self._w_log.info(f"writing genshear info for {n_obj} objects")
         defaults = genshear_column_defaults(n_obj, size_cuts=DEFAULT_SIZE_CUTS)
 
-        with fits.open(genshear_cat_path) as hdul:
-            hdu = hdul["GENSHEAR"] if "GENSHEAR" in hdul else hdul[1]
-            data = hdu.data
-            names = list(data.names) if data is not None else []
+        data = tables["GENSHEAR"]
+        names = [col for col in data if col != "NUMBER"]
+        for col in names:
+            if col not in defaults:
+                integer = np.issubdtype(data[col].dtype, np.integer)
+                defaults[col] = np.full(
+                    n_obj, -1 if integer else 0.0, np.int32 if integer else np.float64
+                )
+        for col, arr in defaults.items():
+            self._add2dict(col, arr)
+
+        row = {num: k for k, num in enumerate(np.asarray(self._obj_id).tolist())}
+        pairs = [
+            (k, row[num]) for k, num in enumerate(data["NUMBER"].tolist())
+            if num in row
+        ]
+        if pairs:
+            src, dst = np.transpose(pairs)
             for col in names:
-                if col != "NUMBER" and col not in defaults:
-                    dt = data[col].dtype
-                    fill = -1 if np.issubdtype(dt, np.integer) else 0.0
-                    defaults[col] = np.full(
-                        n_obj,
-                        fill,
-                        dtype=np.int32 if np.issubdtype(dt, np.integer) else np.float64,
-                    )
-
-            for col, arr in defaults.items():
-                self._add2dict(col, arr)
-
-            if data is None or len(data) == 0 or n_obj == 0:
-                return None
-
-            gs_num = np.asarray(data["NUMBER"], dtype=np.int64)
-            target_num = np.asarray(self._obj_id, dtype=np.int64)
-            if len(gs_num) == n_obj and np.array_equal(gs_num, target_num):
-                for col in names:
-                    if col == "NUMBER":
-                        continue
-                    self._output_dict[col][:] = np.asarray(data[col])
-                return None
-
-            id_map = {int(num): idx for idx, num in enumerate(target_num)}
-            src_rows = []
-            dst_rows = []
-            for s_idx, num in enumerate(gs_num):
-                d_idx = id_map.get(int(num))
-                if d_idx is not None:
-                    src_rows.append(s_idx)
-                    dst_rows.append(d_idx)
-            if dst_rows:
-                s_arr = np.asarray(src_rows, dtype=np.int64)
-                d_arr = np.asarray(dst_rows, dtype=np.int64)
-                for col in names:
-                    if col == "NUMBER":
-                        continue
-                    self._output_dict[col][d_arr] = np.asarray(data[col])[s_arr]
+                self._output_dict[col][dst] = data[col][src]
         return None

@@ -154,7 +154,7 @@ def _run_save_ngmix(ngmix_path, obj_id, cat_size_target=None, w_log=None):
     )
     inst._w_log = w_log or _NullLogger()
 
-    err_msg = inst._save_ngmix_data(str(ngmix_path))
+    err_msg = inst._save_ngmix_data(make_cat.read_chunks(ngmix_path))
     assert err_msg is None
     return inst._output_dict
 
@@ -1338,3 +1338,41 @@ def test_make_cat_persists_nfev_fit_and_final_cat_params_keep_it(tmp_path):
         for ext in SHEAR_EXTS:
             assert f"NGMIX_NFEV_FIT_{ext}" in param_lines
             assert f"NGMIX_SNR_{ext}" in param_lines
+
+
+@pytest.mark.parametrize("chunks", [([10, 20], [], [30]), ([], [10, 20], [30])])
+def test_read_chunks_joins_the_files_of_a_tile(tmp_path, chunks):
+    """The rows of every chunk, in order, in every table; a missing one stops.
+    A chunk without galaxies has float columns and changes no type."""
+    paths = [
+        tmp_path / f"tiles/21/run_sp_tile_ngmix_Ng{k}u/output/ngmix-211-456.fits"
+        for k in (1, 2, 3)
+    ]
+    for path, ids in zip(paths, chunks):
+        path.parent.mkdir(parents=True)
+        _write_ngmix_cat(path, ids or [0])
+        if not ids:
+            with fits.open(path) as hdus:
+                empty = fits.HDUList([fits.PrimaryHDU()] + [
+                    fits.BinTableHDU.from_columns(
+                        [fits.Column(name, "D", array=[]) for name in h.columns.names],
+                        name=h.name,
+                    ) for h in hdus[1:]
+                ])
+            empty.writeto(path, overwrite=True)
+    tables = make_cat.read_chunks(str(paths[0]), 3)
+    assert list(tables) == SHEAR_EXTS
+    for table in tables.values():
+        npt.assert_array_equal(table["id"], [10, 20, 30])
+        assert table["id"].dtype.kind == "i"
+        assert all(col.dtype.isnative for col in table.values())
+    paths[2].unlink()
+    with pytest.raises(FileNotFoundError):
+        make_cat.read_chunks(str(paths[0]), 3)
+
+
+def test_chunk_path_changes_the_run_directory_alone():
+    first = "/scratch/run_1/tiles/21/210.282/output/run_sp_tile_ngmix_Ng1u/x/ngmix-210-282.fits"
+    assert make_cat.chunk_path(first, 12) == first.replace("Ng1u", "Ng12u")
+    with pytest.raises(ValueError, match="run directory"):
+        make_cat.chunk_path("/scratch/tiles/21/ngmix-210-282.fits", 2)

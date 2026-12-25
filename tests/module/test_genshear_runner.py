@@ -25,7 +25,6 @@ from shapepipe.modules.genshear_package.genshear_measure import (
 )
 from shapepipe.modules.genshear_runner import genshear_runner
 from shapepipe.modules.make_cat_package import make_cat
-from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import MergeSep
 
 
 def _write_sqlite_dict(path: Path, mapping: dict) -> None:
@@ -313,7 +312,7 @@ def test_genshear_shapepipe_wcs_vs_external_centroid_and_make_cat(tmp_path: Path
     ).process()
     assert np.max(np.abs(res_shift["e"] - res_wcs["e"])) > 1e-3
 
-    # Test chunked genshear_runner (2 chunks) -> MergeSep -> SaveCatalogue(mode='genshear')
+    # Test chunked genshear_runner (2 chunks) -> SaveCatalogue(mode='genshear')
     # and verify 100% match with workflow/config/cfis/final_cat_genshear.param!
     for ck, (rmin, rmax) in enumerate(((1, 2), (3, 4)), start=1):
         cdir = tmp_path / f"run_sp_tile_genshear_Gs{ck}u" / "genshear_runner" / "output"
@@ -350,8 +349,6 @@ def test_genshear_shapepipe_wcs_vs_external_centroid_and_make_cat(tmp_path: Path
             logging.getLogger("test_gs"),
         )
 
-    ms_out = tmp_path / "merged"
-    ms_out.mkdir()
     c1_file = (
         tmp_path
         / "run_sp_tile_genshear_Gs1u"
@@ -359,22 +356,9 @@ def test_genshear_shapepipe_wcs_vs_external_centroid_and_make_cat(tmp_path: Path
         / "output"
         / f"genshear{stores['fns']}.fits"
     )
-    MergeSep(
-        [str(c1_file)],
-        stores["fns"],
-        ["genshear"],
-        [".fits"],
-        str(ms_out),
-        2,
-        "always",
-        logging.getLogger("test_ms"),
-    ).process()
-    merged_gs = ms_out / f"genshear{stores['fns']}.fits"
-    assert merged_gs.is_file()
-
     final_cols = {"NUMBER": stores["numbers"].copy()}
     sc = make_cat.SaveCatalogue(final_cols, len(stores["numbers"]), logging.getLogger("test_mc"))
-    assert sc.process("genshear", str(merged_gs)) is None
+    assert sc.process("genshear", make_cat.read_chunks(c1_file, 2)) is None
     np.testing.assert_allclose(final_cols["GS_E1"], res_wcs["e"][:, 0], atol=1e-6)
     np.testing.assert_allclose(final_cols["GS_W_IV_S400"], res_wcs["w_iv"][0], atol=1e-6)
 
