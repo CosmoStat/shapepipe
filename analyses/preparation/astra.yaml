@@ -63,14 +63,17 @@ decisions:
   readout_pickup:
     label: Readout pickup subtracted before an exposure is split
     rationale: >-
-      Since January 2021 three quarters of MegaCam's r exposures show streaks from a pulse in
-      the readout electronics: it stays in one column for tens to thousands of rows, usually
-      at 1 to 3 times the sky noise a pixel, at the same pixel of all half chips read by one
-      controller. Detection takes some of it for galaxies with g1 near -0.8. [HARDCODED] split_exp
-      averages the 40 halves of each controller, and where a mean stands out fits two templates
-      made from the other 19 chips to each half and subtracts them. Exposures without significant
-      pickup, and simulated ones, are split as delivered. The survey's coadds, on which tile_photometry_runner
-      searches, still hold the streaks. Values: readout_pickup.py::PEAK = 22.
+      Since December 2020 most MegaCam r and u exposures show streaks from a pulse in
+      the readout electronics: it stays in one column for tens to thousands of rows, at
+      1 to 3 times the sky noise per pixel in r and 7 to 15 times in u, at the same pixel
+      of all half chips read by one controller. Detection takes some of it for galaxies
+      with g1 near -0.8. [HARDCODED] split_exp forms a 2-trimmed, clamped, row-median-filtered
+      mean of the 40 halves of each controller, and where either peak exceeds PEAK fits up to
+      four shared singular vectors of the other 19 chips (above the noise bulk, corrected
+      for errors-in-variables attenuation) to each half and subtracts them, preserving
+      integer or float dtype. Exposures without significant pickup, pre-2021 fast-crossing
+      pulses, single-chip bad columns, and simulated exposures are left untouched. The survey's
+      coadds, on which tile_photometry_runner searches, still hold the streaks. Values: readout_pickup.py::PEAK = 22.
     options:
       subtracted:
         label: Shared pattern of the other chips fitted to each half chip and subtracted

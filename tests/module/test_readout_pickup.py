@@ -10,7 +10,10 @@ import numpy.testing as npt
 import pytest
 from astropy.io import fits
 
-from shapepipe.modules.split_exp_package.readout_pickup import CONTROLLERS
+from shapepipe.modules.split_exp_package.readout_pickup import (
+    CONTROLLERS,
+    subtract_pickup,
+)
 from shapepipe.modules.split_exp_package.split_exp import SplitExposures
 
 ROWS, HALF = 600, 150
@@ -27,17 +30,17 @@ def _sky_and_stars(rng):
     return chips
 
 
-def _pickup(rng, controller):
+def _pickup(rng, controller, amp_range=(20, 50), delay_std=4.0):
     """Make a chirp in one column, with each half's own amplitude and delay."""
     pickup = np.zeros((40, ROWS, 2 * HALF))
     row = np.arange(200)
     for idx in controller:
         for step in (1, -1):
-            delay = rng.normal(0, 4)
+            delay = rng.normal(0, delay_std)
             wave = np.cos(2 * np.pi * (row - 100 - delay) / 70)
             wave *= np.exp(-(((row - 100) / 50) ** 2))
             half = pickup[idx][:, ::step]
-            half[STREAK] = rng.uniform(20, 50) * wave
+            half[STREAK] = rng.uniform(*amp_range) * wave
     return pickup
 
 
@@ -108,33 +111,45 @@ def test_without_pickup_bit_for_bit(tmp_path):
 
 
 def test_mean_half_matches_numpy_reference():
-    """In-place float32 _mean_half matches the float64 NumPy reference."""
+    """In-place 2-trimmed float32 _mean_half matches sorted NumPy reference."""
     from scipy.ndimage import gaussian_filter1d, median_filter
+
     from shapepipe.modules.split_exp_package import readout_pickup as rp
 
     rng = np.random.default_rng(11)
-    chips = [rng.integers(250, 350, size=(120, 200), dtype=np.int16) for _ in range(4)]
+    chips = [
+        rng.integers(250, 350, size=(120, 200), dtype=np.int16)
+        for _ in range(4)
+    ]
     got = rp._mean_half(chips)
 
     halves, owner = rp._halves(chips)
     sky, noise = np.transpose([rp._sky(c) for c in chips])
-    ref = np.zeros(halves[0].shape, dtype=np.float32)
+    stack = []
     for image, chip in zip(halves, owner):
-        pixels = (image - sky[chip]) / noise[chip]
-        ref += np.where(np.abs(pixels) < 5, pixels, 0)
-    ref = gaussian_filter1d(ref, rp.SMOOTH, axis=0)
+        bad = (image == rp.DEAD) | (image == rp.SATURATED)
+        pixels = np.where(bad, 0.0, (image - sky[chip]) / noise[chip])
+        stack.append(np.clip(pixels, -5.0, 5.0).astype(np.float32))
+    sorted_stack = np.sort(np.stack(stack, axis=0), axis=0)
+    ref = sorted_stack[2:-2].sum(axis=0, dtype=np.float32)
+    ref = median_filter(ref, (rp.ROW_MEDIAN, 1), mode="constant")
+    ref = gaussian_filter1d(ref, rp.SMOOTH, axis=0, mode="constant")
     ref = np.abs(ref - median_filter(ref, (1, 9)))
     ref /= 1.4826 * np.median(ref[::3, rp.MARGIN : -rp.MARGIN : 3])
     ref[:, : rp.MARGIN] = ref[:, -rp.MARGIN :] = 0
+    ref[: rp.ROW_MARGIN, :] = ref[-rp.ROW_MARGIN :, :] = 0
     npt.assert_allclose(got, ref, rtol=1e-5, atol=1e-5)
 
 
 def test_mean_half_ignores_nan_pixels():
-    """Float chips containing NaNs zero those pixels just like np.where(< 5)."""
+    """Float chips containing NaNs zero those pixels cleanly."""
     from shapepipe.modules.split_exp_package import readout_pickup as rp
 
     rng = np.random.default_rng(17)
-    chips = [rng.normal(300.0, 10.0, size=(120, 200)).astype(np.float32) for _ in range(4)]
+    chips = [
+        rng.normal(300.0, 10.0, size=(120, 200)).astype(np.float32)
+        for _ in range(4)
+    ]
     chips[0][13, 41] = np.nan
     chips[1][60, 150] = np.nan
     got = rp._mean_half(chips)
@@ -145,9 +160,6 @@ def test_mean_half_ignores_nan_pixels():
 def test_split_exp_supports_gzip_fits(tmp_path):
     """Stream-compressed .fits.gz MEFs split cleanly without BytesIO errors."""
     import gzip
-
-    from astropy.io import fits
-    from shapepipe.modules.split_exp_package.split_exp import SplitExposures
 
     raw = tmp_path / "exp.fits"
     arr = np.arange(16, dtype=np.int16).reshape(4, 4)
@@ -167,3 +179,95 @@ def test_split_exp_supports_gzip_fits(tmp_path):
     ).process()
     with fits.open(out_dir / "weight-1-0.fits") as hdul:
         npt.assert_array_equal(hdul[0].data, arr)
+
+
+def test_high_snr_float_u_pickup_goes_and_bright_stars_stay():
+    """Remove 10-14 sigma float32 u streaks without clamping bright stars.
+
+    Verifies that bright stars above 32760 keep their float32 flux, fractional
+    precision is preserved, and dead chips, dead pixels, and NaNs stay intact.
+    """
+    rng = np.random.default_rng(9)
+    truth = rng.normal(30.0, 6.0, (40, ROWS, 2 * HALF)).astype(np.float32)
+    y, x = np.indices(truth[0].shape)
+    star = (
+        50000.0 * np.exp(-((y - 300) ** 2 + (x - STREAK[1]) ** 2) / 8)
+    ).astype(np.float32)
+    truth[4] += star
+    gal = (
+        45.0 * np.exp(-((y - 280) ** 2 + (x - STREAK[1]) ** 2) / 12)
+    ).astype(np.float32)
+    truth[7] += gal
+
+    pickup = _pickup(
+        rng, CONTROLLERS[0], amp_range=(55, 95), delay_std=7.0
+    ).astype(np.float32)
+    delivered = truth + pickup
+    delivered[1] = truth[1] = 0.0
+    delivered[2, 290:310, STREAK[1]] = truth[2, 290:310, STREAK[1]] = 0.0
+    delivered[3, 250, STREAK[1]] = truth[3, 250, STREAK[1]] = np.nan
+    chips = [delivered[i].copy() for i in range(40)]
+    peaks = subtract_pickup(chips)
+    cleaned = np.array(chips)
+
+    assert peaks[0] > 40
+    on_streak = (pickup != 0) & (truth != 0) & np.isfinite(truth)
+    sky_streak = on_streak.copy()
+    sky_streak[4] = False
+    left = cleaned - truth
+    assert np.std(pickup[sky_streak]) > 25.0
+    assert np.std(left[sky_streak]) < 2.5
+    assert cleaned[4, 300, STREAK[1]] > 45000.0
+    assert np.any(cleaned[0] != np.rint(cleaned[0]))
+    npt.assert_array_equal(cleaned[1], 0.0)
+    npt.assert_array_equal(cleaned[2, 290:310, STREAK[1]], 0.0)
+    assert np.isnan(cleaned[3, 250, STREAK[1]])
+    gal_box = np.s_[265:296, STREAK[1] - 15 : STREAK[1] + 16]
+    flux_err = (cleaned[7][gal_box] - truth[7][gal_box]).sum() / gal[
+        gal_box
+    ].sum()
+    assert abs(flux_err) < 0.05
+
+
+def test_fast_crossing_pre2021_pulse_and_border_untouched():
+    """Fast-crossing pulse, border rows, and one-chip dark column stay raw."""
+    rng = np.random.default_rng(12)
+    chips = [
+        rng.normal(25.0, 6.0, (ROWS, 2 * HALF)).astype(np.float32)
+        for _ in range(40)
+    ]
+    for chip in chips:
+        chip[300:305, 90] -= 72.0
+        chip[300:305, 2 * HALF - 1 - 90] -= 72.0
+        chip[0:4, 110] += 40.0
+        chip[0:4, 2 * HALF - 1 - 110] += 40.0
+    chips[6][:, 120] -= 27.0
+    before = [c.copy() for c in chips]
+    peaks = subtract_pickup(chips)
+    assert max(peaks) < 22
+    for b, a in zip(before, chips):
+        npt.assert_array_equal(a, b)
+
+
+def test_single_chip_bad_column_does_not_leak_to_other_chips():
+    """Single-chip -4.5 sigma bad column does not clone onto other chips."""
+    rng = np.random.default_rng(17)
+    truth = rng.normal(35.0, 6.0, (40, ROWS, 2 * HALF)).astype(np.float32)
+    pickup = _pickup(
+        rng, CONTROLLERS[0], amp_range=(50, 85), delay_std=6.0
+    ).astype(np.float32)
+    delivered = truth + pickup
+    base = [delivered[i].copy() for i in range(40)]
+    subtract_pickup(base)
+
+    with_bad = [delivered[i].copy() for i in range(40)]
+    with_bad[6][:, STREAK[1]] -= 27.0
+    with_bad[6][:, 115] -= 27.0
+    subtract_pickup(with_bad)
+
+    for idx in range(40):
+        if idx == 6:
+            continue
+        npt.assert_array_equal(with_bad[idx][:, 115], base[idx][:, 115])
+        diff = (with_bad[idx][STREAK] - base[idx][STREAK]) / 6.0
+        assert np.std(diff) < 0.2
