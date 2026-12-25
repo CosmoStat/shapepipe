@@ -120,3 +120,51 @@ def test_boolean_halo_maps_preserve_bit_identity(tmp_path):
     npt.assert_array_equal(bright, [False, True, True, False])
     assert faint.dtype == np.dtype(bool)
     assert bright.dtype == np.dtype(bool)
+
+
+def test_npoint_counts_pointing_bit_across_exposure_fragments(tmp_path):
+    """N_POINT sums bit 0 (pointing hull) across exposure fragments, ignoring
+    non-pointing bits (e.g. ear CCDs with bits 1/2 only) and off-coverage pixels."""
+    # Fragment 1: obj 0 = pointing+CCD+validated (7), obj 1 = pointing gap (1),
+    # obj 2 = ear CCD only (6, no pointing bit), obj 3 = off-coverage.
+    # Fragment 2: obj 0 = pointing+CCD (3), obj 2 = pointing+CCD (3).
+    f1 = healsparse.HealSparseMap.make_empty(
+        NSIDE_COVERAGE, NSIDE_SPARSE, np.uint16
+    )
+    f1.update_values_pos(
+        RA[:3], DEC[:3], np.array([7, 1, 6], dtype=np.uint16), lonlat=True
+    )
+    f2 = healsparse.HealSparseMap.make_empty(
+        NSIDE_COVERAGE, NSIDE_SPARSE, np.uint16
+    )
+    f2.update_values_pos(
+        RA[[0, 2]], DEC[[0, 2]], np.array([3, 3], dtype=np.uint16), lonlat=True
+    )
+    p1, p2 = tmp_path / "maps-1000001.hsp", tmp_path / "maps-1000002.hsp"
+    f1.write(str(p1))
+    f2.write(str(p2))
+
+    cat = _final_cat()
+    make_cat.save_npoint_data(cat, [str(p1), str(p2)], _NullLogger())
+    assert cat["N_POINT"].dtype == np.dtype(np.int32)
+    npt.assert_array_equal(cat["N_POINT"], [2, 1, 1, 0])
+
+    # Per-image RA/DEC take precedence over XWIN_WORLD/YWIN_WORLD when present.
+    cat_per_image = {
+        "NUMBER": np.arange(len(RA)),
+        "XWIN_WORLD": np.full(len(RA), 200.0),
+        "YWIN_WORLD": np.full(len(RA), -40.0),
+        "RA": RA,
+        "DEC": DEC,
+    }
+    make_cat.save_npoint_data(cat_per_image, [str(p1), str(p2)], _NullLogger())
+    npt.assert_array_equal(cat_per_image["N_POINT"], [2, 1, 1, 0])
+
+    # Zero-object tile writes an empty int32 N_POINT column.
+    empty = {
+        "NUMBER": np.empty(0, dtype=np.int64),
+        "XWIN_WORLD": np.empty(0, dtype=np.float64),
+        "YWIN_WORLD": np.empty(0, dtype=np.float64),
+    }
+    make_cat.save_npoint_data(empty, [str(p1), str(p2)], _NullLogger())
+    assert empty["N_POINT"].shape == (0,) and empty["N_POINT"].dtype == np.dtype(np.int32)

@@ -286,3 +286,19 @@ def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
         if rule_name in density:
             assert density[rule_name] == density["tile_make_cat"]
     assert density["tile_make_cat"] == max(density.values())
+
+
+def test_tile_make_cat_reads_exposure_maps_iff_psf_is_fitted(campaign, dag):
+    """Fitted-PSF runs feed each tile's exposure maps into tile_make_cat for N_POINT."""
+    for job in dag.jobs_for("tile_make_cat"):
+        tile = job.wildcards.tile
+        expected = [
+            str(campaign.products_dir / "exp" / exp[:2] / exp / "maps" / f"maps-{exp}.hsp")
+            for exp in campaign.tiles[tile]
+        ]
+        if campaign.psf_model == "fitted":
+            assert set(expected) <= set(map(str, job.input))
+            assert f"export SP_EXP_MAP_PATHS='{','.join(expected)}'" in job.params.pre
+        else:
+            assert not any("maps-" in str(p) for p in job.input)
+            assert "SP_EXP_MAP_PATHS" not in job.params.pre

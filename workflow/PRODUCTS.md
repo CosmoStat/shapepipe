@@ -27,6 +27,7 @@ meanings are fixed:**
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
 | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
 | `B_LN`, `V_DCR` | intrinsic r-band spectral moments of the galaxy above the Milky Way (dereddened), from frostz's posterior; the chromatic PSF reddens them by line-of-sight `E(B-V)` when evaluating the galaxy's PSF |
+| `N_POINT` | number of contributing exposures whose main-array pointing hull (CCDs 0–35, gaps filled, `exp_maps.py`) covers the row's sky position |
 
 Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
 the bands measured, and `PHOTOMETRY_PSF_STARS`, the stars Tractor's PSFs were
@@ -131,8 +132,9 @@ attributes (`sf_kernel`, `sf_p_shape`, `sf_p_size`, `sf_shared_optics`,
 At nside 131072. `npoint` counts the pointings that cover a pixel, gaps between CCDs filled and
 the four outer CCDs 36 to 39 left out. `ntaken` counts exposures with any CCD there. `nexp`
 counts those whose CCD has a validated PSF, so that `ntaken - nexp` is what the PSF cost.
-`nflagged` counts flagged CCD pixels, of about 74 in a sky pixel. Nothing in the workflow
-reads them.
+`nflagged` counts flagged CCD pixels, of about 74 in a sky pixel. `tile_make_cat` queries
+each tile's per-exposure fragments for bit 0 to populate the catalogue's `N_POINT` column;
+nothing else in the workflow reads the merged maps.
 
 ## Publishing the survey, pixel by pixel
 

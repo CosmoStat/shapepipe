@@ -10,6 +10,7 @@ import numpy as np
 
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.utilities import mask_query
 
 
 @module_runner(
@@ -110,6 +111,14 @@ def make_cat_runner(
         )
         w_log.info("Save external mask data")
         make_cat.save_mask_ext_data(final_cat, band_paths, w_log)
+
+    if config.has_option(module_config_sec, "EXP_MAP_PATHS"):
+        exp_map_paths = mask_query.parse_map_paths(
+            config.getexpanded(module_config_sec, "EXP_MAP_PATHS")
+        )
+        if exp_map_paths:
+            w_log.info("Save pointing count data")
+            make_cat.save_npoint_data(final_cat, exp_map_paths, w_log)
 
     # Tractor's photometry and frostz's photo-z, where those stages ran.
     tables = {

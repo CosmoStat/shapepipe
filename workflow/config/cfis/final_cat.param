@@ -50,8 +50,10 @@ NGMIX_MCAL_FLAGS
 NGMIX_G1_PSF_ORIG_NOSHEAR
 NGMIX_G2_PSF_ORIG_NOSHEAR
 
-# Number of epochs: N_EPOCH with a validated PSF model,
+# Number of pointings and epochs: N_POINT from the exposures' pointing hulls
+# (CCDs 0-35, gaps filled), N_EPOCH with a validated PSF model,
 # NGMIX_N_EPOCH fitted by ngmix
+N_POINT
 N_EPOCH
 NGMIX_N_EPOCH
 # epochs dropped because building their ngmix observation raised

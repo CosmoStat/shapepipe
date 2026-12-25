@@ -22,6 +22,10 @@ def tile_exp_psf(wc):
     return [exp_manifest(e, "exp_psf") for e in TILE_EXP[wc.tile]]
 
 
+def tile_exp_maps(wc):
+    return [exp_map(e) for e in TILE_EXP[wc.tile]] if PERSISTS_PSF else []
+
+
 rule tile_exp_forest:
     input:
         tile_exp_split,
@@ -277,6 +281,7 @@ rule tile_make_cat:
     input:
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
+        exp_maps = tile_exp_maps,
         **PHOTOMETRY_INPUTS,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
@@ -290,6 +295,8 @@ rule tile_make_cat:
             env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_PSF_RUNNER": ("psfex_interp_runner" if PSF_MODEL == "fitted"
                                    else "fake_interp_runner"),
+                 **({"SP_EXP_MAP_PATHS": ",".join(exp_map(e) for e in TILE_EXP[wc.tile])}
+                    if PERSISTS_PSF else {}),
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),

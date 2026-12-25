@@ -324,6 +324,15 @@ def parse_mask_ext_paths(paths_str):
     return band_paths
 
 
+def _object_positions(final_cat):
+    """Return each row's ``(ra, dec)`` [deg]: per-image RA/DEC if present,
+    else SExtractor windowed coordinates."""
+    return (
+        (final_cat["RA"], final_cat["DEC"]) if "RA" in final_cat
+        else (final_cat["XWIN_WORLD"], final_cat["YWIN_WORLD"])
+    )
+
+
 def save_mask_ext_data(final_cat, band_paths, w_log):
     """Save External Mask Data.
 
@@ -362,10 +371,7 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
         Logging instance
 
     """
-    ra, dec = (
-        (final_cat["RA"], final_cat["DEC"]) if "RA" in final_cat
-        else (final_cat["XWIN_WORLD"], final_cat["YWIN_WORLD"])
-    )
+    ra, dec = _object_positions(final_cat)
     items = list(band_paths.items())
     for band, path in items:
         w_log.info(f"Query external mask for band {band}: {path}")
@@ -378,6 +384,45 @@ def save_mask_ext_data(final_cat, band_paths, w_log):
     else:
         for band, path in items:
             final_cat[f"MASK_{band}"] = mask_query.query_map(path, ra, dec)
+
+
+def save_npoint_data(final_cat, exp_map_paths, w_log):
+    """Count covering exposure pointings at each object into ``N_POINT``.
+
+    Queries each per-exposure HealSparse fragment written by
+    ``workflow/scripts/exp_maps.py`` (uint16 map whose bit 0 marks the
+    main-array pointing hull of CCDs 0–35 with gaps filled) at the same
+    sky positions as :func:`save_mask_ext_data` and writes the sum as
+    ``N_POINT`` (int32).
+
+    @sc [decision:masking.pointing_square]
+    """
+    ra, dec = _object_positions(final_cat)
+    counts = np.zeros(len(ra), dtype=np.int32)
+    if len(ra) == 0 or not exp_map_paths:
+        final_cat["N_POINT"] = counts
+        return
+    w_log.info(
+        f"Query pointing coverage from {len(exp_map_paths)} exposure map(s)"
+    )
+
+    def _covered(path):
+        values, in_coverage, sentinel = mask_query._query_map_with_sentinel(
+            path, ra, dec
+        )
+        return (
+            in_coverage & (values != sentinel) & ((values & 1) != 0)
+        ).astype(np.int32)
+
+    n_workers = min(8, threads.claimed(), len(exp_map_paths))
+    if n_workers > 1:
+        with ThreadPoolExecutor(max_workers=n_workers) as pool:
+            for hit in pool.map(_covered, exp_map_paths):
+                counts += hit
+    else:
+        for path in exp_map_paths:
+            counts += _covered(path)
+    final_cat["N_POINT"] = counts
 
 
 class SaveCatalogue:
