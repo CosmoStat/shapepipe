@@ -509,17 +509,22 @@ def fit_tile_arrays(
     def _store_refit(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         # A sky that trades off against an extended model is far above the
         # light on the stamp. It shows as a significantly negative GAaP flux;
-        # such an object keeps the fluxes measured without a sky, in every
-        # band so that its colours stay on one footing.
+        # such an object keeps the first fit without a sky, in every column
+        # and band so that its fluxes, errors, colours and shape stay on one
+        # footing.
         oversubtracted = np.any(
             (res["fracmasked"] <= MAX_FRACMASKED)
             & (res["gaap"] < -3.0 * res["gaap_err"]),
             axis=1,
         )
-        res["gaap"] = np.where(
-            oversubtracted[:, None], out["gaap"][idx], res["gaap"]
-        )
-        _store(idx, res, bucket, dropped_sub)
+        keep = ~oversubtracted
+        if np.any(keep):
+            _store(
+                idx[keep],
+                {k: v[keep] for k, v in res.items()},
+                bucket,
+                dropped_sub[keep],
+            )
 
     pool = feeders = None
     with contextlib.ExitStack() as stack:

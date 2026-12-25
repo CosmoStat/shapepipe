@@ -615,8 +615,8 @@ def test_a_sky_brighter_than_the_object_is_not_taken_off_gaap(backend, n_workers
     everywhere = fit(sky=True)
     assert abs(first["skysig"][0, 1]) > 5.0
     assert everywhere["gaap"][0, 1] < -3.0 * everywhere["gaap_err"][0, 1]
-    np.testing.assert_array_equal(refit["gaap"], first["gaap"])
-    assert not np.array_equal(refit["flux"][0], first["flux"][0])
+    for col in ("gaap", "gaap_err", "flux", "ferr", "sw", "sw_err", "re_arcsec"):
+        np.testing.assert_array_equal(refit[col], first[col])
 
 
 def test_streaming_stamp_extraction_and_blend_priority():
