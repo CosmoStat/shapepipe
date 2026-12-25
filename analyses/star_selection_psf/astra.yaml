@@ -69,8 +69,8 @@ decisions:
           1 arcsec of a Gaia DR4 source that is no binary and no galaxy candidate, moves by more than
           6.7 times DR4's typical proper-motion error at its magnitude and has no other source within
           4 arcsec (gaia_single). The others stay in the star catalogue, GAIA_BINARY = 1 (binary) or 2
-          (not certainly single). An image simulation lists its binaries alone, and there every other
-          star is fitted. On 107 real exposures, taking the doubtful stars out makes the PSF's area
+          (not certainly single). A simulation's .npz names its binaries in ra, dec and optionally its
+          certain single stars in single_ra, single_dec (without those arrays every non-binary is fitted). On 107 real exposures, taking the doubtful stars out makes the PSF's area
           0.28 +- 0.02% smaller in the star-poorest quarter and 0.07 +- 0.01% in the star-richest, where
           the doubtful stars are mostly single stars too slow or faint to be sure of; with the stars'
           colours and sky right, 0.16 +- 0.02% smaller and 0.05 +- 0.01% larger. Most of the cut is one

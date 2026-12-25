@@ -242,3 +242,35 @@ def test_gaia_single_needs_a_moving_star_alone_in_the_dr4_file(tmp_path, monkeyp
     np.savez(tmp_path / "binaries.npz", ra=ra[1:2], dec=dec[1:2])
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(tmp_path / "binaries.npz"))
     np.testing.assert_array_equal(gaia_single(ra, dec), [1, 0, 1, 1, 1, 1])
+
+    # A simulation .npz with single_ra/single_dec separates binaries from uncertified stars:
+    # star 0 is single, star 1 is a binary (even if also listed in single_ra, binary wins),
+    # stars 2-5 are neither binary nor certified single.
+    sep_path = tmp_path / "gaia_separated.npz"
+    np.savez(
+        sep_path,
+        ra=ra[1:2],
+        dec=dec[1:2],
+        single_ra=ra[:2],
+        single_dec=dec[:2],
+    )
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(sep_path))
+    np.testing.assert_array_equal(gaia_binary(ra, dec), [0, 1, 0, 0, 0, 0])
+    np.testing.assert_array_equal(gaia_single(ra, dec), [1, 0, 0, 0, 0, 0])
+
+    # Empty binaries with populated singles works cleanly.
+    no_bin = tmp_path / "singles_only.npz"
+    np.savez(
+        no_bin,
+        ra=np.empty(0, dtype=np.float64),
+        dec=np.empty(0, dtype=np.float64),
+        single_ra=ra[:2],
+        single_dec=dec[:2],
+    )
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(no_bin))
+    np.testing.assert_array_equal(gaia_binary(ra, dec), [0, 0, 0, 0, 0, 0])
+    np.testing.assert_array_equal(gaia_single(ra, dec), [1, 1, 0, 0, 0, 0])
+
+    # Off-sky single_ra/single_dec raises loudly just like off-sky binaries.
+    with pytest.raises(ValueError, match=r"singles_only\.npz.*within 1 deg"):
+        gaia_single(np.array([10.0]), np.array([50.0]))

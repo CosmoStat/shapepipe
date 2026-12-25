@@ -248,7 +248,15 @@ def test_native_columns_through_the_catalogue(tmp_path, monkeypatch):
     gaia_path = tmp_path / "gaia.npz"
     np.savez(gaia_path, ra=[210.1], dec=[54.1], phot_g_mean_mag=[9.5])
     binaries = tmp_path / "binaries.npz"
-    np.savez(binaries, ra=[210.0], dec=[54.0])
+    # Object 0 is a Gaia binary (vetoed from STAR_FLAG); objects 1, 3, 4 are certified singles;
+    # objects 5, 6 are neither binary nor certified single and must keep STAR_FLAG == True.
+    np.savez(
+        binaries,
+        ra=[210.0],
+        dec=[54.0],
+        single_ra=[210.001, 210.002, 210.003],
+        single_dec=[54.0, 54.0, 54.0],
+    )
     monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(binaries))
     # 7 objects: 5 clean stars, a Gaia binary and a galaxy, so that STAR_FLAG
     # holds both values.

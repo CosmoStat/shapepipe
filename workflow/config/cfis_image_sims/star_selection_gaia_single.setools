@@ -4,7 +4,8 @@
 ## str_handler.py, backed by $SP_GAIA_BINARY_CAT). The others stay in the validation
 ## star catalogue with GAIA_BINARY = 1 (a Gaia binary) or 2 (not certainly a single
 ## star), apart from the 10% of the stars held out as a test, which have 0.
-## A simulation's list of binaries names no single stars: all others are fitted.
+## A simulation's .npz names its binaries in ra, dec and, optionally, its certain
+## single stars in single_ra, single_dec (otherwise every non-binary counts as single).
 
 [MASK:flag]
 

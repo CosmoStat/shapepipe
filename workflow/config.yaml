@@ -178,10 +178,12 @@ psf_galaxies_held_out:
 # star catalogue, with GAIA_BINARY = 1 (a binary) or 2 (not certainly single); the 10%
 # held out as a test have 0.
 # gaia_binary_cat names the binaries (.h5, or .npz or FITS with ra, dec in
-# degrees; one with no rows vetoes nothing). Unset, data read gaia_dr4_unions.h5 in
-# inputs.aux, Gaia DR4's stars over the whole survey (build_gaia_dr4_unions.py); write
-# gaia_binary_cat: none to keep binaries. Simulations must name a file (README.md,
-# "Image simulations").
+# degrees; one with no rows vetoes nothing). A simulation's .npz can also carry
+# single_ra and single_dec for its certified single stars, keeping STAR_FLAG's
+# binary veto separate from the PSF fit's single-star selection. Unset, data
+# read gaia_dr4_unions.h5 in inputs.aux, Gaia DR4's stars over the whole survey
+# (build_gaia_dr4_unions.py); write gaia_binary_cat: none to keep binaries.
+# Simulations must name a file (README.md, "Image simulations").
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
 gaia_binary_cat:
 

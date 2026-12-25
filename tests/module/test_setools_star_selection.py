@@ -199,22 +199,25 @@ def test_only_certain_singles_are_fitted_and_every_other_star_is_kept(
     all others are in the validation file as binaries (1) or doubtful (2)."""
     from astropy.io import fits
 
-    from shapepipe.pipeline import str_handler
-
     catalogue, _ = _catalogue(np.full(200, 0.75), np.random.default_rng(5))
     kind = np.arange(200) % 3
-    monkeypatch.setattr(
-        str_handler, "gaia_single", lambda ra, dec: (kind == 0).astype(np.int8)
-    )
+    single = kind == 0
     binary = kind == 1
-    selected = _run(
-        catalogue,
-        tmp_path,
-        monkeypatch,
-        gaia_ra=catalogue["XWIN_WORLD"][binary],
-        gaia_dec=catalogue["YWIN_WORLD"][binary],
+    cat_file = tmp_path / "gaia_binaries.npz"
+    np.savez(
+        cat_file,
+        ra=catalogue["XWIN_WORLD"][binary],
+        dec=catalogue["YWIN_WORLD"][binary],
+        single_ra=catalogue["XWIN_WORLD"][single],
+        single_dec=catalogue["YWIN_WORLD"][single],
     )
-    assert selected.all()
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(cat_file))
+    tools = SETools(catalogue, str(tmp_path), "-test", str(CONFIG), cat_file=False)
+    try:
+        tools.process(_NullLogger())
+    finally:
+        tools._config_file.close()
+    assert tools.mask["star_selection"].all()
     flag_at = dict(zip(catalogue["XWIN_WORLD"], kind))
     fitted, tested = (
         fits.getdata(tmp_path / f"rand_split/star_split_ratio_{r}.fits") for r in (90, 10)

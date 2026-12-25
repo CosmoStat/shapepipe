@@ -290,29 +290,40 @@ def gaia_single(ra, dec):
     ``$SP_GAIA_BINARY_CAT``: within 1 arcsec of a source that is not one of its
     binaries (``veto_cut_a``) nor a galaxy candidate, moves by more than
     ``SINGLE_MIN_PM_SIGMA`` typical errors, which no galaxy does, and has no
-    other source within ``SINGLE_MIN_SEP_ARCSEC``. A list of binaries (``.npz``
-    or FITS, as image simulations write) knows no stars: there, and with
-    ``none``, every object that is not a binary counts as single.
+    other source within ``SINGLE_MIN_SEP_ARCSEC``. A simulation's ``.npz`` file
+    can carry ``single_ra`` and ``single_dec`` for its certified single stars,
+    kept separate from its ``ra``, ``dec`` binaries; without those arrays, or
+    with FITS or ``none``, every object that is not a binary counts as single.
     """
     cat_path = os.environ["SP_GAIA_BINARY_CAT"]
-    if not cat_path.endswith((".h5", ".hdf5")):
+    if cat_path.endswith((".h5", ".hdf5")):
+        out = np.zeros(len(ra), dtype=np.int8)
+        ok, ra, dec = _on_sky(ra, dec)
+        if not ok.any():
+            return out
+        src = _gaia_dr4_sources(cat_path, ra, dec)
+        dist, i = _nearest(src["ra"], src["dec"], ra, dec)
+        src = {name: values[i] for name, values in src.items()}
+        moves = np.hypot(src["pmra"], src["pmdec"]) > (
+            SINGLE_MIN_PM_SIGMA * gaia_dr4_pm_error(src["phot_g_mean_mag"])
+        )
+        out[ok] = (
+            (dist < 1.0)
+            & (src["veto_cut_a"] == 0)
+            & (src["nss_flags"] & NSS_GALAXY_CANDIDATE == 0)
+            & moves
+            & (src["sep2_arcsec"] > SINGLE_MIN_SEP_ARCSEC)
+        )
+        return out
+    singles = _list_of_singles(cat_path)
+    if singles is None:
         return (gaia_binary(ra, dec) == 0).astype(np.int8)
     out = np.zeros(len(ra), dtype=np.int8)
-    ok, ra, dec = _on_sky(ra, dec)
+    ok, ra_ok, dec_ok = _on_sky(ra, dec)
     if not ok.any():
         return out
-    src = _gaia_dr4_sources(cat_path, ra, dec)
-    dist, i = _nearest(src["ra"], src["dec"], ra, dec)
-    src = {name: values[i] for name, values in src.items()}
-    moves = np.hypot(src["pmra"], src["pmdec"]) > (
-        SINGLE_MIN_PM_SIGMA * gaia_dr4_pm_error(src["phot_g_mean_mag"])
-    )
-    out[ok] = (
-        (dist < 1.0)
-        & (src["veto_cut_a"] == 0)
-        & (src["nss_flags"] & NSS_GALAXY_CANDIDATE == 0)
-        & moves
-        & (src["sep2_arcsec"] > SINGLE_MIN_SEP_ARCSEC)
+    out[ok] = _match_list(singles[0], singles[1], ra_ok, dec_ok, cat_path) & (
+        gaia_binary(ra_ok, dec_ok) == 0
     )
     return out
 
@@ -359,6 +370,30 @@ def _list_of_binaries(cat_path):
     return data["ra"], data["dec"]
 
 
+def _list_of_singles(cat_path):
+    """``single_ra``, ``single_dec`` of a simulation's certified single stars, or ``None``."""
+    if not cat_path.endswith(".npz"):
+        return None
+    with np.load(cat_path) as z:
+        if "single_ra" not in z.files:
+            return None
+        return z["single_ra"], z["single_dec"]
+
+
+def _match_list(cat_ra, cat_dec, ra, dec, cat_path):
+    """Boolean match within 1 arcsec against a coordinate list, guarding against off-sky files."""
+    if len(cat_ra) == 0:
+        return np.zeros(len(ra), dtype=bool)
+    dist, _ = _nearest(cat_ra, cat_dec, ra, dec)
+    if dist.min() > 3600.0:
+        raise ValueError(
+            f"SP_GAIA_BINARY_CAT={cat_path!r} has no entry within 1 deg of "
+            f"RA {ra.min():.3f} to {ra.max():.3f}, "
+            f"Dec {dec.min():.3f} to {dec.max():.3f}"
+        )
+    return dist < 1.0
+
+
 def gaia_binary(ra, dec):
     """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0.
 
@@ -376,18 +411,10 @@ def gaia_binary(ra, dec):
         src = _gaia_dr4_sources(cat_path, ra, dec)
         binary = src["veto_cut_a"] != 0
         dist, _ = _nearest(src["ra"][binary], src["dec"][binary], ra, dec)
+        out[ok] = dist < 1.0
     else:
         cat_ra, cat_dec = _list_of_binaries(cat_path)
-        if len(cat_ra) == 0:
-            return out
-        dist, _ = _nearest(cat_ra, cat_dec, ra, dec)
-        if dist.min() > 3600.0:
-            raise ValueError(
-                f"SP_GAIA_BINARY_CAT={cat_path!r} has no entry within 1 deg of "
-                f"RA {ra.min():.3f} to {ra.max():.3f}, "
-                f"Dec {dec.min():.3f} to {dec.max():.3f}"
-            )
-    out[ok] = dist < 1.0
+        out[ok] = _match_list(cat_ra, cat_dec, ra, dec, cat_path)
     return out
 
 
