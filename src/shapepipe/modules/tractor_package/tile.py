@@ -24,7 +24,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
-from scipy.ndimage import median_filter
+from scipy.ndimage import binary_closing, gaussian_filter, label, median_filter
 from scipy.spatial import cKDTree
 
 from shapepipe.utilities.hsc import wishes_z_names
@@ -34,8 +34,16 @@ from .constants import BANDS, EXT_COEFF, NPSF, PIX_SCALE
 
 # The PSF map of a coadd (:func:`nearest_star_psfs`).
 PSF_CELLS: int = 10
-PSF_STARS: int = 20
+PSF_STARS: int = 12
 PSF_SNR: float = 30.0
+
+# Light that one band alone sees (:func:`mask_lone_light`): the bands it is
+# looked for in, the side of a cell [pixels], and the smallest patch [cells],
+# 140 square arcsec. The patches in u are its uneven sky: without u there, the
+# photo-z are no better.
+LONE_BANDS: tuple[str, ...] = ("g", "i", "z", "z2")
+LONE_CELL: int = 10
+LONE_AREA: int = 40
 
 HSC_BAD_PLANES: tuple[str, ...] = (
     "BAD",
@@ -625,6 +633,45 @@ def calibrate_band(
     return img_sub, iv_cal, info
 
 
+def smooth_light(img: np.ndarray, ivar: np.ndarray) -> np.ndarray:
+    """A calibrated band in cells of ``LONE_CELL`` pixels, over its own scatter.
+
+    Smoothed by one cell; NaN where more than half of a cell has no data.
+    """
+    n = LONE_CELL
+    rows, cols = (side // n for side in img.shape)
+
+    def cells(a):
+        a = a[: rows * n, : cols * n].reshape(rows, n, cols, n)
+        return a.mean(axis=(1, 3), dtype=np.float64)
+
+    seen = cells(ivar > 0.0)
+    has = seen > 0.5
+    light = np.where(has, cells(img * (ivar > 0.0)) / np.maximum(seen, 0.5), 0.0)
+    weight = gaussian_filter(has.astype(float), 1.0)
+    light = np.where(has, gaussian_filter(light, 1.0) / np.maximum(weight, 0.1), np.nan)
+    scatter = 1.4826 * np.nanmedian(np.abs(light - np.nanmedian(light)))
+    return light / max(scatter, 1e-30)
+
+
+def mask_lone_light(ivar: np.ndarray, light: np.ndarray, r_light: np.ndarray):
+    """Give a band zero weight, in place, on patches of light that r lacks.
+
+    Satellite trails, ghosts and the halos of bright stars differ from one
+    survey's coadd to the next. A patch is at least ``LONE_AREA`` connected
+    cells above 3 in the band and below 1.5 in r (:func:`smooth_light`), more
+    than a galaxy covers. Most galaxies that lie on a patch are masked with it:
+    r sees them, which leaves holes in the patch, and the small ones are closed.
+    """
+    pieces, _ = label((light > 3.0) & (r_light < 1.5), np.ones((3, 3)))
+    area = np.bincount(pieces.ravel())
+    area[0] = 0
+    patch = (area >= LONE_AREA)[pieces]
+    patch |= binary_closing(patch, iterations=3)
+    rows, cols = (LONE_CELL * side for side in patch.shape)
+    ivar[:rows, :cols][patch.repeat(LONE_CELL, 0).repeat(LONE_CELL, 1)] = 0.0
+
+
 def select_stars(
     mag_auto: np.ndarray,
     flux_radius: np.ndarray,
@@ -742,7 +789,8 @@ def star_stamps(
     psf_size: int = NPSF,
     r_norm: float = 12.0,
     r_sky: tuple[float, float] = (32.0, 40.0),
-) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    return_clipped: bool = False,
+) -> tuple[np.ndarray, ...]:
     """Cut out stars, centred and of unit flux.
 
     Stars are shifted so their r-band catalogue coordinates land on the stamp
@@ -766,12 +814,18 @@ def star_stamps(
     r_sky : tuple of (float, float), optional
         Inner and outer radii in pixels for per-star sky subtraction,
         default ``(32.0, 40.0)``.
+    return_clipped : bool, optional
+        If ``True``, append a boolean mask of stars whose core inverse
+        variance dropped relative to their outer ring (cosmic-ray clipped
+        cores in sky-weight coadds), default ``False``.
 
     Returns
     -------
     tuple of numpy.ndarray
-        ``(stamps, x, y, snr)`` of the stars that have every pixel and a
-        positive flux; ``snr`` is that of the flux within ``r_norm``.
+        ``(stamps, x, y, snr)`` (or ``(stamps, x, y, snr, clipped)`` when
+        ``return_clipped=True``) of the stars that have every pixel, a finite
+        sky ring, and a positive flux; ``snr`` is that of the flux within
+        ``r_norm``.
 
     """
     height, width = img.shape
@@ -783,8 +837,12 @@ def star_stamps(
     )
     cut_half = outer_half if use_outer else half
 
-    ix = np.round(x_star).astype(int)
-    iy = np.round(y_star).astype(int)
+    xs_in = np.asarray(x_star, dtype=np.float64)
+    ys_in = np.asarray(y_star, dtype=np.float64)
+    finite = np.isfinite(xs_in) & np.isfinite(ys_in)
+    xs_in, ys_in = xs_in[finite], ys_in[finite]
+    ix = np.round(xs_in).astype(int)
+    iy = np.round(ys_in).astype(int)
     ok = (
         (ix > cut_half)
         & (ix < width - cut_half - 1)
@@ -792,20 +850,24 @@ def star_stamps(
         & (iy < height - cut_half - 1)
     )
     ix, iy = ix[ok], iy[ok]
-    xs, ys = np.asarray(x_star)[ok], np.asarray(y_star)[ok]
+    xs, ys = xs_in[ok], ys_in[ok]
+    if len(ix) == 0:
+        empty = np.empty((0, psf_size, psf_size), dtype=np.float64)
+        e1 = np.empty(0, dtype=np.float64)
+        if return_clipped:
+            return empty, e1, e1, e1, np.empty(0, dtype=bool)
+        return empty, e1, e1, e1
 
     offsets = np.arange(-cut_half, cut_half + 1)
     big_stamps = img[
         iy[:, None, None] + offsets[None, :, None],
         ix[:, None, None] + offsets[None, None, :],
     ].astype(np.float64)
-    big_good = (
-        ivar[
-            iy[:, None, None] + offsets[None, :, None],
-            ix[:, None, None] + offsets[None, None, :],
-        ]
-        > 0.0
-    )
+    big_ivar = ivar[
+        iy[:, None, None] + offsets[None, :, None],
+        ix[:, None, None] + offsets[None, None, :],
+    ].astype(np.float64)
+    big_good = big_ivar > 0.0
 
     yy_b, xx_b = np.mgrid[-cut_half : cut_half + 1, -cut_half : cut_half + 1]
     rr_b = np.hypot(xx_b, yy_b)
@@ -813,20 +875,34 @@ def star_stamps(
         ring = (rr_b > r_sky[0]) & (rr_b <= r_sky[1])
     else:
         ring = rr_b > half - 2
-    bkg = np.nanmedian(
-        np.where(ring[None] & big_good, big_stamps, np.nan).reshape(
-            len(big_stamps), -1
-        ),
-        axis=1,
+    # Clip outliers (neighbor stars in crowded fields) symmetrically from the
+    # sky ring so Gaussian sky noise remains unbiased in low-SNR bands.
+    ring_vals = np.where(ring[None] & big_good, big_stamps, np.nan).reshape(
+        len(big_stamps), -1
     )
+    has_ring = np.isfinite(ring_vals).any(axis=1)
+    bkg = np.full(len(big_stamps), np.nan, dtype=np.float64)
+    if has_ring.any():
+        rv = ring_vals[has_ring]
+        for _ in range(3):
+            med = np.nanmedian(rv, axis=1, keepdims=True)
+            sd = 1.4826 * np.nanmedian(np.abs(rv - med), axis=1, keepdims=True)
+            rv = np.where(
+                np.abs(rv - med) < 2.5 * np.maximum(sd, 1e-12),
+                rv,
+                np.nan,
+            )
+        bkg[has_ring] = np.nanmedian(rv, axis=1)
     pad = cut_half - half
     if pad > 0:
         stamps = big_stamps[:, pad:-pad, pad:-pad]
         good_v = big_good[:, pad:-pad, pad:-pad]
+        ivar_v = big_ivar[:, pad:-pad, pad:-pad]
         rr = rr_b[pad:-pad, pad:-pad]
     else:
         stamps = big_stamps
         good_v = big_good
+        ivar_v = big_ivar
         rr = rr_b
 
     stamps = stamps - np.nan_to_num(bkg)[:, None, None]
@@ -838,11 +914,29 @@ def star_stamps(
     rr_crop = rr[2:-2, 2:-2]
 
     flux = (stamps * (rr_crop < r_norm)).sum(axis=(1, 2))
-    clean = good_v.all(axis=(1, 2)) & (flux > 0.0)
+    clean = good_v.all(axis=(1, 2)) & np.isfinite(bkg) & (flux > 0.0)
     snr = flux[clean] * np.sqrt(
         ivar[iy[clean], ix[clean]] / (rr_crop < r_norm).sum()
     )
+    # In sky-weight coadds (CFIS r, u), bright unclipped stars have flat weight
+    # across their core while stars whose core was cosmic-ray masked in a sharp
+    # exposure lose weight at the center. In Poisson-variance coadds (g, i, z),
+    # bright stars have low core-to-ring weight ratios due to source Poisson
+    # noise; checking the brightest quartile avoids false triggers from faint
+    # stars and leaves Poisson coadds unflagged.
+    cr_clipped = np.zeros(len(snr), dtype=bool)
+    if len(snr) > PSF_STARS and rr.max() > 16.0:
+        iv_c = ivar_v[clean]
+        w_min = iv_c[:, rr <= 2.0].min(axis=1)
+        w_out = np.median(iv_c[:, (rr > 14.0) & (rr <= 20.0)], axis=1)
+        w_rat = w_min / w_out
+        bright_q = snr >= np.percentile(snr, 75)
+        if np.percentile(w_rat[bright_q], 90) > 0.95:
+            cr_clipped = w_rat <= 0.85
+
     stamps = stamps[clean] / flux[clean, None, None]
+    if return_clipped:
+        return stamps, xs[clean], ys[clean], snr, cr_clipped
     return stamps, xs[clean], ys[clean], snr
 
 
@@ -894,22 +988,49 @@ def nearest_star_psfs(
         the flux in the aperture of :func:`star_stamps`.
 
     """
-    stamps, x, y, snr = star_stamps(img, ivar, x_star, y_star)
+    stamps, x, y, snr, clipped = star_stamps(
+        img, ivar, x_star, y_star, return_clipped=True
+    )
     if len(stamps) == 0:
         raise ValueError("No clean stars available to construct empirical PSF")
     bright = snr >= min(PSF_SNR, *np.sort(snr)[-PSF_STARS:])
-    stamps, x, y, snr = stamps[bright], x[bright], y[bright], snr[bright]
+    stamps, x, y, snr, clipped = (
+        stamps[bright],
+        x[bright],
+        y[bright],
+        snr[bright],
+        clipped[bright],
+    )
     row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
     middles = np.column_stack([col, row]) * img.shape[::-1] / PSF_CELLS
-    _, near = cKDTree(np.column_stack([x, y])).query(
-        middles, np.arange(1, min(PSF_STARS, len(x)) + 1)
+    k_pool = (
+        min(3 * PSF_STARS, len(x))
+        if clipped.any()
+        else min(PSF_STARS, len(x))
     )
-    psf = np.array([
-        stack_stars(own[typical_stars(own)])
-        for own in (stamps[stars] for stars in near)
-    ], dtype=np.float32)
+    _, pool = cKDTree(np.column_stack([x, y])).query(
+        middles, np.arange(1, k_pool + 1)
+    )
+    min_unclipped = max(4, PSF_STARS // 3)
+    near = []
+    for stars in pool:
+        unc = stars[~clipped[stars]]
+        near.append(
+            unc[:PSF_STARS]
+            if len(unc) >= min_unclipped
+            else stars[: min(PSF_STARS, len(stars))]
+        )
+    psf = np.array(
+        [
+            stack_stars(own[typical_stars(own)])
+            for own in (stamps[stars] for stars in near)
+        ],
+        dtype=np.float32,
+    )
 
     use = snr >= min(100.0, *np.sort(snr)[-PSF_STARS:])
+    if (use & ~clipped).sum() >= PSF_STARS:
+        use = use & ~clipped
     own = psf[cell_index(x[use], y[use], img.shape)]
     ratio = (stamps[use] * own).sum(axis=(1, 2)) / (own**2).sum(axis=(1, 2))
     spread = 1.4826 * np.median(np.abs(ratio / np.median(ratio) - 1.0))

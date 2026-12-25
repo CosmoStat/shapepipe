@@ -14,6 +14,8 @@ run config's `outputs.products_dir`:
       psf_gate.json       the multi-epoch PSF gate's thresholds (from the tile
                           config that ran) and every CCD it declines, with why
       logs/sp.log         the run's own log
+      logs/sp-JOB.log     the same, of each attempt that left a tile without its
+                          catalogue
       logs/compress.log   with `inputs.compressed`, of the images compressed
       STATUS.json         exit code, seconds, cores, memory, node, job, the peak of
                           its node-local disk (GB, tile stores elsewhere left out),
@@ -34,7 +36,8 @@ With `clean: false` the work stays on the node's disk, to look at.
 A run starts clean, and nothing resumes inside it: a failed one starts again. A TERM
 (Slurm sends one before the walltime when the job asks with --signal) stops
 Snakemake and publishes what exists, with `partial: true` and exit code 143. The
-published files of an earlier attempt are removed when a new one starts.
+published files of an earlier attempt are removed when a new one starts, all but
+its log, logs/sp-JOB.log.
 
 Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. The machine entry's
@@ -285,6 +288,8 @@ def publish(local, dest, status, with_exp=False):
         "".join(f"{sha256(p)}  {p.relative_to(dest)}\n" for p in files))
     if complete:
         shutil.copy2(dest / "STATUS.json", dest / "COMPLETE.json")
+    else:  # the next attempt removes sp.log
+        shutil.copy2(local / "sp.log", dest / "logs" / f"sp-{status['job']}.log")
     return complete
 
 

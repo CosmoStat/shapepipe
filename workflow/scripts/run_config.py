@@ -125,8 +125,7 @@ def photoz_bundle(config):
 
 def aperture_photometry(config):
     """Whether the run measures each row on its own five images."""
-    return bool(config["aperture_photometry"] and photoz_bundle(config)
-                and config["per_image_detection"])
+    return bool(config["aperture_photometry"] and photoz_bundle(config))
 
 
 def get(config, dotted):
@@ -156,13 +155,16 @@ def unresolved(config):
 
 
 def band_choices(config):
-    """The band lists in which `sp stage` and `sp stream` may measure a tile,
-    the preferred first: `tractor.bands: u,g,r,i,z/z2` takes z2 where the
-    archive has no z."""
+    """The band lists in which `sp stage` and `sp stream` may measure a tile, the
+    preferred first: `tractor.bands: u,g,r,i,z/z2` takes z and z2 where the archive
+    has both, else the one it has."""
+    def some(band):
+        names = [b.strip() for b in band.split("/")]
+        return [",".join(c) for n in range(len(names), 0, -1)
+                for c in itertools.combinations(names, n)]
     bands = get(config, "tractor.bands") or ""
     bands = bands.split(",") if isinstance(bands, str) else bands
-    return [",".join(choice) for choice in itertools.product(
-        *([b.strip() for b in band.split("/")] for band in bands))]
+    return [",".join(choice) for choice in itertools.product(*map(some, bands))]
 
 
 def with_bands(config, bands):

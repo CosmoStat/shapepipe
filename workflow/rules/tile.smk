@@ -14,17 +14,6 @@ ShapePipe makes no masks for tiles. Sky-fixed masks reach the tile as catalogue 
 tile_make_cat queries the configured HealSparse maps at every object's (RA, Dec).
 """
 
-# The rows of the tile's catalogue, or the patches of its sky, that each ngmix chunk
-# measures: tile_vignets writes them once, so that the chunks share one partition.
-NGMIX_RANGES = "$SP_RUN/ngmix_ranges.json"
-# Per-image detection splits the patches of the tile's grid, not its catalogue.
-_NGMIX_ROWS = "--patches" if PER_IMAGE_DETECTION else '--run-dir "$SP_RUN"'
-TILE_NGMIX_RANGES = (
-    f'python {SCRIPTS}/ngmix_range.py {_NGMIX_ROWS} '
-    f'--n-chunks {NGMIX_CHUNKS} --write "{NGMIX_RANGES}" || exit 1'
-)
-
-
 def tile_exp_split(wc):
     return [exp_manifest(e, "exp_split") for e in TILE_EXP[wc.tile]]
 
@@ -161,8 +150,8 @@ if TRACTOR_PHOTOMETRY:
                           + "fi\n")
 
 
-# The tables tile_make_cat joins to the catalogue. tile_vignets reads the galaxies' colours
-# in them, where the PSF has a colour term.
+# The tables tile_make_cat joins to the catalogue. tile_vignets and tile_ngmix read the
+# galaxies' colours in them, where the PSF has a colour term.
 PHOTOMETRY_INPUTS = {
     **({"tractor": rules.tile_tractor.output.manifest}
        if TRACTOR_PHOTOMETRY else {}),
@@ -181,18 +170,7 @@ def _exposure_reader_env(tile):
     return env
 
 
-def _tile_vignets_env(tile):
-    env = _exposure_reader_env(tile)
-    if PER_IMAGE_DETECTION:
-        env["SP_TILE_VIGNETS_MODULES"] = f"{PSF_MODEL}_interp_runner"
-        env["SP_PER_IMAGE_DETECTION"] = "True"
-    elif NGMIX_WEIGHT_SOURCE == "exposure_weight":
-        env["SP_VIGNET_SKIP_BKG_RMS"] = "1"
-    return env
-
-
-# The PSF of each exposure at each galaxy, and without per_image_detection the galaxies'
-# postage stamps, which tile_ngmix otherwise cuts from the exposures itself.
+# The PSF of each exposure at each galaxy.
 rule tile_vignets:
     input:
         sx     = rules.tile_detect.output.manifest,
@@ -209,8 +187,7 @@ rule tile_vignets:
         pre = lambda wc: unit_pre(
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
-            env=_tile_vignets_env(wc.tile),
-            pre_run=[TILE_NGMIX_RANGES]),
+            env=_exposure_reader_env(wc.tile)),
     priority: 240
     threads: 8
     resources:
@@ -218,8 +195,9 @@ rule tile_vignets:
     shell:
         sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini")
 
-# Shapes, in chunks of the tile. Each writes a directory of its own, and merge_sep_cats
-# finds chunks 2 to N from the path of the first.
+# Detection and shapes on each metacalibrated image, in chunks of the tile's sky, from the
+# exposures themselves. Each chunk writes a directory of its own, and merge_sep_cats finds
+# chunks 2 to N from the path of the first.
 rule tile_ngmix:
     input:
         vignets  = rules.tile_vignets.output.manifest,
@@ -231,19 +209,15 @@ rule tile_ngmix:
         f"{TILE_DIR}/logs/tile_ngmix_{{chunk}}.json"
     params:
         pre = lambda wc: unit_pre("tile_ngmix", wc.tile,
-            forest=forest_dir(wc.tile) if PER_IMAGE_DETECTION else None,
-            env={**(_exposure_reader_env(wc.tile) if PER_IMAGE_DETECTION else {}),
+            forest=forest_dir(wc.tile),
+            env={**_exposure_reader_env(wc.tile),
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
                  "SP_HSC_Z_DIR": HSC_Z_DIR,
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
-                 "NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"},
-            # In two steps, since eval would hide the script's failure.
-            pre_run=[f'ngmix_range_out=$(python {SCRIPTS}/ngmix_range.py '
-                     f'--read "{NGMIX_RANGES}" --chunk {wc.chunk}) || exit 1',
-                     'eval "$ngmix_range_out"']),
+                 "NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}),
     priority: 20
     threads: 1
     retries: 2
@@ -252,9 +226,7 @@ rule tile_ngmix:
         mem_mb = lambda wc, attempt: attempt * (
             {"numba": 2000, "jax": 4000}[NGMIX_BACKEND] + (1500 if HSC_Z_DIR else 0))
     shell:
-        sp_shell("tile_ngmix",
-                 "config_tile_Ng_per_image.ini" if PER_IMAGE_DETECTION
-                 else "config_tile_Ng_template.ini")
+        sp_shell("tile_ngmix", "config_tile_Ng.ini")
 
 
 def ngmix_manifests(wc):

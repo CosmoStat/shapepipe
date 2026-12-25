@@ -34,7 +34,7 @@ outputs:
     - defect_flagging
     - hsc_z_band
     recipe:
-      command: shapepipe_run -c ../../workflow/config/cfis/config_tile_Ng_template.ini --out
+      command: shapepipe_run -c ../../workflow/config/cfis/config_tile_Ng.ini --out
         {output}
 decisions:
   hsc_z_band:
@@ -117,7 +117,8 @@ decisions:
       wide, where each object's pixel is sqrt|det J| of its epochs' WCS Jacobians, averaged
       over those epochs. The PSF fitter is built with the same joint prior. Prior width drives
       noise bias; no rationale recorded. Guinot+22 used a wider flux prior and a flat prior
-      on r50 rather than T. Values: get_prior.T_range = -1,1e3; get_prior.F_range = -100,1e9;
+      on r50 rather than T. Values: PRIOR_PARS[g_sigma] = 0.4; PRIOR_PARS[T_min] = -1;
+      PRIOR_PARS[T_max] = 1e3; PRIOR_PARS[F_min] = -100; PRIOR_PARS[F_max] = 1e9;
       NGMIX_RUNNER.PIXEL_SCALE = absent.
     options:
       gpriorba04_flat:
@@ -139,7 +140,7 @@ decisions:
       and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
       fitgauss and moves the response directly. Image simulations run the same scheme, so m
       calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
-      Values: config_tile_Ng_template.ini#NGMIX_RUNNER.METACAL_NOISE = fusion; config_tile_Ng_template.ini#NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
+      Values: config_tile_Ng.ini#NGMIX_RUNNER.METACAL_NOISE = fusion; config_tile_Ng.ini#NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
       = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
       = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
       = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
@@ -166,19 +167,21 @@ decisions:
     rationale: >-
       NGMIX_RUNNER.NGMIX_BACKEND chooses the code that computes metacalibration and the ngmix
       gauss fits. "stock" runs ngmix and esheldon/metacal through GalSim objects and is the
-      reference. "jax" (jax_backend.py) fits batches of objects on a GPU, about 32 real tiles per
-      H100-hour. "numba" (numba_metacal.py) is the same estimator on CPUs: the same metacal
-      operator (half-plane k grid, GalSim's Quintic k-interpolation, analytic fitgauss
-      reconvolution) and the JAX engine's fit rules (Gaussian on every pixel, the stopping rule
-      batches.LM_PARS, the same bounds, deterministic starts with one noshear retry, the same
-      covariance). Paired on 81k selected galaxies of 6 real tiles the two agree to
-      dR/R = (-1.6 +/- 1.6)e-8, worst per-object |dg| 3e-9, so tiles from both can sit in one
-      catalogue under one image-sim calibration; on a whole production shard (1.45M objects),
-      CPU Numba against GPU JAX differ by more than 1e-8 in a metacal shape for 190 objects, 2 of
-      them inside the release cuts.
-      The workflow runs numba, in data and image simulations alike:
-      per-image detection (detection.per_image_detection) needs numba or jax, and numba needs no
-      GPU. Values: config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
+      reference. "jax" (jax_backend.py) fits batches of objects on a GPU in r alone or r and
+      Subaru z together (per-image or tile detection), running metacalibration FFTs and
+      FusionFilter in IEEE float32 with float64 adaptive moments, shear transforms and
+      Levenberg-Marquardt fits with active-lane compaction (~14-19 tiles/h steady-state on
+      L40S, ~40-55 tiles/h estimated on H100, ~1.5 tiles/h on RTX 8000). "numba"
+      (numba_metacal.py) is the same estimator on CPUs in float64 throughout, sharing every
+      rule (starting values, retry, batches.LM_PARS, priors, z selection and result assembly)
+      and taking 1.3 core-hours/tile on EPYC 9335 (5-9x faster than JAX on CPU). On real
+      five-band tile 254.289 (50,593 rows, 18,309 shear-selected), GPU JAX agrees with CPU
+      numba to median |dg|/err 4.0e-6 (99th pct 2.0e-4), mean <g1>/<g2> within 3e-6, and
+      matched R_g1/R_g2 within +1.1e-4/+6.6e-4 with identical shear-selected count (0 net
+      flips), so tiles from both can sit in one catalogue under one image-sim calibration.
+      The workflow runs numba by default: per-image detection (detection.per_image_detection)
+      and joint r+z fitting work on both numba and jax, and numba needs no GPU. Values:
+      config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
     options:
       stock:
         label: ngmix + esheldon/metacal (GalSim)
@@ -272,19 +275,18 @@ decisions:
       galaxy_weight_sum:
         label: Weighted by summed galaxy inverse variance
   galaxy_pixel_weights:
-    label: Per-pixel inverse variance from exposure weight maps (weightmask) or background-RMS vignets
+    label: Per-pixel inverse variance from exposure weight maps (weightmask) or background-RMS maps
     rationale: >-
       Under exposure_masking=weightmask (the committed data default), tile_ngmix exports
       SP_NGMIX_WEIGHT_SOURCE=exposure_weight so ngmix reads calibrated per-pixel inverse-variance
-      weights directly from weight_vignet (already flux-rescaled as weight / Fscale^2 by
+      weights directly from the exposures' weight maps (flux-rescaled as weight / Fscale^2 by
       rescale_epoch_fluxes), with matching per-pixel fixnoise sigma 1/sqrt(weight) (median over
-      clean pixels on filled defects) and without opening BKG_RMS_VIGNET_PATH. Under
+      clean pixels on filled defects). Under
       exposure_masking=survey (Run-1 baseline and image_sims default), WEIGHT_SOURCE takes the
-      module default bkg_rms: with BKG_RMS_VIGNET_PATH set, each pixel's weight is 1/rms^2 from
-      the background-RMS map (all or nothing; a missing file raises), and the noise
-      realisations use the same per-pixel RMS; the fallback is a scalar 1/sigma_mad^2. Each epoch
-      is background-subtracted with the background vignet (BKG_SUB, on unless set
-      False). Values: NGMIX_RUNNER.BKG_RMS_VIGNET_PATH = $SP_RUN/output/run_sp_tile_PiViVi/vignetmaker_runner/output/background_rms_vignet{file_number_string}.sqlite;
+      module default bkg_rms: each pixel's weight is 1/rms^2 from the exposure's
+      background-RMS map, and the noise realisations use the same per-pixel RMS. Each epoch
+      is background-subtracted with the exposure's background map (BKG_SUB, on unless set
+      False). Values:
       NGMIX_RUNNER.BKG_SUB = absent; ngmix.py::WEIGHT_SOURCE = "bkg_rms".
     options:
       exposure_weight:
@@ -363,7 +365,7 @@ decisions:
       by blend_handling rather than counted as defects. Own CLEAN-merged fragments and sky
       are not defects solely by their segmentation labels; blend handling can still mask
       nearby sky. Values:
-      VIGNETMAKER_RUNNER.MASKING = False; ngmix.py::DEFECT_FILL = "interpolate".
+      ngmix.py::DEFECT_FILL = "interpolate".
     options:
       interpolate:
         label: Interpolate short bounded runs; noise-fill the rest
@@ -424,8 +426,9 @@ decisions:
     rationale: >-
       Covers only pixels shared with a neighbour; defect_fill does not depend on it: defects
       are filled the same way under every BLEND_HANDLING, and the epoch cuts never count neighbour
-      pixels. The committed choice is uberseg (the workflow's default blend_handling), which
-      partitions the registered full-tile labels and zeroes the weight of pixels nearer a
+      pixels. It is ngmix_runner's BLEND_HANDLING, for shapes at the tile catalogue's
+      positions; the workflow masks neighbours on each metacalibrated image instead, from that
+      image's own detections (detection.per_image_detection). uberseg partitions the registered full-tile labels and zeroes the weight of pixels nearer a
       neighbour's sampled footprint than the target's (DILATE_NEIGHBOUR, default 1), leaving
       the neighbour side's image untouched, as official uberseg does:
       esheldon/meds get_uberseg returns a weight map (a nearest-segment-pixel Voronoi split).
@@ -445,8 +448,7 @@ decisions:
       exposure grid and replaces its light with noise. Off-tile cells are defects, not
       neighbours. Both handlings use the full tile segmentation, independent of the finite
       VIGNET marker support. CLEAN-merged own fragments and sky blobs retain their light
-      because their labels are own or zero. The workflow selects uberseg, with defect_fill
-      held independently.
+      because their labels are own or zero.
     options:
       noisefill:
         label: Noise-fill foreign segmentation footprints

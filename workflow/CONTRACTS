@@ -38,5 +38,5 @@ exposure. Without the first edge a fitted PSF could be deleted before it reaches
 Enforced by
 tests/workflow/test_dag.py::test_clean_exposure_waits_on_persist_iff_psf,
 which also checks that the tiles waited for are exactly those made of the exposure, by
-their vignets manifests, or by their final catalogues under `per_image_detection`, where
-ngmix reads the exposures (test_per_image_detection_reads_the_exposures).
+their final catalogues, since ngmix reads the exposures
+(test_ngmix_reads_the_exposures).

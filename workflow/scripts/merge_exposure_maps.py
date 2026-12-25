@@ -19,7 +19,7 @@ from pathlib import Path
 import build_index
 import healsparse as hsp
 import numpy as np
-from exp_maps import FLAG_SHIFT, NSIDE, NSIDE_COVERAGE
+from exp_maps import FLAG_SHIFT, NSIDE, NSIDE_COVERAGE, put
 
 
 def fragment_path(products_dir: Path, exp: str) -> Path:
@@ -35,7 +35,7 @@ def add(acc, pixels, values):
         raise SystemExit(f"merge_exposure_maps: a pixel count exceeds "
                          f"{np.iinfo(acc.dtype).max} ({acc.dtype}); widen "
                          f"the map dtype")
-    acc[pixels] = total.astype(acc.dtype)
+    put(acc, pixels, total.astype(acc.dtype))
 
 
 def main() -> None:

@@ -47,6 +47,12 @@ DOUBLE = 0.5
 NOISE_FIELD = 4801
 
 
+def patch_range(chunk, n_chunks):
+    """First and last patch, from 1, of the ``chunk``-th of ``n_chunks`` equal runs."""
+    size = -(-N_PATCHES // n_chunks)
+    return (chunk - 1) * size + 1, min(chunk * size, N_PATCHES)
+
+
 class PatchGrid:
     """The patches of one tile.
 

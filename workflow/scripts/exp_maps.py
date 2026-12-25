@@ -124,6 +124,15 @@ def flagged_counts(wcs, flags: np.ndarray, bounds):
                      return_counts=True)
 
 
+def put(sky, pixels, values):
+    """Set ``sky`` at ``pixels``, each of which is there once.
+
+    healsparse would check that with an array as long as the span of the pixel
+    numbers: 90 GB for an exposure that lies across two base pixels.
+    """
+    sky.update_values_pix(pixels, values, check_unique=False)
+
+
 def rasterize(ccds, validated):
     """Build a fragment from an iterable of (CCD number, header, flag array).
 
@@ -145,7 +154,7 @@ def rasterize(ccds, validated):
         covered = coverage_pixels(wcs, bounds)
         values = fragment.get_values_pix(covered)
         values |= 2 | (4 if ccd in validated else 0)
-        fragment[covered] = values
+        put(fragment, covered, values)
         record = {"covered": int(covered.size), "validated": ccd in validated}
         if ccd in validated:
             pixels, counts = flagged_counts(wcs, flags, bounds)
@@ -154,7 +163,7 @@ def rasterize(ccds, validated):
             flagged = np.minimum((values >> FLAG_SHIFT) + counts[keep], 255)
             values = ((values & COVER_MASK)
                       | (flagged.astype(np.uint16) << FLAG_SHIFT))
-            fragment[pixels[keep]] = values
+            put(fragment, pixels[keep], values)
             record["flagged_pixels"] = int(counts.sum())
         records[ccd] = record
     if set(validated) - present:
@@ -165,7 +174,7 @@ def rasterize(ccds, validated):
     pixels = pointing_pixels(corners)
     values = fragment.get_values_pix(pixels)
     values |= 1
-    fragment[pixels] = values
+    put(fragment, pixels, values)
     return fragment, records
 
 

@@ -200,12 +200,14 @@ def test_parallel_bands_match_serial(tmp_path, monkeypatch):
 
     monkeypatch.setattr(ap_mod, "load_bundle", lambda _p: FakeBundle())
 
-    def fake_measure(self, band, cat):
+    def fake_measure(self, band, cat, r_light):
         base = float(ap_mod.BANDS.index(band) + 10)
         for i, _t in enumerate(TYPES):
             yield np.full(n, base + i, dtype=float), np.full(n, 0.25, dtype=float)
 
     monkeypatch.setattr(ap_mod.AperturePhotometry, "measure_band", fake_measure)
+    blank = np.zeros((40, 40)), np.ones((40, 40)), None
+    monkeypatch.setattr(ap_mod.AperturePhotometry, "load_coadd", lambda *_: blank)
 
     out_serial = ap_mod.AperturePhotometry(
         cat_path, "000.000", [str(tmp_path)], str(tmp_path / "ebv"),

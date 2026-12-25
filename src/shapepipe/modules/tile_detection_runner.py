@@ -71,7 +71,6 @@ def tile_detection_runner(
         kernel, filtered = detection.read_kernel(option("KERNEL_FILE")), None
     # The threshold is set in sigma of a pixel.
     pixels = 1 / np.sqrt(np.sum((kernel / kernel.sum()) ** 2))
-    size = option("STAMP_SIZE", int)
     columns, labels, _, _ = detection.detect_image(
         image,
         weight,
@@ -83,22 +82,16 @@ def tile_detection_runner(
         mesh_filter=option("SKY_FILTER", int),
         filtered=filtered,
         filtered_nsigma=option("PSF_FILTERED_THRESHOLD", float),
-        stamp=size,
     )
     columns.update(native_columns(
         columns, labels, weight, image, float(header.get("SATURATE", np.inf)),
         cfis.get_tile_id(file_number_string), option("GAIA_STAR_CAT"), w_log,
     ))
-    columns["SEG_VIGNET"] = detection.cut(
-        labels, columns["X_IMAGE"], columns["Y_IMAGE"], size, 0
-    )
     columns["N_EPOCH"], exposures = epochs(
         columns["NUMBER"], columns["XWIN_WORLD"], columns["YWIN_WORLD"], header,
         headers, option("CCD_SIZE").split(","), w_log,
     )
-    out = f"{run_dirs['output']}/{{}}{file_number_string}.fits".format
     catalogue = detection.ldac(columns, header)
     catalogue.extend(exposures)
-    catalogue.writeto(out("sexcat"))
-    fits.writeto(out("segmentation"), labels, header)
+    catalogue.writeto(f"{run_dirs['output']}/sexcat{file_number_string}.fits")
     return None, None

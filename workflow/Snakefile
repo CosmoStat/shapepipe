@@ -212,7 +212,7 @@ if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
     note("the fitted PSF assumes a smooth focal-plane PSF and MegaCam's "
          "180-degree top-CCD rotation, which SKiLLS images do not have.")
 # Whether the PSF model has a colour term, so that exp_psf reads its stars'
-# colours and tile_vignets evaluates it at each galaxy's own. A model without one
+# colours, and tile_vignets and tile_ngmix evaluate it at each galaxy's own. A model without one
 # refuses colours, so it is given none.
 CHROMATIC_PSF = (PSF_MODEL == "psfex"
                  and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
@@ -266,22 +266,11 @@ if INPUT_TYPE == "data":
 # ngmix fits a tile in chunks, one job each.
 NGMIX_CHUNKS = 16
 
-# Detection, deblending, centres and neighbour masks decided on each
-# metacalibrated image, over the whole tile (config_tile_Ng_per_image.ini).
-# tile_ngmix then reads the exposures themselves, tile_vignets cuts no galaxy
-# stamps, and the exposures stay until the tile's final_cat exists. On unless set.
-# @sc [decision:detection.per_image_detection]
-PER_IMAGE_DETECTION = config["per_image_detection"]
-if not isinstance(PER_IMAGE_DETECTION, bool):
-    raise WorkflowError(
-        f"per_image_detection must be true or false, got {PER_IMAGE_DETECTION!r}.")
 # Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
 HSC_Z_DIR = config.get("hsc_z_dir") or ""
 NGMIX_BACKEND = config["ngmix_backend"]
 if NGMIX_BACKEND not in ("numba", "jax"):
     raise WorkflowError(f"Invalid ngmix_backend={NGMIX_BACKEND!r}; expected numba or jax.")
-if HSC_Z_DIR and NGMIX_BACKEND != "numba":
-    raise WorkflowError("hsc_z_dir needs ngmix_backend: numba, the engine that fits two bands.")
 # Per-pixel inverse-variance weight source for ngmix: the exposure weight maps
 # that weightmask calibrates, or, where the survey's own weights are read, the
 # background's scatter.
@@ -365,8 +354,7 @@ if not TRACTOR_PHOTOMETRY:
 FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
         ("hsc_z", HSC_Z_DIR),
-        ("native", True),
-        ("per_image", PER_IMAGE_DETECTION),
+        ("per_image", True),
         ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),
         ("frostz", FROSTZ_PHOTOZ),
@@ -415,14 +403,6 @@ def aperture_targets():
     return [aperture_phot(t) for t in TILES] if APERTURE_PHOTOMETRY else []
 
 
-def exposure_read(tile):
-    """The file that says a tile no longer needs its exposures: its stamps'
-    manifest, or, where ngmix itself reads the exposures (per_image_detection),
-    its final catalogue."""
-    return (final_cat(tile) if PER_IMAGE_DETECTION
-            else tile_manifest(tile, "tile_vignets"))
-
-
 # Whether exposures have a fitted PSF to keep and to stack: psf_model fake fits none.
 PERSISTS_PSF = PSF_MODEL != "fake"
 PSF_EXPOSURES = sorted(EXP_NAME) if PERSISTS_PSF else []
@@ -468,8 +448,7 @@ _THREAD_CAPS = " ".join(
         ("MALLOC_ARENA_MAX", 2), ("MALLOC_TRIM_THRESHOLD_", 0)))
 
 
-def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
-             pre_run=()):
+def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None):
     """A stage's prologue, as bash: the variables its ini file reads, its directories
     and the list of image numbers, tiles with a dot for survey file names and a dash
     for simulated ones, exposures by their name in the archive.
@@ -508,7 +487,6 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None,
         lines += [f'mkdir -p "{fe}"',
                   f"printf '%s\\n' '{exp_name or unit}' > \"{fe}/exp_numbers-000-000.txt\""]
 
-    lines += list(pre_run)
     # A second attempt starts over: ShapePipe does not write into an old directory.
     lines.append(f'rm -rf "$SP_RUN/output/{subdir}"')
     lines.append('cd "$SP_RUN"')

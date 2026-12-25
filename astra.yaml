@@ -117,7 +117,7 @@ outputs:
       15 MB and 16 MB per exposure, 16,872 exposures and about 6.3 TB in run 1. The PSF is
       modelled on them and ngmix fits their postage stamps; the flag image is the only mask
       that reaches pixels (masking.pixel_mask_source). Read by exp_get_images (config_exp_Gie.ini),
-      exp_split (config_exp_Sp.ini), exp_psf, exp_maps and tile_vignets. Fir fetched them
+      exp_split (config_exp_Sp.ini), exp_psf, exp_maps and tile_ngmix. Fir fetched them
       from CADC; Nibi symlinked /project/def-mjhudson/unions-wl/exposures.
     inputs:
     - dr6_tile_stacks
@@ -133,7 +133,7 @@ outputs:
       mask: 1 and 2 star halos, 4 star bodies, 8 manual, 1024 MaxiMask without its
       patches of up to 16 map pixels (scripts/python/drop_small_mask_patches.py), and 16, 32, 64, 128,
       256, 2048 for no u, g, r, i, Subaru z or Pan-STARRS z data. Made by the mask group (Mike
-      Hudson) and declared final on 29 Sep 2026. make_cat queries them at each object's XWIN_WORLD/YWIN_WORLD
+      Hudson) and declared final on 29 Sep 2026. make_cat queries them at each row's RA/DEC
       into MASK_<bit>_<name> columns (config_tile_Mc.ini MASK_EXT_PATHS); nothing in ShapePipe
       cuts on them (masking.sky_mask_application). Every Fir batch records the same SHA-256s
       (ASSETS.json); a re-query of these maps on 14 tiles from every commit and both sites
@@ -236,13 +236,11 @@ decisions:
   postage_stamp_size:
     label: Postage-stamp size shared by vignets, ngmix stamps and PSF models
     rationale: >-
-      Every stamp width is 51 px (about 9.5 arcsec): the VIGNET that detection cuts on tiles
-      and on exposures, where the PSF is fitted to it, and the multi-epoch vignetmaker stamps ngmix
-      fits. Exposure-grid categories are sampled from
-      the full tile segmentation, independently of the tile VIGNET width; categorical
-      registration does not couple tile and exposure stamp widths. The stamp truncates the
+      Every stamp width is 51 px (about 9.5 arcsec): the VIGNET that detection cuts
+      on exposures, to which the PSF is fitted, and the exposure stamps ngmix
+      fits. The stamp truncates the
       wings of large galaxies. No rationale for 51 px is recorded. Values:
-      TILE_DETECTION_RUNNER.STAMP_SIZE = 51; config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; VIGNETMAKER_RUNNER.STAMP_SIZE
+      config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; ngmix.py::STAMP_SIZE
       = 51.
     options:
       px_51:
@@ -251,7 +249,7 @@ decisions:
         label: Larger or size-adaptive stamps
         description: >-
           Per-object sizes are not implemented. A larger fixed size is a config change, provided
-          the tile VIGNET and the multi-epoch stamp change together.
+          the PSF's stamp and ngmix's change together.
   photometric_zeropoint:
     label: Magnitude zero-point convention
     rationale: >-

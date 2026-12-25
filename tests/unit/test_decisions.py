@@ -615,20 +615,13 @@ def test_repository_decisions_have_sites_and_all_values_match():
 @pytest.mark.parametrize(
     "path, pattern, replacement, decision, ref_fragment",
     [
-        *[
-            (
-                path,
-                "FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation",
-                "FILE_PATTERN = sexcat, log_exp_headers, exp_numbers",
-                "preparation.categorical_registration",
-                "FILE_PATTERN",
-            )
-            for path in (
-                "workflow/config/cfis/config_tile_PiViVi_psfex.ini",
-                "workflow/config/cfis_image_sims/config_tile_PiViVi_fake.ini",
-                "example/cfis_image_sims/config_tile_PiViVi_canfar_sx.ini",
-            )
-        ],
+        (
+            "example/cfis_image_sims/config_tile_PiViVi_canfar_sx.ini",
+            "FILE_PATTERN = sexcat, log_exp_headers, exp_numbers, segmentation",
+            "FILE_PATTERN = sexcat, log_exp_headers, exp_numbers",
+            "preparation.categorical_registration",
+            "FILE_PATTERN",
+        ),
         (
             "workflow/config/cfis/config_tile_Sx.ini",
             "\nTHRESHOLD = 1.0",

@@ -104,20 +104,26 @@ def kgrid(fft_n: int) -> tuple[jax.Array, jax.Array]:
     return kx_g.astype(jnp.float32), ky_g.astype(jnp.float32)
 
 
-def precompute_psf_k(psf: np.ndarray, fft_n: int) -> jax.Array:
+def precompute_psf_k(
+    psf: np.ndarray, fft_n: int, bin_factor: int = 1
+) -> jax.Array:
     """Transform odd centred PSF stamps ``(..., P, P)`` to ``rfft2`` spectra.
 
     The PSF centre ``(P - 1) // 2`` is mapped to array index ``(0, 0)`` so
     that multiplying by ``exp(-i (kx * sx + ky * sy))`` and calling
     ``irfft2`` places the convolved source directly at ``(sx, sy)`` inside
-    ``[0:S, 0:S]`` with no ``fftshift``.
+    ``[0:S, 0:S]`` with no ``fftshift``. When ``bin_factor > 1``, returns the
+    spectrum of the exact ``bin_factor x bin_factor`` block-summed PSF centred
+    on the binned pixel grid.
 
     Parameters
     ----------
     psf : numpy.ndarray
         Unit-normalised (or positive) PSF stamps of shape ``(..., P, P)``.
     fft_n : int
-        FFT grid side ``F``.
+        FFT grid side ``F`` in binned pixels.
+    bin_factor : int, optional
+        Integer pixel binning factor (default ``1``).
 
     Returns
     -------
@@ -125,23 +131,41 @@ def precompute_psf_k(psf: np.ndarray, fft_n: int) -> jax.Array:
         Complex64 ``rfft2`` array of shape ``(..., F, F // 2 + 1)``.
 
     """
+    m = int(bin_factor)
+    fft_nat = m * int(fft_n)
     p_arr = jnp.asarray(psf, dtype=jnp.float32)
     p_size = p_arr.shape[-1]
     p_arr = p_arr / jnp.maximum(
         jnp.sum(p_arr, axis=(-2, -1), keepdims=True),
         1e-30,
     )
-    pad_lo = fft_n // 2 - p_size // 2
-    pad_hi = fft_n - p_size - pad_lo
+    pad_lo = fft_nat // 2 - p_size // 2
+    pad_hi = fft_nat - p_size - pad_lo
     pad_width = [(0, 0)] * (p_arr.ndim - 2) + [
         (pad_lo, pad_hi),
         (pad_lo, pad_hi),
     ]
     padded = jnp.pad(p_arr, pad_width)
-    return jnp.fft.rfft2(
+    pk_nat = jnp.fft.rfft2(
         jnp.fft.ifftshift(padded, axes=(-2, -1)),
         axes=(-2, -1),
     )
+    if m == 1:
+        return pk_nat
+    kx, ky = kgrid(fft_nat)
+    ph = np.float32(0.5 * (m - 1)) * (kx + ky)
+    img_nat = jnp.fft.irfft2(
+        pk_nat * (jnp.cos(ph) - 1j * jnp.sin(ph)),
+        s=(fft_nat, fft_nat),
+        axes=(-2, -1),
+    )
+    sh = img_nat.shape[:-2]
+    img_bin = img_nat.reshape(*sh, fft_n, m, fft_n, m).sum(axis=(-3, -1))
+    img_bin = img_bin / jnp.maximum(
+        jnp.sum(img_bin, axis=(-2, -1), keepdims=True),
+        1e-30,
+    )
+    return jnp.fft.rfft2(img_bin, axes=(-2, -1))
 
 
 def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
@@ -501,6 +525,7 @@ def _shape_weighted_one(
     stamp_s: int,
     fft_n: int,
     sig_floor: float,
+    ivar_raw=None,
 ):
     """Deblended elliptical shape-weighted PSF-matched flux and exact variance.
 
@@ -579,8 +604,10 @@ def _shape_weighted_one(
     u_nbr = jnp.einsum("bkl,bl->bk", cov_f64, c_nbr).astype(jnp.float32)
     corr_w = ivar * jnp.einsum("bk,kbp->bp", u_nbr, ta)
     v_eff = jnp.where(ivar > 0.0, ker_flat - corr_w, 0.0)
+    iv_noise = ivar if ivar_raw is None else ivar_raw
     sw_var = jnp.sum(
-        v_eff * v_eff / jnp.maximum(ivar, jnp.float32(1e-30)) * (ivar > 0.0),
+        v_eff * v_eff / jnp.maximum(iv_noise, jnp.float32(1e-30))
+        * (iv_noise > 0.0),
         axis=-1,
     )
     return (
@@ -589,12 +616,14 @@ def _shape_weighted_one(
     )
 
 
-def _finish(state, scene, psf_k, tables, sky, sig_floor):
+def _finish(state, scene, psf_k, tables, sky, sig_floor, raw_ivar=None):
     """What the catalogue takes from a fit: the target's fluxes and errors."""
     kx, ky, tbl, stamp_s, fft_n = _grid(tables)
     n_bands = len(scene.data)
     data = scene.data.reshape(n_bands, -1)
     ivar = scene.ivar.reshape(n_bands, -1)
+    noise_ivar = scene.ivar if raw_ivar is None else raw_ivar
+    noise_ivar_flat = noise_ivar.reshape(n_bands, -1)
     templates, resid = state.templates, state.resid
     flux = state.flux[:, 0]
     npix = jnp.sum(ivar > 0.0, axis=-1)
@@ -643,12 +672,13 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor):
         state.theta[0], scene.x0[0], scene.y0[0], scene.point[0], psf_k, resid,
         flux, templates[0], light, used, cov, ivar, kx, ky, stamp_s, fft_n,
         jnp.where(sig_floor > 0.0, sig_floor, 0.7 / 0.1857),
+        ivar_raw=noise_ivar_flat,
     )
     # GAaP sums every pixel that holds light, masked or not, so the fitted sky
     # (zero unless `sky`) comes off those; blank pixels stay zero.
     gaap, gaap_var = _gaap_one(
         scene.data - state.flux[:, -1, None, None] * (scene.data != 0.0),
-        scene.ivar, psf_k, scene.x0[0], scene.y0[0], scene.sig_w, kx, ky,
+        noise_ivar, psf_k, scene.x0[0], scene.y0[0], scene.sig_w, kx, ky,
         stamp_s, fft_n,
     )
     single = partial(jnp.asarray, dtype=jnp.float32)
@@ -683,7 +713,7 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor):
 
 
 @jax.jit
-def _fit_alone(theta, scene, n_iter, sig_floor, psf_k, tables, sky):
+def _fit_alone(theta, scene, raw_ivar, n_iter, sig_floor, psf_k, tables, sky):
     """Fit one scene from start to finish, as a CPU does."""
     shared = psf_k[scene.psf_index], tables, sky
 
@@ -700,7 +730,7 @@ def _fit_alone(theta, scene, n_iter, sig_floor, psf_k, tables, sky):
         step,
         _start_state(theta, *scene.data.shape[:2]),
     )
-    return _finish(state, scene, *shared, sig_floor)
+    return _finish(state, scene, *shared, sig_floor, raw_ivar)
 
 
 def _on_rows(work):
@@ -735,10 +765,22 @@ _start_rows = jax.jit(
 )
 _trial_rows = _updated(_trial)
 _slopes_rows = _updated(_slopes)
-_finish_rows = jax.jit(_on_rows(_finish))
 
 
-def _fit_together(theta, scenes, n_scenes, n_iter, sig_floor, chunk, *shared):
+@jax.jit
+def _finish_rows(states, scenes, raw_ivars, rows, psf_k, *shared):
+    def one(state, scene, raw_ivar):
+        return _finish(state, scene, psf_k[scene.psf_index], *shared, raw_ivar)
+
+    return jax.vmap(one)(*jax.tree.map(
+        lambda x: jnp.take(x, rows, axis=0, mode="clip"),
+        (states, scenes, raw_ivars),
+    ))
+
+
+def _fit_together(
+    theta, scenes, raw_ivars, n_scenes, n_iter, sig_floor, chunk, *shared
+):
     """Fit the first ``n_scenes`` in batches of ``chunk``, as a GPU does.
 
     All stay on the device; each round takes the scenes that have not converged,
@@ -765,7 +807,7 @@ def _fit_together(theta, scenes, n_scenes, n_iter, sig_floor, chunk, *shared):
             break
     # One size of batch, since compiling another costs more than it saves.
     return [
-        _finish_rows(states, scenes, part, *shared, sig_floor)
+        _finish_rows(states, scenes, raw_ivars, part, *shared, sig_floor)
         for part in batches(np.arange(n_scenes), small=chunk)
     ]
 
@@ -802,6 +844,77 @@ def room_for(chunk: int) -> int:
     return chunk * max(256 // chunk, 4)
 
 
+def _apply_model_error_impl(data, ivar, frac):
+    """Add ``(frac * local_excess)^2`` to pixel variance on device.
+
+    Uses the valid-pixel (``ivar > 0``) 8-neighbour ring average (excluding the
+    central pixel) minus each stamp's valid outer-border median so white sky
+    noise is uncorrelated with the weights, masked trails or tile edges do not
+    contaminate valid pixels, and flat stray-light pedestals leave weights
+    unchanged.
+    """
+    valid = ivar > 0.0
+    b_data = jnp.concatenate(
+        [
+            data[..., 0, :],
+            data[..., -1, :],
+            data[..., 1:-1, 0],
+            data[..., 1:-1, -1],
+        ],
+        axis=-1,
+    )
+    b_ok = jnp.concatenate(
+        [
+            valid[..., 0, :],
+            valid[..., -1, :],
+            valid[..., 1:-1, 0],
+            valid[..., 1:-1, -1],
+        ],
+        axis=-1,
+    )
+    bg_raw = jnp.nanmedian(
+        jnp.where(b_ok, b_data, jnp.float32(jnp.nan)), axis=-1
+    )
+    bg = jnp.where(jnp.isfinite(bg_raw), bg_raw, jnp.float32(0.0))[
+        ..., None, None
+    ]
+    pad_w = ((0, 0),) * (data.ndim - 2) + ((1, 1), (1, 1))
+    pd = jnp.pad(
+        jnp.where(valid, data, jnp.float32(0.0)), pad_w, mode="constant"
+    )
+    pm = jnp.pad(valid.astype(jnp.float32), pad_w, mode="constant")
+    ring_sum = (
+        pd[..., :-2, :-2]
+        + pd[..., :-2, 1:-1]
+        + pd[..., :-2, 2:]
+        + pd[..., 1:-1, :-2]
+        + pd[..., 1:-1, 2:]
+        + pd[..., 2:, :-2]
+        + pd[..., 2:, 1:-1]
+        + pd[..., 2:, 2:]
+    )
+    ring_cnt = (
+        pm[..., :-2, :-2]
+        + pm[..., :-2, 1:-1]
+        + pm[..., :-2, 2:]
+        + pm[..., 1:-1, :-2]
+        + pm[..., 1:-1, 2:]
+        + pm[..., 2:, :-2]
+        + pm[..., 2:, 1:-1]
+        + pm[..., 2:, 2:]
+    )
+    ring = jnp.where(ring_cnt > 0.0, ring_sum / jnp.maximum(ring_cnt, 1.0), bg)
+    excess = jnp.maximum(ring - bg, jnp.float32(0.0))
+    return jnp.where(
+        valid,
+        ivar / (1.0 + ivar * (jnp.asarray(frac, jnp.float32) * excess) ** 2),
+        jnp.float32(0.0),
+    )
+
+
+_apply_model_error = jax.jit(_apply_model_error_impl)
+
+
 def fit_scenes(
     data: np.ndarray,
     ivar: np.ndarray,
@@ -820,6 +933,7 @@ def fit_scenes(
     device=None,
     sig_floor: float = 0.0,
     start: np.ndarray | None = None,
+    model_err: np.ndarray | float = 0.0,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes of ``K`` sources on a GPU or a CPU.
 
@@ -830,8 +944,11 @@ def fit_scenes(
 
     ``sig_w`` is the width of the GAaP apertures, whose fluxes are taken on the
     stamp less the sky fitted under ``sky=True``; without it they are zero.
+    ``model_err`` is each scene's share of the local light that its pixels'
+    errors take in for what the model can't describe.
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
+    model_err = np.broadcast_to(np.float32(model_err), n_scenes)
     dev = device if device is not None else jax.devices()[0]
     if chunk is None:
         chunk = chunk_for(
@@ -868,13 +985,26 @@ def fit_scenes(
     sig_floor = on_device(sig_floor, np.float32)
 
     if chunk == 1:
-        fits = [
-            jax.tree.map(lambda x: x[None], jax.device_get(_fit_alone(
-                *jax.device_put(jax.tree.map(lambda x: x[i], (theta, scenes)), dev),
-                n_iter, sig_floor, *shared,
-            )))
-            for i in range(n_scenes)
-        ]
+        fits = []
+        for i in range(n_scenes):
+            th_i, sc_i = jax.device_put(
+                jax.tree.map(lambda x: x[i], (theta, scenes)), dev
+            )
+            raw_iv_i = sc_i.ivar
+            if model_err[i] > 0.0:
+                sc_i = sc_i._replace(
+                    ivar=_apply_model_error(sc_i.data, raw_iv_i, model_err[i])
+                )
+            fits.append(
+                jax.tree.map(
+                    lambda x: x[None],
+                    jax.device_get(
+                        _fit_alone(
+                            th_i, sc_i, raw_iv_i, n_iter, sig_floor, *shared
+                        )
+                    ),
+                )
+            )
     else:
         # Always the same number of scenes, for which the code is compiled.
         room = room_for(chunk)
@@ -886,8 +1016,14 @@ def fit_scenes(
                 full[: len(part)] = part
                 return jax.device_put(full, dev)
 
+            th_b, sc_b = jax.tree.map(fill, (theta, scenes))
+            raw_iv_b = sc_b.ivar
+            if model_err.any():
+                sc_b = sc_b._replace(ivar=_apply_model_error(
+                    sc_b.data, raw_iv_b, fill(model_err)[:, None, None, None]
+                ))
             fits += jax.device_get(_fit_together(
-                *jax.tree.map(fill, (theta, scenes)),
+                th_b, sc_b, raw_iv_b,
                 min(n_scenes - first, room), n_iter, sig_floor, chunk, *shared,
             ))
     return {

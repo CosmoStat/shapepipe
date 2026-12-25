@@ -117,7 +117,6 @@ remain, and a run config that sets any other stops.
 | `psfex_reg_prior` | the PSF's focal-plane prior is being compared |
 | `clean`, `persist_exp` | what a run deletes and keeps |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
-| `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
 | `ngmix_backend` | shapes on the CPU or a GPU |
 
 `config.yaml` describes each beside its default. `tractor: {bands: }` measures shapes in r
@@ -129,7 +128,13 @@ rules send it their exposures and tiles. The run config asks for the GPU (`shard
 names an account that may use GPUs (`shards.accounts`) where the cluster has them apart,
 adds `apptainer_args: --nv`, and names in `pythonpath` a directory with
 `jax-cuda12-plugin[with-cuda]` in the version of the image's JAX. `ngmix_backend: jax` fits
-shapes there too, in r alone.
+shapes there too — r alone or r and Subaru z together — running metacalibration in single
+precision and adaptive moments, shear transforms and Levenberg-Marquardt in double. Use a
+GPU for compute-bound runs (such as image simulations) on H100s (~40–55 tiles/h
+device-limited for five-image r+z, fed by 16–24 CPU cores) or L40S (~14–19 tiles/h, ~18–24
+EPYC cores' worth of shape fitting); leave low-FP64 GPUs such as RTX 8000 (~1.5 tiles/h)
+and download-bound survey shards on CPU `numba` (1.3 core-hours/tile on EPYC 9335; JAX on
+CPU is 5–9× slower).
 
 ## Image simulations
 
@@ -194,4 +199,5 @@ Check out its commit; that checkout's own README and examples say how to run it.
 - **Exposures and tiles are deleted when nothing needs them** (`clean`), after
   their products are in `products_dir`.
 - `logs/sp.log` ends with what failed and why, and `products/index/run_report.json` has all
-  of it. `CONTRACTS` holds the rules that `workflow/` must keep.
+  of it. When a block runs again, the failed attempt's log stays as `logs/sp-<job>.log`.
+- `CONTRACTS` holds the rules that `workflow/` must keep.

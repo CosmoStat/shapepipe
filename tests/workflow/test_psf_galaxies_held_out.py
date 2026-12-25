@@ -29,7 +29,7 @@ def test_every_psf_reader_takes_the_switch(tmp_path, resolve_dag, monkeypatch):
         assert parser.getexpandedboolean("PSFEX_INTERP_RUNNER", "GALAXIES_HELD_OUT")
     monkeypatch.setenv("SP_PSF", "psfex")
     parser = CustomParser()
-    parser.read(REPO / "workflow/config/cfis/config_tile_Ng_per_image.ini")
+    parser.read(REPO / "workflow/config/cfis/config_tile_Ng.ini")
     assert parser.getexpandedboolean("NGMIX_RUNNER", "GALAXIES_HELD_OUT")
 
 

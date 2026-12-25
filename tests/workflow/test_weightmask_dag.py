@@ -89,17 +89,10 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
                 in job.params.pre.splitlines()
             )
 
-        for job in dag.jobs_for("tile_vignets"):
-            assert (
-                "export SP_EXP_MASK_RUNNER='weightmask_runner'"
-                in job.params.pre.splitlines()
-            )
-
         for job in dag.jobs_for("tile_ngmix"):
-            assert (
-                "export SP_NGMIX_WEIGHT_SOURCE='exposure_weight'"
-                in job.params.pre.splitlines()
-            )
+            exports = job.params.pre.splitlines()
+            assert "export SP_EXP_MASK_RUNNER='weightmask_runner'" in exports
+            assert "export SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" in exports
 
         for job in dag.jobs_for("exp_maps"):
             assert (

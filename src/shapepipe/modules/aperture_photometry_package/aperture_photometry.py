@@ -177,12 +177,17 @@ class AperturePhotometry:
         flux = np.full((len(TYPES), n, len(BANDS)), np.nan)
         err = flux.copy()
 
+        r_light = (
+            tile.smooth_light(*self.load_coadd("r")[:2])
+            if "r" in self.bands else None
+        )
+
         def _one_band(band):
             k = BANDS.index(band)
             scale = counts_to_ujy_factor(band, extinction[band])
             measured = (
                 [fitted_flux(cat, name.upper()) for name in TYPES]
-                if band == "r" else list(self.measure_band(band, cat))
+                if band == "r" else list(self.measure_band(band, cat, r_light))
             )
             if band == "z" and "NGMIX_HSC_Z_NOSHEAR" in cat:
                 measured = [
@@ -222,13 +227,23 @@ class AperturePhotometry:
         self.write(out)
         return out
 
-    def measure_band(self, band, cat):
-        """Yield each image's fluxes and variances [counts] on one coadd."""
+    def load_coadd(self, band):
+        """Return a coadd without its sky, its inverse variance and header."""
         image, ivar, header, good = tile.load_band_image(
             self.tile_id, band, self.band_dirs
         )
         image, ivar, _ = tile.calibrate_band(image, ivar, good, inplace=True)
-        del good
+        return image, ivar, header
+
+    def measure_band(self, band, cat, r_light=None):
+        """Yield each image's fluxes and variances [counts] on one coadd.
+
+        Light that r lacks (``r_light``, from :func:`.tile.smooth_light`) is
+        left out.
+        """
+        image, ivar, header = self.load_coadd(band)
+        if r_light is not None and band in tile.LONE_BANDS:
+            tile.mask_lone_light(ivar, tile.smooth_light(image, ivar), r_light)
         stars = is_star(cat)
         psf, x, y, _ = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(
             header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
