@@ -401,3 +401,115 @@ def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others
                 "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
                 str(bundle), bands=("r", "z", "z2"), n_workers=1,
             ).measure(cat)
+
+
+def test_neighbor_subtraction_is_exact_and_shear_equivariant_for_point_sources():
+    """Subtracting PSF-fitted neighbors removes a 3x brighter close neighbor
+    across every metacalibration shear and leaves isolated rows untouched."""
+    nbr_rad_px = 3.5 / PIXEL
+    xy0 = np.array([0.25, -0.18])
+    sep_px = np.array([1.4 / PIXEL, 0.3 / PIXEL])
+    iso_px = np.array([6.0 / PIXEL, -5.0 / PIXEL])
+    f_target, f_nbr, f_iso = 100.0, 300.0, 80.0
+
+    for band in ("g", "i"):
+        p_band = psf("r" if band == "g" else "i")
+        stamp = p_band.drawImage(nx=41, ny=41, scale=PIXEL, dtype=float).array
+        psf_k = apertures.psf_transforms(stamp[None])
+
+        def draw_scene(offsets, fluxes):
+            img = np.zeros((SIDE, SIDE), dtype=float)
+            for off, flx in zip(offsets, fluxes):
+                img += (
+                    galsim.Convolve(galsim.DeltaFunction(flux=flx), p_band)
+                    .drawImage(nx=SIDE, ny=SIDE, scale=PIXEL, offset=tuple(off), dtype=float)
+                    .array
+                )
+            return img
+
+        offs_unsheared = [xy0, xy0 + sep_px, xy0 + iso_px]
+        img_here = draw_scene(offs_unsheared, [f_target, f_nbr, f_iso])
+        img_target_alone = draw_scene([xy0], [f_target])
+        img_nbr_alone = draw_scene([xy0 + sep_px], [f_nbr])
+        ivar = np.ones_like(img_here)
+        x_here = (SIDE - 1) / 2 + np.array([o[0] for o in offs_unsheared])
+        y_here = (SIDE - 1) / 2 + np.array([o[1] for o in offs_unsheared])
+        cell = np.zeros(3, dtype=int)
+
+        for matrix in shear_matrices():
+            wk_here = apertures.weight_transforms(
+                psf_k, SIGMA**2 * np.linalg.inv(matrix.T @ matrix)
+            )
+            f_alone_t = apertures.aperture_fluxes(
+                img_target_alone, ivar, x_here[:1], y_here[:1], cell[:1], psf_k, wk_here
+            )[0][0]
+            f_alone_n = apertures.aperture_fluxes(
+                img_nbr_alone, ivar, x_here[1:2], y_here[1:2], cell[:1], psf_k, wk_here
+            )[0][0]
+            f_plain, v_plain, _ = apertures.aperture_fluxes(
+                img_here, ivar, x_here, y_here, cell, psf_k, wk_here
+            )
+            f_sub, v_sub, _ = apertures.aperture_fluxes(
+                img_here, ivar, x_here, y_here, cell, psf_k, wk_here,
+                neighbor_radius=nbr_rad_px, shear=matrix,
+            )
+            # Isolated row is bit-for-bit identical to plain.
+            assert f_sub[2] == f_plain[2]
+            assert v_sub[2] == v_plain[2]
+            # Target recovers isolated flux (while plain is strongly biased high).
+            assert f_plain[0] > f_alone_t * 1.15
+            assert f_sub[0] == pytest.approx(f_alone_t, rel=2e-3)
+            assert f_sub[1] == pytest.approx(f_alone_n, rel=2e-3)
+
+            # Compare against explicitly sheared sky with circular aperture.
+            offs_sh = [matrix @ o for o in offs_unsheared]
+            img_sh = draw_scene(offs_sh, [f_target, f_nbr, f_iso])
+            x_sh = (SIDE - 1) / 2 + np.array([o[0] for o in offs_sh])
+            y_sh = (SIDE - 1) / 2 + np.array([o[1] for o in offs_sh])
+            wk_sh = apertures.weight_transforms(psf_k, SIGMA**2 * np.eye(2))
+            f_sh, _, _ = apertures.aperture_fluxes(
+                img_sh, ivar, x_sh, y_sh, cell, psf_k, wk_sh,
+                neighbor_radius=nbr_rad_px, shear=np.eye(2),
+            )
+            np.testing.assert_allclose(f_sub, f_sh, rtol=1e-5)
+
+
+def test_neighbor_subtraction_variance_and_collinear_guard():
+    """Deblended variance matches Monte Carlo noise scatter and handles
+    duplicate/collinear neighbor coordinates without blowing up."""
+    p_i = psf("i")
+    stamp = p_i.drawImage(nx=41, ny=41, scale=PIXEL, dtype=float).array
+    psf_k = apertures.psf_transforms(stamp[None])
+    weight_k = apertures.weight_transforms(psf_k, SIGMA**2 * np.eye(2))
+    nbr_rad_px = 3.5 / PIXEL
+
+    rng = np.random.default_rng(7)
+    side, sigma_noise = 1200, 1.5
+    noise = rng.normal(0.0, sigma_noise, (side, side))
+    ivar = np.full_like(noise, sigma_noise**-2)
+    # 484 well-separated close pairs (1.4" apart inside each pair, >8.9" between pairs)
+    gx, gy = np.meshgrid(np.arange(80, 1120, 48), np.arange(80, 1120, 48))
+    gx, gy = gx.ravel().astype(float), gy.ravel().astype(float)
+    n_pairs = len(gx)
+    x0 = gx + rng.uniform(-0.5, 0.5, n_pairs)
+    y0 = gy + rng.uniform(-0.5, 0.5, n_pairs)
+    x = np.concatenate([x0, x0 + 1.4 / PIXEL])
+    y = np.concatenate([y0, y0])
+    f, v, _ = apertures.aperture_fluxes(
+        noise, ivar, x, y, np.zeros(len(x), int), psf_k, weight_k,
+        neighbor_radius=nbr_rad_px, shear=np.eye(2),
+    )
+    assert np.all(v > 0)
+    assert np.std(f[:n_pairs] / np.sqrt(v[:n_pairs])) == pytest.approx(1.0, abs=0.08)
+
+    # Coincident duplicate neighbor is dropped by MAX_NEIGHBOR_CORR cleanly.
+    f_dup, v_dup, _ = apertures.aperture_fluxes(
+        noise, ivar, np.array([200.0, 200.0]), np.array([200.0, 200.0]),
+        np.zeros(2, int), psf_k, weight_k,
+        neighbor_radius=nbr_rad_px, shear=np.eye(2),
+    )
+    f_one, v_one, _ = apertures.aperture_fluxes(
+        noise, ivar, np.array([200.0]), np.array([200.0]),
+        np.zeros(1, int), psf_k, weight_k,
+    )
+    assert f_dup[0] == f_one[0] and v_dup[0] == v_one[0]

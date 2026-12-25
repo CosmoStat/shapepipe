@@ -52,6 +52,11 @@ MAX_MISSING = 0.15
 GRID = 100
 EMPTY = 6.0
 
+# Other rows detected on the same metacalibrated image within this distance
+# [arcsec] in its sheared metric have their PSF-fitted light subtracted before
+# the aperture is summed.
+NEIGHBOR_RADIUS = 3.5
+
 
 def fitted_flux(cat, name, band="r"):
     """Flux and variance [counts] of each fitted Gaussian in the aperture, in r
@@ -330,7 +335,10 @@ class AperturePhotometry:
                 (SIGMA / PIX_SCALE) ** 2 * np.linalg.inv(shear.T @ shear),
             )
             f, v, missing = apertures.aperture_fluxes(
-                image, ivar, x, y, cell, psf_k, weight_k
+                image, ivar, x, y, cell, psf_k, weight_k,
+                neighbor_radius=NEIGHBOR_RADIUS / PIX_SCALE,
+                shear=shear,
+                max_missing=MAX_MISSING,
             )
             seen = np.where(missing <= MAX_MISSING, 1 - missing, np.nan)
             flux[rows], var[rows] = f / seen, v / seen**2
