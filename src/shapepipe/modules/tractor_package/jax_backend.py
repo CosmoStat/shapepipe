@@ -933,7 +933,7 @@ def fit_scenes(
     device=None,
     sig_floor: float = 0.0,
     start: np.ndarray | None = None,
-    model_err: float = 0.0,
+    model_err: np.ndarray | float = 0.0,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes of ``K`` sources on a GPU or a CPU.
 
@@ -944,8 +944,11 @@ def fit_scenes(
 
     ``sig_w`` is the width of the GAaP apertures, whose fluxes are taken on the
     stamp less the sky fitted under ``sky=True``; without it they are zero.
+    ``model_err`` is each scene's share of the local light that its pixels'
+    errors take in for what the model can't describe.
     """
     n_scenes, n_bands, stamp_s, _ = data.shape
+    model_err = np.broadcast_to(np.float32(model_err), n_scenes)
     dev = device if device is not None else jax.devices()[0]
     if chunk is None:
         chunk = chunk_for(
@@ -988,9 +991,9 @@ def fit_scenes(
                 jax.tree.map(lambda x: x[i], (theta, scenes)), dev
             )
             raw_iv_i = sc_i.ivar
-            if model_err > 0.0:
+            if model_err[i] > 0.0:
                 sc_i = sc_i._replace(
-                    ivar=_apply_model_error(sc_i.data, raw_iv_i, model_err)
+                    ivar=_apply_model_error(sc_i.data, raw_iv_i, model_err[i])
                 )
             fits.append(
                 jax.tree.map(
@@ -1015,10 +1018,10 @@ def fit_scenes(
 
             th_b, sc_b = jax.tree.map(fill, (theta, scenes))
             raw_iv_b = sc_b.ivar
-            if model_err > 0.0:
-                sc_b = sc_b._replace(
-                    ivar=_apply_model_error(sc_b.data, raw_iv_b, model_err)
-                )
+            if model_err.any():
+                sc_b = sc_b._replace(ivar=_apply_model_error(
+                    sc_b.data, raw_iv_b, fill(model_err)[:, None, None, None]
+                ))
             fits += jax.device_get(_fit_together(
                 th_b, sc_b, raw_iv_b,
                 min(n_scenes - first, room), n_iter, sig_floor, chunk, *shared,

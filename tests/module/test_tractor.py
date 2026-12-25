@@ -1651,6 +1651,38 @@ def test_model_error_is_sky_invariant_and_preserves_aperture_errors():
     np.testing.assert_allclose(r8["sw_var"], r0["sw_var"], rtol=1e-5)
 
 
+def test_a_star_keeps_its_flux_when_the_psf_is_a_little_wide():
+    """Bright stars under a PSF 3% wider than they are: their total flux is
+    right to 4% on both sides of a jump in seeing, where the error that lets a
+    galaxy's outskirts count would hand it to the wings and lose 7%."""
+    size, sigma, flux = 640, np.array([1.6, 2.4]), 4e4
+    yy, xx = np.mgrid[:size, :size]
+    grid = np.arange(40.0, size, 80.0)
+    x, y = (g.ravel() for g in np.meshgrid(grid, grid))
+    side = (x > size / 2).astype(int)
+    img = np.zeros((1, size, size), dtype=np.float32)
+    for x0, y0, s in zip(x, y, sigma[side]):
+        r2 = (xx - x0) ** 2 + (yy - y0) ** 2
+        img[0] += flux * np.exp(-0.5 * r2 / s**2) / (2 * np.pi * s**2)
+    psf = np.stack([_gaussian_psf(41, 1.03 * s) for s in sigma])[:, None]
+    raw, _ = fit_tile_arrays(
+        img,
+        np.ones_like(img),
+        psf,
+        side.astype(np.int32),
+        x,
+        y,
+        np.full(len(x), 19.0),
+        1.1774 * sigma[side],
+        fr_star=1.1774 * sigma[0],
+        noise_corr=np.ones(1, dtype=np.float32),
+        backend="cpu",
+    )
+    # Beside the jump the stars around a star are mostly those across it.
+    away = abs(x - size / 2) > 60.0
+    np.testing.assert_allclose(raw["flux"][away, 0], flux, rtol=0.04)
+
+
 def test_shredded_faint_knots_keep_fixed_shapes():
     """Faint knots inside a brighter galaxy's disk keep fixed shapes while
     comparable neighbours remain free."""

@@ -23,6 +23,7 @@ import numpy as np
 from astropy.io import fits
 
 from shapepipe.utilities import threads
+from shapepipe.utilities.stellar_locus import local_star_size
 
 from . import calibration, scenes, tile
 from .constants import (
@@ -274,7 +275,13 @@ def fit_tile_arrays(
     fr_clean = np.clip(np.nan_to_num(flux_radius, nan=2.0), 0.5, 40.0)
     re0 = np.sqrt(np.maximum(fr_clean**2 - fr_star**2, 0.4**2))
     s_sizes = scenes.stamp_size(rm_clean, fr_clean)
-    b_factors = scenes.bin_factor(rm_clean, fr_clean, fr_star=fr_star)
+    star_size = local_star_size(
+        fr_clean, x, y, (rm_clean > 18.0) & (rm_clean < 20.5), fr_star
+    )
+    b_factors = scenes.bin_factor(rm_clean, fr_clean, fr_star=star_size)
+    # A star is its PSF, known better than any galaxy's profile: an error that
+    # grows with the light would leave its flux to the wings of the PSF.
+    model_errs = np.where(fr_clean < 1.15 * star_size, 0.0, model_err)
 
     # Dynamic minimum PSF-matching floor across all loaded bands so
     # shape-weighted Fourier deconvolution stays strictly damped.
@@ -402,7 +409,7 @@ def fit_tile_arrays(
             sky=sky,
             sig_w=sig_w.astype(np.float32),
             sig_floor=sw_sig_floor / m,
-            model_err=model_err,
+            model_err=model_errs[idx],
         )
 
     def _fit(rows, sky, store):
