@@ -13,6 +13,16 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
+from .batches import (
+    DET_MIN,
+    FLUX_INIT_MAX,
+    FLUX_INIT_MIN,
+    G_MAX,
+    LM_PARS,
+    LM_STEP_PARS,
+    PRIOR_PARS,
+)
+
 
 def make_sky_coords(
     n: int,
@@ -111,9 +121,9 @@ def _gauss_normal_eqs_single(
     irc = 0.5 * T * e2 + psf_irc
     icc = 0.5 * T * (1.0 + e1) + psf_icc
     det = irr * icc - irc * irc
-    valid_det = jnp.all((det > 1e-12) & (irr + icc > 1e-12))
+    valid_det = jnp.all((det > DET_MIN) & (irr + icc > DET_MIN))
 
-    det_safe = jnp.maximum(det, 1e-12)
+    det_safe = jnp.maximum(det, DET_MIN)
     idet = 1.0 / det_safe
     drr = irr * idet
     drc = irc * idet
@@ -162,6 +172,8 @@ def _gauss_normal_eqs_single(
         if n_bands == 1:
             H_new = H_acc + H6
             g_new = g_acc + g6
+            num_new = num_acc + s2n_num_e
+            den_new = den_acc + s2n_den_e
         else:
             H_new = H_acc.at[:5, :5].add(H6[:5, :5])
             g_new = g_acc.at[:5].add(g6[:5])
@@ -169,16 +181,18 @@ def _gauss_normal_eqs_single(
             H_new = H_new.at[5 + b_id, :5].add(H6[:5, 5])
             H_new = H_new.at[5 + b_id, 5 + b_id].add(H6[5, 5])
             g_new = g_new.at[5 + b_id].add(g6[5])
+            num_new = num_acc.at[b_id].add(s2n_num_e)
+            den_new = den_acc.at[b_id].add(s2n_den_e)
 
-        return (H_new, g_new, c_acc + c_data_e, num_acc + s2n_num_e, den_acc + s2n_den_e), None
+        return (H_new, g_new, c_acc + c_data_e, num_new, den_new), None
 
     ep_fluxes = fluxes[band_ids]
     init_carry = (
         jnp.zeros((P, P), dtype=jnp.float64),
         jnp.zeros((P,), dtype=jnp.float64),
         jnp.float64(0.0),
-        jnp.float64(0.0),
-        jnp.float64(0.0),
+        jnp.zeros((n_bands,), dtype=jnp.float64),
+        jnp.zeros((n_bands,), dtype=jnp.float64),
     )
     (H, grad, chi2_data, s2n_num, s2n_den), _ = jax.lax.scan(
         scan_epoch,
@@ -231,7 +245,7 @@ def _gauss_cost_only_single(
     fluxes = pars[5:]
     gsq = g1 * g1 + g2 * g2
     in_bounds = (
-        (gsq < 0.998 * 0.998)
+        (gsq < G_MAX * G_MAX)
         & (T >= T_min)
         & (T <= T_max)
         & jnp.all((fluxes >= F_min) & (fluxes <= F_max))
@@ -245,9 +259,9 @@ def _gauss_cost_only_single(
     irc = 0.5 * T * e2 + psf_irc
     icc = 0.5 * T * (1.0 + e1) + psf_icc
     det = irr * icc - irc * irc
-    valid = in_bounds & jnp.all((det > 1e-12) & (irr + icc > 1e-12))
+    valid = in_bounds & jnp.all((det > DET_MIN) & (irr + icc > DET_MIN))
 
-    det_safe = jnp.maximum(det, 1e-12)
+    det_safe = jnp.maximum(det, DET_MIN)
     idet = 1.0 / det_safe
     drr = irr * idet
     drc = irc * idet
@@ -289,7 +303,7 @@ def psf_template_flux_init(
     n_bands: int,
 ) -> jax.Array:
     """Exact linear PSF-template flux estimate per band (replaces ngmix PSFFluxFitter)."""
-    det = jnp.maximum(psf_irr * psf_icc - psf_irc * psf_irc, 1e-12)
+    det = jnp.maximum(psf_irr * psf_icc - psf_irc * psf_irc, DET_MIN)
     idet = 1.0 / det
     drr = psf_irr * idet
     drc = psf_irc * idet
@@ -306,7 +320,7 @@ def psf_template_flux_init(
     for b in range(n_bands):
         mb = (band_ids == b).astype(jnp.float64)
         f_b = jnp.sum(xc * mb) / jnp.maximum(jnp.sum(m2 * mb), 1e-30)
-        fluxes.append(jnp.clip(f_b, 1.0, 1e8))
+        fluxes.append(jnp.clip(f_b, FLUX_INIT_MIN, FLUX_INIT_MAX))
     return jnp.stack(fluxes, axis=0)
 
 
@@ -319,164 +333,215 @@ def fit_gauss_lm_batch(
     psf_irr: jax.Array,      # (M, E)
     psf_irc: jax.Array,      # (M, E)
     psf_icc: jax.Array,      # (M, E)
-    band_ids: jax.Array,     # (E,) int32
+    band_ids: jax.Array,     # (E,) or (M, E) int32
     n_bands: int,
     init_pars: jax.Array,    # (M, 5 + n_bands)
     cen_sigma: float,
-    g_sigma: float = 0.4,
-    T_min: float = -1.0,
-    T_max: float = 1.0e3,
-    F_min: float = -100.0,
-    F_max: float = 1.0e9,
+    g_sigma: float = PRIOR_PARS["g_sigma"],
+    T_min: float = PRIOR_PARS["T_min"],
+    T_max: float = PRIOR_PARS["T_max"],
+    F_min: float = PRIOR_PARS["F_min"],
+    F_max: float = PRIOR_PARS["F_max"],
     use_prior: bool = True,
-    max_iter: int = 35,
-    ftol: float = 1.0e-9,
-    xtol: float = 1.0e-9,
-    accept_tol: float = 0.0,
+    max_iter: int = LM_PARS["max_iter"],
+    ftol: float = LM_PARS["ftol"],
+    xtol: float = LM_PARS["xtol"],
+    accept_tol: float = LM_PARS["accept_tol"],
     active_mask: jax.Array | None = None,
+    compact: bool = True,
 ) -> dict[str, jax.Array]:
-    """Batched Levenberg-Marquardt with active-lane masking & Marquardt diagonal damping.
+    """Batched Levenberg-Marquardt with active-lane compaction & Marquardt diagonal damping.
 
-    Converged and masked-out lanes freeze immediately; slow outliers cannot alter
-    converged lanes and terminate cleanly at max_iter. A lane still active at
-    max_iter counts as converged if its last accepted step met ``accept_tol``
-    (relative cost or step change).
+    Converged and masked-out lanes freeze immediately; slow outliers are compacted
+    into smaller sub-batches at iterations 25 and 60 so they cannot stall converged
+    lanes. A lane still active at max_iter counts as converged if its last accepted
+    step met ``accept_tol`` (relative cost or step change).
     """
-    M = images.shape[0]
+    M, E = images.shape[:2]
     P = 5 + n_bands
     ierrs = jnp.sqrt(jnp.maximum(weights, 0.0))
     n_valid_pix = jnp.sum(weights > 0.0, axis=(1, 2, 3)).astype(jnp.float64)
 
     cs = jnp.broadcast_to(jnp.asarray(cen_sigma, dtype=jnp.float64), (M,))
-    _normal = jax.vmap(
-        lambda p, im, ie, v, u, a, pr, px, pc, c: _gauss_normal_eqs_single(
-            p, im, ie, v, u, a, pr, px, pc, band_ids, n_bands, c, g_sigma, use_prior
+    bids = jnp.broadcast_to(jnp.asarray(band_ids, dtype=jnp.int32), (M, E))
+    eye_P = jnp.eye(P, dtype=jnp.float64)[None, :, :]
+
+    v_normal = jax.vmap(
+        lambda p, im, ie, v, u, a, pr, px, pc, bid, c: _gauss_normal_eqs_single(
+            p, im, ie, v, u, a, pr, px, pc, bid, n_bands, c, g_sigma, use_prior
         )
     )
-    _cost = jax.vmap(
-        lambda p, im, ie, v, u, a, pr, px, pc, c: _gauss_cost_only_single(
-            p, im, ie, v, u, a, pr, px, pc, band_ids,
-            c, g_sigma, T_min, T_max, F_min, F_max, use_prior
+    v_cost = jax.vmap(
+        lambda p, im, ie, v, u, a, pr, px, pc, bid, c: _gauss_cost_only_single(
+            p, im, ie, v, u, a, pr, px, pc, bid,
+            c, g_sigma, T_min, T_max, F_min, F_max, use_prior,
         )
     )
 
-    def v_normal(*args):
-        return _normal(*args, cs)
+    def _run_stage(state, data, limit):
+        im_d, ie_d, v_d, u_d, a_d, pr_d, px_d, pc_d, bid_d, cs_d = data
 
-    def v_cost(*args):
-        return _cost(*args, cs)
+        def cond_fn(st):
+            it, _, _, _, _, _, _, _, _, _, active, _, _, _ = st
+            return (it < limit) & jnp.any(active)
 
-    # Initial evaluation (also populates exact final stats for zero-step lanes)
+        def body_fn(st):
+            (
+                it, pars, cost, H, grad, valid, chi2_d, s2n_n, s2n_d,
+                lam, active, converged, lane_iters, loose,
+            ) = st
+
+            diag_H = jnp.diagonal(H, axis1=-2, axis2=-1)
+            scale_diag = jnp.maximum(diag_H, LM_STEP_PARS["diag_floor"])
+            A = (
+                H
+                + (lam[:, None] * scale_diag)[:, :, None] * eye_P
+                + LM_STEP_PARS["diag_reg"] * eye_P
+            )
+            dp = jnp.linalg.solve(A, -grad[..., None])[..., 0]
+            dp = jnp.where(jnp.all(jnp.isfinite(dp), axis=-1, keepdims=True), dp, 0.0)
+
+            trial_pars = pars + dp
+            trial_cost, trial_valid = v_cost(
+                trial_pars, im_d, ie_d, v_d, u_d, a_d, pr_d, px_d, pc_d, bid_d, cs_d,
+            )
+
+            improved = active & trial_valid & (trial_cost < cost)
+
+            def _eval_improved(_):
+                return v_normal(
+                    jnp.where(improved[:, None], trial_pars, pars),
+                    im_d, ie_d, v_d, u_d, a_d, pr_d, px_d, pc_d, bid_d, cs_d,
+                )
+
+            def _keep_cached(_):
+                return cost, H, grad, valid, chi2_d, s2n_n, s2n_d
+
+            (
+                new_cost_ev, new_H_ev, new_grad_ev, new_valid_ev,
+                new_chi2_ev, new_s2n_n_ev, new_s2n_d_ev,
+            ) = jax.lax.cond(jnp.any(improved), _eval_improved, _keep_cached, None)
+
+            rel_df = jnp.abs(cost - trial_cost) / jnp.maximum(cost, 1.0e-12)
+            rel_dx = jnp.linalg.norm(dp, axis=-1) / jnp.maximum(jnp.linalg.norm(pars, axis=-1), 1.0e-6)
+            step_conv = improved & ((rel_df < ftol) | (rel_dx < xtol))
+            next_loose = jnp.where(
+                improved, (rel_df < accept_tol) | (rel_dx < accept_tol), loose)
+            lam_exhausted = active & (~improved) & (lam >= LM_STEP_PARS["lam_exhausted"])
+
+            next_pars = jnp.where(improved[:, None], trial_pars, pars)
+            next_cost = jnp.where(improved, new_cost_ev, cost)
+            next_H = jnp.where(improved[:, None, None], new_H_ev, H)
+            next_grad = jnp.where(improved[:, None], new_grad_ev, grad)
+            next_valid = jnp.where(improved, new_valid_ev, valid)
+            next_chi2 = jnp.where(improved, new_chi2_ev, chi2_d)
+            next_s2n_n = jnp.where(improved[:, None], new_s2n_n_ev, s2n_n)
+            next_s2n_d = jnp.where(improved[:, None], new_s2n_d_ev, s2n_d)
+            next_lam = jnp.where(
+                active,
+                jnp.where(
+                    improved,
+                    jnp.maximum(lam * LM_STEP_PARS["lam_down"], LM_STEP_PARS["lam_min"]),
+                    jnp.minimum(lam * LM_STEP_PARS["lam_up"], LM_STEP_PARS["lam_max"]),
+                ),
+                lam,
+            )
+            next_conv = (
+                converged
+                | step_conv
+                | (lam_exhausted & (jnp.linalg.norm(grad, axis=-1) < LM_STEP_PARS["grad_tol"]))
+            )
+            next_active = active & (~next_conv) & (~lam_exhausted)
+            next_lane_iters = lane_iters + active.astype(jnp.int32)
+            return (
+                it + 1,
+                next_pars,
+                next_cost,
+                next_H,
+                next_grad,
+                next_valid,
+                next_chi2,
+                next_s2n_n,
+                next_s2n_d,
+                next_lam,
+                next_active,
+                next_conv,
+                next_lane_iters,
+                next_loose,
+            )
+
+        return jax.lax.while_loop(cond_fn, body_fn, state)
+
+    def _run_compacted(state, full_data, K, limit):
+        active = state[10]
+        n_act = jnp.sum(active)
+
+        def _do_work(st):
+            def _sub(st_in):
+                idx = jnp.nonzero(st_in[10], size=K, fill_value=0)[0]
+                slot_ok = jnp.arange(K) < jnp.sum(st_in[10])
+                sub_st = (st_in[0],) + tuple(x[idx] for x in st_in[1:])
+                sub_st = sub_st[:10] + (sub_st[10] & slot_ok,) + sub_st[11:]
+                sub_data = tuple(x[idx] for x in full_data)
+                sub_out = _run_stage(sub_st, sub_data, limit)
+                sc_idx = jnp.where(slot_ok, idx, M)
+                return (sub_out[0],) + tuple(
+                    orig.at[sc_idx].set(upd, mode="drop")
+                    for orig, upd in zip(st_in[1:], sub_out[1:])
+                )
+
+            def _full(st_in):
+                return _run_stage(st_in, full_data, limit)
+
+            return jax.lax.cond(n_act <= K, _sub, _full, st)
+
+        return jax.lax.cond((state[0] < limit) & (n_act > 0), _do_work, lambda st: st, state)
+
+    full_data = (images, ierrs, vs, us, areas, psf_irr, psf_irc, psf_icc, bids, cs)
     cost0, H0, grad0, valid0, chi2_0, s2n_num0, s2n_den0 = v_normal(
-        init_pars, images, ierrs, vs, us, areas, psf_irr, psf_irc, psf_icc
+        init_pars, *full_data
     )
-    lam0 = jnp.full((M,), 1.0e-3, dtype=jnp.float64)
+    lam0 = jnp.full((M,), LM_STEP_PARS["init_lam"], dtype=jnp.float64)
     active0 = valid0 & jnp.isfinite(cost0) & (n_valid_pix > P)
     if active_mask is not None:
         active0 = active0 & jnp.asarray(active_mask, dtype=jnp.bool_)
     converged0 = jnp.zeros((M,), dtype=jnp.bool_)
     iters0 = jnp.zeros((M,), dtype=jnp.int32)
-    eye_P = jnp.eye(P, dtype=jnp.float64)[None, :, :]
 
-    def cond_fn(state):
-        it, _, _, _, _, _, _, _, _, _, active, _, _, _ = state
-        return (it < max_iter) & jnp.any(active)
-
-    def body_fn(state):
-        (
-            it, pars, cost, H, grad, valid, chi2_d, s2n_n, s2n_d,
-            lam, active, converged, lane_iters, loose,
-        ) = state
-
-        # Scale-invariant Marquardt damping: (H + lam * diag(max(diag(H), 1e-6))) dp = -grad
-        diag_H = jnp.diagonal(H, axis1=-2, axis2=-1)
-        scale_diag = jnp.maximum(diag_H, 1.0e-6)
-        A = H + (lam[:, None] * scale_diag)[:, :, None] * eye_P + 1.0e-12 * eye_P
-        dp = jnp.linalg.solve(A, -grad[..., None])[..., 0]
-        dp = jnp.where(jnp.all(jnp.isfinite(dp), axis=-1, keepdims=True), dp, 0.0)
-
-        trial_pars = pars + dp
-        trial_cost, trial_valid = v_cost(
-            trial_pars, images, ierrs, vs, us, areas, psf_irr, psf_irc, psf_icc
-        )
-
-        improved = active & trial_valid & (trial_cost < cost)
-
-        def _eval_improved(_):
-            return v_normal(
-                jnp.where(improved[:, None], trial_pars, pars),
-                images, ierrs, vs, us, areas, psf_irr, psf_irc, psf_icc,
-            )
-
-        def _keep_cached(_):
-            return cost, H, grad, valid, chi2_d, s2n_n, s2n_d
-
-        (
-            new_cost_ev, new_H_ev, new_grad_ev, new_valid_ev,
-            new_chi2_ev, new_s2n_n_ev, new_s2n_d_ev,
-        ) = jax.lax.cond(jnp.any(improved), _eval_improved, _keep_cached, None)
-
-        rel_df = jnp.abs(cost - trial_cost) / jnp.maximum(cost, 1.0e-12)
-        rel_dx = jnp.linalg.norm(dp, axis=-1) / jnp.maximum(jnp.linalg.norm(pars, axis=-1), 1.0e-6)
-        step_conv = improved & ((rel_df < ftol) | (rel_dx < xtol))
-        next_loose = jnp.where(
-            improved, (rel_df < accept_tol) | (rel_dx < accept_tol), loose)
-        lam_exhausted = active & (~improved) & (lam >= 1.0e9)
-
-        next_pars = jnp.where(improved[:, None], trial_pars, pars)
-        next_cost = jnp.where(improved, new_cost_ev, cost)
-        next_H = jnp.where(improved[:, None, None], new_H_ev, H)
-        next_grad = jnp.where(improved[:, None], new_grad_ev, grad)
-        next_valid = jnp.where(improved, new_valid_ev, valid)
-        next_chi2 = jnp.where(improved, new_chi2_ev, chi2_d)
-        next_s2n_n = jnp.where(improved, new_s2n_n_ev, s2n_n)
-        next_s2n_d = jnp.where(improved, new_s2n_d_ev, s2n_d)
-        next_lam = jnp.where(
-            active,
-            jnp.where(improved, jnp.maximum(lam * 0.3, 1.0e-10), jnp.minimum(lam * 5.0, 1.0e10)),
-            lam,
-        )
-        next_conv = converged | step_conv | (lam_exhausted & (jnp.linalg.norm(grad, axis=-1) < 1e-2))
-        next_active = active & (~next_conv) & (~lam_exhausted)
-        next_lane_iters = lane_iters + active.astype(jnp.int32)
-        return (
-            it + 1,
-            next_pars,
-            next_cost,
-            next_H,
-            next_grad,
-            next_valid,
-            next_chi2,
-            next_s2n_n,
-            next_s2n_d,
-            next_lam,
-            next_active,
-            next_conv,
-            next_lane_iters,
-            next_loose,
-        )
-
-    init_state = (
+    state = (
         jnp.int32(0), init_pars, cost0, H0, grad0, valid0, chi2_0, s2n_num0, s2n_den0,
         lam0, active0, converged0, iters0, converged0,
     )
+    if compact and M >= 64 and max_iter > 25:
+        state = _run_stage(state, full_data, 25)
+        if max_iter > 60:
+            state = _run_compacted(state, full_data, max(M // 4, 16), 60)
+            state = _run_compacted(state, full_data, max(M // 8, 16), max_iter)
+        else:
+            state = _run_compacted(state, full_data, max(M // 4, 16), max_iter)
+    else:
+        state = _run_stage(state, full_data, max_iter)
+
     (
         _, pars, _, H_ev, _, valid_fin, chi2_data, s2n_num, s2n_den,
         _, active, converged, lane_iters, loose,
-    ) = jax.lax.while_loop(cond_fn, body_fn, init_state)
+    ) = state
     converged = converged | (active & loose)
 
     # Final exact stats & covariance matching ngmix leastsqbound (pcov = inv(J^T J) * chi2_data / dof)
     dof = jnp.maximum(n_valid_pix - P, 1.0)
     s_sq = chi2_data / dof
-    pcov0 = jnp.linalg.inv(H_ev + 1.0e-15 * eye_P)
+    pcov0 = jnp.linalg.inv(H_ev + LM_STEP_PARS["cov_reg"] * eye_P)
     pcov = pcov0 * s_sq[:, None, None]
     diag_cov = jnp.diagonal(pcov, axis1=-2, axis2=-1)
     good_cov = jnp.all(jnp.isfinite(pcov), axis=(1, 2)) & jnp.all(diag_cov > 0.0, axis=1)
     ok = converged & valid_fin & good_cov & (n_valid_pix > P)
     flags = jnp.where(ok, jnp.int32(0), jnp.int32(1))
 
-    s2n = jnp.where(s2n_den > 0.0, s2n_num / jnp.sqrt(jnp.maximum(s2n_den, 1e-30)), 0.0)
+    tot_num = jnp.sum(s2n_num, axis=-1)
+    tot_den = jnp.sum(s2n_den, axis=-1)
+    s2n = jnp.where(tot_den > 0.0, tot_num / jnp.sqrt(jnp.maximum(tot_den, 1e-300)), 0.0)
+    s2n_band = jnp.where(s2n_den > 0.0, s2n_num / jnp.sqrt(jnp.maximum(s2n_den, 1e-300)), 0.0)
     perr = jnp.sqrt(jnp.maximum(diag_cov, 0.0))
 
     return {
@@ -490,6 +555,7 @@ def fit_gauss_lm_batch(
         "flux": pars[:, 5:],
         "flux_err": perr[:, 5:],
         "s2n": s2n,
+        "s2n_band": s2n_band,
         "chi2per": s_sq,
         "flags": flags,
         "niter": lane_iters,

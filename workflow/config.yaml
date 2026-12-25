@@ -219,8 +219,8 @@ persist_exp:
 clean: true
 
 # Engine of metacalibration and the Gaussian fits: numba, on the CPU, or jax, the same
-# estimator on GPUs, which fits r alone. A jax run needs a job with GPUs (shards.sbatch),
-# apptainer_args: --nv and JAX's CUDA plugin on pythonpath.
+# estimator on GPUs (r alone or r and Subaru z together). A jax run needs a job with GPUs
+# (shards.sbatch), apptainer_args: --nv and JAX's CUDA plugin on pythonpath.
 # @sc [decision:shape_measurement.metacal_engine]
 ngmix_backend: numba
 

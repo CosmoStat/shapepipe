@@ -22,47 +22,24 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from .batches import DECONV_FLOOR, SHEAR_STEP, lanes, shear_matrices
+from .batches import (
+    ADMOM_ETOL,
+    ADMOM_MAXITER,
+    ADMOM_TTOL,
+    DECONV_FLOOR,
+    LANCZOS15_KRANGE_PIX,
+    PSF_DILATION_MAX,
+    SHEAR_STEP,
+    TYPES,
+    default_pad_and_npix,
+    good_fft_size,
+    lanes,
+    shear_matrices,
+)
 from .per_image_detection import NOISE_SIGMAS
 
-# Exact piecewise degree-5 polynomial coefficients of galsim.Quintic() on [0, 3].
-# Piece a in {0, 1, 2} evaluates sum_k c[a, k] * (|x| - a)^k.
-_QUINTIC_COEFFS_NP = np.array(
-    [
-        [1.0, 0.0, 0.0, -95.0 / 12.0, 23.0 / 2.0, -55.0 / 12.0],
-        [0.0, -2.0 / 3.0, 1.0 / 24.0, 33.0 / 8.0, -139.0 / 24.0, 55.0 / 24.0],
-        [0.0, 1.0 / 12.0, 1.0 / 12.0, -7.0 / 8.0, 7.0 / 6.0, -11.0 / 24.0],
-    ],
-    dtype=np.float64,
-)
-
 # Standard 5 MetaCal views: noshear, 1p, 1m, 2p, 2m
-METACAL_TYPES = ("noshear", "1p", "1m", "2p", "2m")
-
-# Lanczos-15 interpolant k-range in pixel units (pi * (1 + 1/15) ~ 3.4375; exact
-# value from galsim.InterpolatedImage(x_interpolant='lanczos15', calculate_maxk=False).maxk)
-LANCZOS15_KRANGE_PIX = 12.683997213225977  # exact GalSim 2.8.5 lanczos15 maxk in pixel units
-
-
-def good_fft_size(n: int) -> int:
-    """GalSim-compatible good FFT size (2^a * 3^b >= n)."""
-    best = 1
-    while best < n:
-        best *= 2
-    for base in (1, 3):
-        v = base
-        while v < n:
-            v *= 2
-        if v < best:
-            best = v
-    return best
-
-
-def default_pad_and_npix(dim: int) -> tuple[int, int]:
-    """As :func:`.numba_metacal.default_pad_and_npix`."""
-    npad = good_fft_size(4 * dim)
-    npix = max(128, good_fft_size(3 * dim // 2)) if dim > 64 else 128
-    return npad, npix
+METACAL_TYPES = TYPES
 
 
 def _ring_mask_and_index_np(npad: int) -> tuple[np.ndarray, np.ndarray]:
@@ -146,20 +123,9 @@ def _quintic_gather_2d_padded(
         jx = (j0x.astype(jnp.int32) - 2) % npad
         jy = (j0y.astype(jnp.int32) - 2) % npad
         patch = jax.lax.dynamic_slice(tab_pad, (jy, jx), (6, 6))
-        return jnp.sum((patch @ wx) * wy)
+        return jnp.sum(jnp.matmul(patch, wx, precision=jax.lax.Precision.HIGHEST) * wy)
 
     return jax.vmap(_one_pt)(kx.ravel(), ky.ravel()).reshape(kx.shape)
-
-
-def _quintic_gather_2d(
-    tab: jax.Array,
-    kx: jax.Array,
-    ky: jax.Array,
-    npad: int,
-    coeffs: jax.Array | None = None,
-) -> jax.Array:
-    """Separable 6x6 quintic interpolation of periodic k-table at coordinates (kx, ky)."""
-    return _quintic_gather_2d_padded(_pad_ktable_cyclic6(tab), kx, ky, npad)
 
 
 def _maxk_scan_jax(
@@ -193,7 +159,7 @@ def _maxk_scan_jax(
     return (maxk_ix.astype(jnp.float64) + 1.0) * dk
 
 
-def _trapz_weights_jax(theta: jax.Array, ibin: jax.Array, nb: int) -> jax.Array:
+def _trapz_weights_jax(theta: jax.Array, ibin: jax.Array, nb: int, rdtype=jnp.float64) -> jax.Array:
     """Exact vectorized Voronoi/trapezoidal azimuthal quadrature weights on any 2D k-grid.
 
     Matches esheldon/metacal's _trapz_weights to machine precision without Python loops.
@@ -203,11 +169,11 @@ def _trapz_weights_jax(theta: jax.Array, ibin: jax.Array, nb: int) -> jax.Array:
     m = th.size
 
     # Exact float64 lexicographic sort by (ibin, theta) — zero quantized angle ties
-    two_pi = 2.0 * np.pi
-    key = ib.astype(jnp.float64) * 10.0 + (th + np.pi) / two_pi + 0.1
+    two_pi = jnp.asarray(2.0 * np.pi, dtype=rdtype)
+    key = ib.astype(jnp.float64) * 10.0 + (th.astype(jnp.float64) + np.pi) / (2.0 * np.pi) + 0.1
     order = jnp.argsort(key)
     ib_s = ib[order]
-    a = th[order]
+    a = th[order].astype(rdtype)
 
     idx = jnp.arange(m, dtype=jnp.int32)
     is_start = jnp.concatenate([jnp.array([True]), ib_s[1:] != ib_s[:-1]])
@@ -221,19 +187,21 @@ def _trapz_weights_jax(theta: jax.Array, ibin: jax.Array, nb: int) -> jax.Array:
     a_next = jnp.where(is_end, a[first_idx] + two_pi, jnp.roll(a, -1))
     gap = a_next - a
     gap_prev = jnp.where(is_start, gap[last_idx], jnp.roll(gap, 1))
-    cell = 0.5 * (gap + gap_prev)
+    cell = jnp.asarray(0.5, dtype=rdtype) * (gap + gap_prev)
 
     bin_sum = jax.ops.segment_sum(cell, ib_s, num_segments=nb)
     bin_cnt = jax.ops.segment_sum(jnp.ones(m, dtype=jnp.int32), ib_s, num_segments=nb)
 
     cnt_per = bin_cnt[ib_s]
     sum_per = bin_sum[ib_s]
+    one = jnp.asarray(1.0, dtype=rdtype)
+    eps = jnp.asarray(1e-30, dtype=rdtype)
     w_s = jnp.where(
         cnt_per <= 2,
-        1.0 / jnp.maximum(cnt_per.astype(jnp.float64), 1.0),
-        cell / jnp.maximum(sum_per, 1e-30),
+        one / jnp.maximum(cnt_per.astype(rdtype), one),
+        cell / jnp.maximum(sum_per, eps),
     )
-    w = jnp.zeros(m, dtype=jnp.float64).at[order].set(w_s)
+    w = jnp.zeros(m, dtype=rdtype).at[order].set(w_s)
     return w.reshape(theta.shape)
 
 
@@ -246,46 +214,49 @@ def _mirror_half_to_full_real(half: jax.Array, npix: int) -> jax.Array:
 
 
 def _fusion_filters_single_epoch(
-    pts_half: jax.Array,       # (5, npix, npix//2+1) float64
-    pts_rot_half: jax.Array,   # (5, npix, npix//2+1) float64
+    pts_half: jax.Array,       # (5, npix, npix//2+1)
+    pts_rot_half: jax.Array,   # (5, npix, npix//2+1)
     jmat: jax.Array,           # (2, 2) pixel->sky Jacobian
     npix: int,
     ktol: float = 1.0e-4,
     full: bool = False,
+    rdtype=jnp.float64,
 ) -> tuple[jax.Array, jax.Array]:
     """Compute per-type FusionFilter H_t (5, npix, npix//2+1) & noise_var_factor."""
-    pts = _mirror_half_to_full_real(pts_half, npix)
-    pts_rot = _mirror_half_to_full_real(pts_rot_half, npix)
+    pts = _mirror_half_to_full_real(pts_half.astype(rdtype), npix)
+    pts_rot_h = pts_rot_half.astype(rdtype)
 
     det = jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0]
-    scale = jnp.sqrt(jnp.abs(det))
+    scale = jnp.sqrt(jnp.abs(det)).astype(rdtype)
     # k_sky = scale * J^{-T} k_pix_scaled = J^{-T} (2*pi*fftfreq(npix))
-    k1_pix = jnp.asarray(2.0 * np.pi * np.fft.fftfreq(npix), dtype=jnp.float64)
+    k1_pix = jnp.asarray(2.0 * np.pi * np.fft.fftfreq(npix), dtype=rdtype)
     kxg0, kyg0 = jnp.meshgrid(k1_pix, k1_pix)
-    j_inv_t = jnp.linalg.inv(jmat).T
+    j_inv_t = jnp.linalg.inv(jmat).T.astype(rdtype)
     kxg = j_inv_t[0, 0] * kxg0 + j_inv_t[0, 1] * kyg0
     kyg = j_inv_t[1, 0] * kxg0 + j_inv_t[1, 1] * kyg0
 
     kmag = jnp.hypot(kxg, kyg)
     theta = jnp.arctan2(kyg, kxg)
-    dk = 2.0 * np.pi / (npix * scale)
+    dk = jnp.asarray(2.0 * np.pi / npix, dtype=rdtype) / scale
 
     # Static upper bound on number of radial k-bins (generous margin for sheared WCS)
     nb = int(np.ceil(npix * np.sqrt(2.0) * 0.65)) + 8
     ibin = jnp.clip(jnp.rint(kmag / dk).astype(jnp.int32), 0, nb - 1)
-    kprof = jnp.arange(nb, dtype=jnp.float64) * dk
+    kprof = jnp.arange(nb, dtype=rdtype) * dk
 
-    wgrid = _trapz_weights_jax(theta, ibin, nb)
+    wgrid = _trapz_weights_jax(theta, ibin, nb, rdtype=rdtype)
     ib_flat = ibin.ravel()
     w_flat = wgrid.ravel()
 
     def az_avg(x_2d):
         return jax.ops.segment_sum(w_flat * x_2d.ravel(), ib_flat, num_segments=nb)
 
-    cos2 = jnp.cos(2.0 * theta)
-    sin2 = jnp.sin(2.0 * theta)
-    cos6 = jnp.cos(6.0 * theta)
-    sin6 = jnp.sin(6.0 * theta)
+    two = jnp.asarray(2.0, dtype=rdtype)
+    six = jnp.asarray(6.0, dtype=rdtype)
+    cos2 = jnp.cos(two * theta)
+    sin2 = jnp.sin(two * theta)
+    cos6 = jnp.cos(six * theta)
+    sin6 = jnp.sin(six * theta)
 
     # Vectorize projections over the 5 metacal types
     means = jax.vmap(az_avg)(pts)                  # (5, nb)
@@ -295,8 +266,8 @@ def _fusion_filters_single_epoch(
     s6 = jax.vmap(lambda p: az_avg(p * sin6))(pts) # (5, nb)
 
     common_mean = jnp.max(means, axis=0)                      # (nb,)
-    common_amp2 = jnp.max(2.0 * jnp.hypot(c2, s2), axis=0)    # (nb,)
-    common_amp6 = jnp.max(2.0 * jnp.hypot(c6, s6), axis=0)    # (nb,)
+    common_amp2 = jnp.max(two * jnp.hypot(c2, s2), axis=0)    # (nb,)
+    common_amp6 = jnp.max(two * jnp.hypot(c6, s6), axis=0)    # (nb,)
 
     # Only need to evaluate the final deficits on the half-plane (npix, npix//2+1)!
     nhalf = npix // 2 + 1
@@ -305,9 +276,13 @@ def _fusion_filters_single_epoch(
     sin2_h = sin2[:, :nhalf]
     cos6_h = cos6[:, :nhalf]
     sin6_h = sin6[:, :nhalf]
+    zero = jnp.asarray(0.0, dtype=rdtype)
+    one = jnp.asarray(1.0, dtype=rdtype)
+    tiny = jnp.asarray(1e-30 if rdtype == jnp.float32 else 1e-300, dtype=rdtype)
+    ktol_r = jnp.asarray(ktol, dtype=rdtype)
 
     def build_one_type(m_t, c2_t, s2_t, c6_t, s6_t, pt_rot_h):
-        eps = ktol * jnp.max(pt_rot_h)
+        eps = ktol_r * jnp.max(pt_rot_h)
         taper = pt_rot_h / (pt_rot_h + eps)
         if full:
             return taper
@@ -315,34 +290,34 @@ def _fusion_filters_single_epoch(
         c2k = jnp.interp(kmag_h, kprof, c2_t)
         s2k = jnp.interp(kmag_h, kprof, s2_t)
         a2k = jnp.interp(kmag_h, kprof, common_amp2)
-        padd = padd + (a2k - 2.0 * c2k * cos2_h - 2.0 * s2k * sin2_h)
+        padd = padd + (a2k - two * c2k * cos2_h - two * s2k * sin2_h)
 
         c6k = jnp.interp(kmag_h, kprof, c6_t)
         s6k = jnp.interp(kmag_h, kprof, s6_t)
         a6k = jnp.interp(kmag_h, kprof, common_amp6)
-        padd = padd + (a6k - 2.0 * c6k * cos6_h - 2.0 * s6k * sin6_h)
-        padd = jnp.clip(padd, 0.0, None)
+        padd = padd + (a6k - two * c6k * cos6_h - two * s6k * sin6_h)
+        padd = jnp.clip(padd, zero, None)
 
-        hraw = jnp.sqrt(jnp.where(pt_rot_h > 0.0, padd / jnp.maximum(pt_rot_h, 1e-300), 0.0))
-        return jnp.minimum(hraw, 1.0) * taper
+        hraw = jnp.sqrt(jnp.where(pt_rot_h > zero, padd / jnp.maximum(pt_rot_h, tiny), zero))
+        return jnp.minimum(hraw, one) * taper
 
-    hfilt_half = jax.vmap(build_one_type)(means, c2, s2, c6, s6, pts_rot_half)
+    hfilt_half = jax.vmap(build_one_type)(means, c2, s2, c6, s6, pts_rot_h)
 
     # Exact full-plane Parseval variance factor on noshear (index 0)
     # Using exact half-plane column multiplicity (1 for kx=0 and kx=npix//2, 2 otherwise)
-    col_mult = jnp.full((nhalf,), 2.0, dtype=jnp.float64).at[0].set(1.0).at[-1].set(1.0)
-    v_plain = jnp.sum(pts_half[0] * col_mult[None, :]) / (npix * npix)
-    v_added = jnp.sum((hfilt_half[0] ** 2) * pts_rot_half[0] * col_mult[None, :]) / (npix * npix)
-    noise_var_factor = 1.0 + v_added / jnp.maximum(v_plain, 1e-300)
+    col_mult = jnp.full((nhalf,), 2.0, dtype=rdtype).at[0].set(1.0).at[-1].set(1.0)
+    v_plain = jnp.sum(pts_half[0].astype(rdtype) * col_mult[None, :]) / jnp.asarray(npix * npix, dtype=rdtype)
+    v_added = jnp.sum((hfilt_half[0] ** 2) * pts_rot_h[0] * col_mult[None, :]) / jnp.asarray(npix * npix, dtype=rdtype)
+    noise_var_factor = (one + v_added / jnp.maximum(v_plain, tiny)).astype(jnp.float64)
     return hfilt_half, noise_var_factor
 
 
 def admom_single_psf_jax(
     psf_img: jax.Array,
     jmat: jax.Array,
-    maxiter: int = 100,
-    etol: float = 1e-5,
-    Ttol: float = 1e-5,
+    maxiter: int = ADMOM_MAXITER,
+    etol: float = ADMOM_ETOL,
+    Ttol: float = ADMOM_TTOL,
 ) -> tuple[jax.Array, jax.Array, jax.Array, jax.Array]:
     """Exact pure-JAX port of ngmix.admom.AdmomFitter on a single PSF stamp.
 
@@ -463,28 +438,24 @@ def admom_single_psf_jax(
     return e1_out, e2_out, T_out, conv & (~failed)
 
 
-def fitgauss_target_sigma_jax(
+def _fitgauss_target_sigma_and_ok(
     psf_img: jax.Array,
     jmat: jax.Array,
     step: float = SHEAR_STEP,
-) -> jax.Array:
-    """Compute exact dilated fitgauss target PSF sigma [arcsec] matching ngmix/metacal.
-
-    Mirrors ngmix.metacal.fitgauss_target_psf.get_fitgauss_target_psf + dilate(1 + 2*step).
-    """
+) -> tuple[jax.Array, jax.Array]:
+    """Compute dilated fitgauss target PSF sigma [arcsec] and convergence flag."""
     e1, e2, T, ok = admom_single_psf_jax(psf_img, jmat)
-    # Fallback to simple unweighted second moments if admom fails
+    psf_ok = ok & (T > 0.0)
     det = jnp.abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
-    T_safe = jnp.where(ok & (T > 0.0), T, 4.0 * det)
-    e1_s = jnp.where(ok, e1, 0.0)
-    e2_s = jnp.where(ok, e2, 0.0)
+    T_safe = jnp.where(psf_ok, T, 4.0 * det)
+    e1_s = jnp.where(psf_ok, e1, 0.0)
+    e2_s = jnp.where(psf_ok, e2, 0.0)
 
-    # Largest eigenvalue of [[Irr, Irc], [Irc, Icc]] is (T/2) * (1 + |e|)
     e_mag = jnp.hypot(e1_s, e2_s)
     dilation = jnp.sqrt(1.0 + e_mag)
-    dilation = jnp.minimum(1.0 + 2.0 * (dilation - 1.0), 1.1)
+    dilation = jnp.minimum(1.0 + 2.0 * (dilation - 1.0), PSF_DILATION_MAX)
     sigma_base = jnp.sqrt(0.5 * T_safe * dilation)
-    return sigma_base * (1.0 + 2.0 * step)
+    return sigma_base * (1.0 + 2.0 * step), psf_ok
 
 
 def azgauss_target_sigma_jax(
@@ -539,8 +510,6 @@ def _metacal_single_epoch_impl(
     step: float,
     ring_mask: jax.Array,
     ring_idx: jax.Array,
-    qcoeffs64: jax.Array,
-    qcoeffs_run: jax.Array,
     shear_mats: jax.Array,  # (5, 2, 2)
     noise_table: bool = False,
 ) -> tuple[jax.Array, jax.Array]:
@@ -561,45 +530,55 @@ def _metacal_single_epoch_impl(
     cdtype = jnp.complex64 if fp32 else jnp.complex128
 
     # Pixel-frame k-grid on the half-plane (npix, npix//2 + 1)
-    ky_1d = jnp.asarray(2.0 * np.pi * np.fft.fftfreq(npix), dtype=jnp.float64)
-    kx_1d = jnp.asarray(2.0 * np.pi * np.fft.rfftfreq(npix), dtype=jnp.float64)
+    ky_1d = jnp.asarray(2.0 * np.pi * np.fft.fftfreq(npix), dtype=rdtype)
+    kx_1d = jnp.asarray(2.0 * np.pi * np.fft.rfftfreq(npix), dtype=rdtype)
     kxg, kyg = jnp.meshgrid(kx_1d, ky_1d)  # (npix, nhalf)
 
-    # Exact centering phase ramp for BOTH even and odd N (matches odd-N centering fix!)
-    cen_shift = lo + (n - 1.0) / 2.0
-    ramp = jnp.exp(-1j * (kxg + kyg) * cen_shift)  # (npix, nhalf) complex128
+    # Exact centering phase ramp for BOTH even and odd N
+    cen_shift = jnp.asarray(lo + (n - 1.0) / 2.0, dtype=rdtype)
+    ramp = jnp.exp(jnp.asarray(-1j, dtype=cdtype) * (kxg + kyg) * cen_shift)
 
     # Sky-frame wavevectors k_sky = J^{-T} k_pix and target Gaussian PSF in k-space
-    j_t = jmat.T
-    j_inv_t = jnp.linalg.inv(jmat).T
+    j_inv_t = jnp.linalg.inv(jmat).T.astype(rdtype)
     k_sky_x = j_inv_t[0, 0] * kxg + j_inv_t[0, 1] * kyg
     k_sky_y = j_inv_t[1, 0] * kxg + j_inv_t[1, 1] * kyg
     k_sky2 = k_sky_x * k_sky_x + k_sky_y * k_sky_y
 
-    psf_flux = jnp.sum(psf.astype(jnp.float64))
-    that = psf_flux * jnp.exp(-0.5 * (sigma_target * sigma_target) * k_sky2)
+    psf_flux64 = jnp.sum(psf.astype(jnp.float64))
+    sig_p = sigma_target.astype(rdtype)
+    if fp32:
+        # Normalize PSF to unit flux so |den|^2 stays in [1e-6, 1] inside float32 range.
+        psf_norm = psf.astype(jnp.float64) / jnp.maximum(psf_flux64, 1e-300)
+        psf_flux_eff = jnp.asarray(1.0, dtype=rdtype)
+        t_psf = _build_ktable(psf_norm, npad, rdtype)
+    else:
+        psf_flux_eff = psf_flux64.astype(rdtype)
+        t_psf = _build_ktable(psf, npad, rdtype)
+    that = psf_flux_eff * jnp.exp(jnp.asarray(-0.5, dtype=rdtype) * (sig_p * sig_p) * k_sky2)
     # GalSim SBGaussian kvalue_accuracy=1e-5 truncation radius (metacal/gpu/bundle.py:133)
-    gauss_kcut2 = 2.0 * np.log(1.0e5) / jnp.maximum(sigma_target * sigma_target, 1e-30)
+    gauss_kcut2 = jnp.asarray(2.0 * np.log(1.0e5), dtype=rdtype) / jnp.maximum(
+        sig_p * sig_p, jnp.asarray(1e-30, dtype=rdtype)
+    )
     gmask = k_sky2 <= gauss_kcut2
     tr = that * ramp
 
-    # PSF table always built in fp64 (Sheldon precision doctrine)
-    t_psf = _build_ktable(psf, npad, jnp.float64)
     t_psf_pad = _pad_ktable_cyclic6(t_psf)
-    psf_maxk_pix = _maxk_scan_jax(t_psf, psf_flux, npad, ring_mask, ring_idx)
+    psf_maxk_pix = _maxk_scan_jax(t_psf, psf_flux_eff.astype(jnp.float64), npad, ring_mask, ring_idx).astype(rdtype)
     pk2 = psf_maxk_pix * psf_maxk_pix
 
     # Delta impulse k-cut for FusionFilter transfers
     dk_pad = 2.0 * np.pi / npad
     max_ix_delta = min(int(np.ceil(LANCZOS15_KRANGE_PIX / dk_pad)), npad // 2)
-    delta_kcut_pix = jnp.minimum((max_ix_delta + 1.0) * dk_pad, psf_maxk_pix)
+    delta_kcut_pix = jnp.minimum(jnp.asarray((max_ix_delta + 1.0) * dk_pad, dtype=rdtype), psf_maxk_pix)
     dc2 = delta_kcut_pix * delta_kcut_pix
 
     # Coordinate maps for all 5 sheared types: k_A = J^T S_t J^{-T} k_pix
-    # (exact for arbitrary 2x2 WCS including MegaCam flips & rotations!)
+    # Keep the tiny 2x2 matrix product in float64 so low-precision matmul never perturbs the 0.01 shear step.
+    j_t64 = jmat.T.astype(jnp.float64)
+    j_inv_t64 = jnp.linalg.inv(jmat.astype(jnp.float64)).T
+
     def coords_for_mat(A_sky):
-        # M = J^T @ A_sky @ J^{-T}
-        M = j_t @ A_sky @ j_inv_t
+        M = (j_t64 @ A_sky @ j_inv_t64).astype(rdtype)
         kx_o = M[0, 0] * kxg + M[0, 1] * kyg
         ky_o = M[1, 0] * kxg + M[1, 1] * kyg
         return kx_o, ky_o
@@ -607,34 +586,32 @@ def _metacal_single_epoch_impl(
     kx_A, ky_A = jax.vmap(coords_for_mat)(shear_mats)  # (5, npix, nhalf)
     arg2_A = kx_A * kx_A + ky_A * ky_A
 
-    floor2 = (DECONV_FLOOR * psf_flux) ** 2
+    floor2 = (jnp.asarray(DECONV_FLOOR, dtype=rdtype) * psf_flux_eff) ** 2
+    zero_c = jnp.asarray(0.0 + 0.0j, dtype=cdtype)
 
-    # PSF deconvolution factors for galaxy pass (fp64)
+    # PSF deconvolution factors for galaxy pass
     # frac_img - frac_psf == 0 since image and psf share size N
     def psf_fac_A(kx_t, ky_t, a2_t):
         den = _quintic_gather_2d_padded(t_psf_pad, kx_t, ky_t, npad)
         fA = tr * jnp.conj(den) / (jnp.abs(den) ** 2 + floor2)
-        return jnp.where(a2_t <= pk2, fA, 0.0 + 0.0j)
+        return jnp.where(a2_t <= pk2, fA, zero_c)
 
-    fA64 = jax.vmap(psf_fac_A)(kx_A, ky_A, arg2_A)  # (5, npix, nhalf) complex128
+    fA_p = jax.vmap(psf_fac_A)(kx_A, ky_A, arg2_A)  # (5, npix, nhalf)
 
     # Image k-table & maxk cut
     t_img = _build_ktable(image, npad, rdtype)
     t_img_pad = _pad_ktable_cyclic6(t_img)
-    # Use fp64 table scan or fp32 magnitude scan (identical ring hits)
     img_flux = jnp.sum(image.astype(jnp.float64))
     kcut_img = jnp.minimum(
-        _maxk_scan_jax(t_img, img_flux, npad, ring_mask, ring_idx), psf_maxk_pix
+        _maxk_scan_jax(t_img, img_flux, npad, ring_mask, ring_idx).astype(rdtype), psf_maxk_pix
     )
     kcut_img2 = kcut_img * kcut_img
 
     # Gather image at all 5 sheared k-grids
-    kx_Ar = kx_A.astype(rdtype)
-    ky_Ar = ky_A.astype(rdtype)
     gA = jax.vmap(lambda kx_t, ky_t: _quintic_gather_2d_padded(t_img_pad, kx_t, ky_t, npad))(
-        kx_Ar, ky_Ar
+        kx_A, ky_A
     )
-    khs_gal = gA * fA64.astype(cdtype) * (arg2_A <= kcut_img2)
+    khs_gal = gA * fA_p * (arg2_A <= kcut_img2)
 
     if mode == "nosym":
         ims = jnp.fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))
@@ -647,12 +624,12 @@ def _metacal_single_epoch_impl(
         t_noi_pad = _pad_ktable_cyclic6(t_noi)
         noi_flux = jnp.sum(noise_rot.astype(jnp.float64))
         kcut_noi = jnp.minimum(
-            _maxk_scan_jax(t_noi, noi_flux, npad, ring_mask, ring_idx), psf_maxk_pix
+            _maxk_scan_jax(t_noi, noi_flux, npad, ring_mask, ring_idx).astype(rdtype), psf_maxk_pix
         )
         gN = jax.vmap(
             lambda kx_t, ky_t: _quintic_gather_2d_padded(t_noi_pad, kx_t, ky_t, npad)
-        )(kx_Ar, ky_Ar)
-        khs_noi = gN * fA64.astype(cdtype) * (arg2_A <= (kcut_noi * kcut_noi))
+        )(kx_A, ky_A)
+        khs_noi = gN * fA_p * (arg2_A <= (kcut_noi * kcut_noi))
 
         im_gal = jnp.fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[:, lo : lo + n, lo : lo + n]
         im_noi = jnp.fft.irfft2(khs_noi, s=(npix, npix), axes=(-2, -1))[:, lo : lo + n, lo : lo + n]
@@ -670,21 +647,21 @@ def _metacal_single_epoch_impl(
     arg2_N = kx_pN * kx_pN + ky_pN * ky_pN
 
     # Fractional centering phase factor for rotated pass (non-trivial for even N where frac=-0.5)
-    phN = jnp.exp(1j * (((kx_A + ky_A) - (kx_pN + ky_pN)) * frac))
+    phN = jnp.exp(jnp.asarray(1j, dtype=cdtype) * (((kx_A + ky_A) - (kx_pN + ky_pN)) * jnp.asarray(frac, dtype=rdtype)))
 
     def psf_fac_N(kx_t, ky_t, a2_t, ph_t):
         den = _quintic_gather_2d_padded(t_psf_pad, kx_t, ky_t, npad)
         fN = tr * ph_t * gmask * jnp.conj(den) / (jnp.abs(den) ** 2 + floor2)
-        return jnp.where(a2_t <= pk2, fN, 0.0 + 0.0j)
+        return jnp.where(a2_t <= pk2, fN, zero_c)
 
-    fN64 = jax.vmap(psf_fac_N)(kx_pN, ky_pN, arg2_N, phN)  # (5, npix, nhalf) complex128
+    fN_p = jax.vmap(psf_fac_N)(kx_pN, ky_pN, arg2_N, phN)  # (5, npix, nhalf)
 
     # Impulse transfers directly from PSF transfer factors (zero extra DeltaImpulse passes!)
-    pts_half = (jnp.abs(fA64) ** 2) * (arg2_A <= dc2)
-    pts_rot_half = (jnp.abs(fN64) ** 2) * (arg2_N <= dc2)
+    pts_half = (jnp.abs(fA_p) ** 2) * (arg2_A <= dc2)
+    pts_rot_half = (jnp.abs(fN_p) ** 2) * (arg2_N <= dc2)
 
     hfilt_half, noise_var_factor = _fusion_filters_single_epoch(
-        pts_half, pts_rot_half, jmat, npix, full=(mode == "fusion_full")
+        pts_half, pts_rot_half, jmat, npix, full=(mode == "fusion_full"), rdtype=rdtype
     )
 
     # Noise k-table & gather
@@ -692,21 +669,24 @@ def _metacal_single_epoch_impl(
     t_noi_pad = _pad_ktable_cyclic6(t_noi)
     noi_flux = jnp.sum(noise.astype(jnp.float64))
     kcut_noi = jnp.minimum(
-        _maxk_scan_jax(t_noi, noi_flux, npad, ring_mask, ring_idx), psf_maxk_pix
+        _maxk_scan_jax(t_noi, noi_flux, npad, ring_mask, ring_idx).astype(rdtype), psf_maxk_pix
     )
     kcut_noi2 = kcut_noi * kcut_noi
 
     gN = jax.vmap(lambda kx_t, ky_t: _quintic_gather_2d_padded(t_noi_pad, kx_t, ky_t, npad))(
-        kx_Ar, ky_Ar
+        kx_A, ky_A
     )
-    facN = (fN64 * hfilt_half).astype(cdtype)
+    facN = fN_p * hfilt_half
     khs_tot = khs_gal + gN * facN * (arg2_N <= kcut_noi2)
 
     ims = jnp.fft.irfft2(khs_tot, s=(npix, npix), axes=(-2, -1))
     ims = ims[:, lo : lo + n, lo : lo + n].astype(jnp.float64)
     if noise_table:
         transfer = pts_half[0] + hfilt_half[0] ** 2 * pts_rot_half[0]
-        return ims, noise_var_factor, filtered_noise_jax(transfer, kxg, kyg, j_inv_t, npix)
+        return ims, noise_var_factor, filtered_noise_jax(
+            transfer.astype(jnp.float64), kxg.astype(jnp.float64),
+            kyg.astype(jnp.float64), j_inv_t.astype(jnp.float64), npix,
+        )
     return ims, noise_var_factor
 
 
@@ -728,7 +708,7 @@ def make_batched_metacal_fn(
     stamp_size: int,
     mode: str = "fusion",
     psf_mode: str = "fitgauss",
-    fp32: bool = False,
+    fp32: bool = True,
     step: float = SHEAR_STEP,
     npad: int | None = None,
     npix: int | None = None,
@@ -759,15 +739,14 @@ def make_batched_metacal_fn(
     ring_mask_np, ring_idx_np = _ring_mask_and_index_np(npad)
     ring_mask = jnp.asarray(ring_mask_np)
     ring_idx = jnp.asarray(ring_idx_np)
-    qcoeffs64 = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float64)
-    qcoeffs_run = jnp.asarray(_QUINTIC_COEFFS_NP, dtype=jnp.float32 if fp32 else jnp.float64)
     shear_mats = jnp.asarray(shear_matrices(step), dtype=jnp.float64)
 
     def _one_epoch(img, noi, psf, wt, jmat):
         if psf_mode == "fitgauss":
-            sig_t = fitgauss_target_sigma_jax(psf, jmat, step=step)
+            sig_t, psf_ok = _fitgauss_target_sigma_and_ok(psf, jmat, step=step)
         elif psf_mode == "azgauss":
             sig_t = azgauss_target_sigma_jax(psf, jmat, npad=npad, step=step)
+            psf_ok = jnp.bool_(True)
         else:
             raise ValueError(f"Unsupported psf_mode={psf_mode!r}")
 
@@ -784,13 +763,11 @@ def make_batched_metacal_fn(
             step=step,
             ring_mask=ring_mask,
             ring_idx=ring_idx,
-            qcoeffs64=qcoeffs64,
-            qcoeffs_run=qcoeffs_run,
             shear_mats=shear_mats,
             noise_table=noise_table,
         )
         ims_5, nvf = out[:2]
-        return (ims_5, wt / nvf, sig_t, nvf) + tuple(out[2:])
+        return (ims_5, wt / nvf, sig_t, nvf, psf_ok) + tuple(out[2:])
 
     # Micro-batch across epochs, at most 256 of 51 pixels at a time and fewer larger ones, so
     # H100 SMs stay 100% saturated while peak VRAM stays bounded (~4-8 GB) even at B=1024+ galaxies!
@@ -815,7 +792,7 @@ def make_batched_metacal_fn(
             flat = jax.lax.map(_one_epoch_packed, packed, batch_size=mb)
         else:
             flat = jax.vmap(_one_epoch_packed)(packed)
-        ims_flat, wt_flat, sig_flat, nvf_flat = flat[:4]
+        ims_flat, wt_flat, sig_flat, nvf_flat, ok_flat = flat[:5]
         # Reshape (B*E, 5, N, N) -> (B, 5, E, N, N)
         mcal_images = ims_flat.reshape(B, E, 5, N, N).transpose(0, 2, 1, 3, 4)
         return (
@@ -823,6 +800,7 @@ def make_batched_metacal_fn(
             wt_flat.reshape(B, E, N, N),
             sig_flat.reshape(B, E),
             nvf_flat.reshape(B, E),
-        ) + tuple(t.reshape(B, E, -1) for t in flat[4:])
+            ok_flat.reshape(B, E),
+        ) + tuple(t.reshape(B, E, -1) for t in flat[5:])
 
     return run_batch
