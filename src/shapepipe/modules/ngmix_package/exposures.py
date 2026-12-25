@@ -42,6 +42,12 @@ CELL_MARGIN = 0.2
 # two that close about once in 50,000 rows.
 DOUBLE = 0.5
 
+# The light of a star falls as this power of radius beyond the fitted PSF, which
+# is zero from 20 pixels on.
+WING_SLOPE = -3.9
+# Side of the largest stamp that wing fills [pixels].
+WING_SIZE = 101
+
 # Side of the unit-variance noise field that every CCD takes its noise from.
 NOISE_FIELD = 4801
 
@@ -152,6 +158,41 @@ def _find(directories, name):
     return None
 
 
+def with_wing(psfs, offsets, size):
+    """PSF stamps whose light goes on beyond the fitted PSF, as a star's does.
+
+    Between 16 and 19 pixels from its centre each stamp goes over to a power
+    law, :data:`WING_SLOPE`, that has the stamp's own light at 13 to 17 pixels.
+    Without it a star's or galaxy's light beyond 20 pixels is left in the
+    sheared images as a ring, in which the search finds objects.
+
+    Parameters
+    ----------
+    psfs : numpy.ndarray
+        ``(N, n, n)``, ``n`` odd and at least 41.
+    offsets : numpy.ndarray, optional
+        ``(N, 2)``, each PSF's centre from its stamp's [pixels]; ``None``: 0.
+    size : int
+        Side of the stamps they are for [pixels], odd.
+
+    Returns
+    -------
+    numpy.ndarray
+        Stamps of unit sum, :data:`WING_SIZE` or ``size`` wide, whichever is less.
+    """
+    n = max(min(size, WING_SIZE), psfs.shape[-1])
+    pad = (n - psfs.shape[-1]) // 2
+    psfs = np.pad(np.asarray(psfs, dtype=float), ((0, 0), (pad, pad), (pad, pad)))
+    dx, dy = np.zeros((2, len(psfs))) if offsets is None else np.transpose(offsets)
+    at = np.arange(n) - n // 2
+    r = np.hypot(at - dx[:, None, None], at[:, None] - dy[:, None, None])
+    wing = np.maximum(r, 5.0) ** WING_SLOPE
+    ring = (r > 13) & (r < 17)
+    wing *= ((psfs * ring).sum((1, 2)) / (wing * ring).sum((1, 2)))[:, None, None]
+    out = psfs + np.clip((r - 16) / 3, 0, 1) * (wing - psfs)
+    return out / out.sum((1, 2), keepdims=True)
+
+
 class PsfexModels:
     """The PSF that each CCD's fitted model gives at a position.
 
@@ -179,15 +220,17 @@ class PsfexModels:
     def __contains__(self, name):
         return self._path(name) is not None
 
-    def stamps(self, name, xy, offsets, sed):
-        """PSF stamps at 0-based ``(x, y)``, or the reason there are none."""
+    def stamps(self, name, xy, offsets, sed, size):
+        """PSF stamps at 0-based ``(x, y)`` for images ``size`` pixels wide, or
+        the reason there are none."""
         chrom = None if sed is None else (sed["b_ln"], sed["v_dcr_45"], sed["valid"])
         pos = xy + 1.0  # the models' polynomials take SExtractor's 1-based pixels
-        return evaluate_galaxy_psf(
+        psfs = evaluate_galaxy_psf(
             self._path(name), *name.rsplit("-", 1), pos, offsets=offsets,
             chrom_sed=chrom, reserve_verdict=True, w_log=self._w_log,
             **self._options,
         )
+        return psfs if isinstance(psfs, str) else with_wing(psfs, offsets, size)
 
 
 class GivenPsfs:
@@ -209,7 +252,7 @@ class GivenPsfs:
     def __contains__(self, name):
         return name in self._psfs
 
-    def stamps(self, name, xy, offsets, sed):
+    def stamps(self, name, xy, offsets, sed, size):
         """The CCD's stamp, once per position."""
         return [self._psfs[name]["VIGNET"]] * len(xy)
 
@@ -342,6 +385,7 @@ class Exposures:
             psfs = self._psfs.stamps(
                 name, np.clip(xy, 0, [nx - 1, ny - 1]), offsets,
                 None if sed is None else {k: v[near] for k, v in sed.items()},
+                size,
             )
             if isinstance(psfs, str):
                 continue

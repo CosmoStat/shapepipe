@@ -258,6 +258,34 @@ def test_the_psf_model_is_given_one_based_pixels(field, monkeypatch):
     assert len(seen) == 3
 
 
+@pytest.mark.parametrize("size, side", [(51, 51), (ex.PATCH_SIZE, 101)])
+def test_the_psf_goes_on_beyond_its_model(size, side):
+    """A star whose light falls as r^-3.9, cut at 20 pixels as a fitted PSF is,
+    gets back what it had beyond, wherever it lies in its pixel, and keeps its
+    adaptive moments. This Moffat is 7% short of its power law at 15 pixels,
+    and the wing starts from there."""
+    star = galsim.Moffat(beta=1.95, fwhm=0.7).shear(g1=0.05, g2=-0.03)
+    offsets = np.array([[0.4, -0.3], [-0.2, 0.45], [0.0, 0.0]])
+    whole = np.stack([
+        star.drawImage(nx=side, ny=side, scale=SCALE, offset=tuple(o)).array for o in offsets
+    ]).astype(float)
+    at = np.arange(side) - side // 2
+    r = np.stack([np.hypot(at - x, at[:, None] - y) for x, y in offsets])
+    middle = slice((side - 51) // 2, (side + 51) // 2)
+    cut = np.where(r < 20, whole, 0)[:, middle, middle]
+    out = ex.with_wing(cut, offsets, size)
+    assert out.shape == whole.shape
+    assert out.sum((1, 2)) == pytest.approx(1)
+    beyond = r > 20
+    assert (out * beyond).sum((1, 2)) == pytest.approx(
+        (whole * beyond).sum((1, 2)) / whole.sum((1, 2)), rel=0.12
+    )
+    for a, b in zip(out, cut):
+        a, b = (galsim.hsm.FindAdaptiveMom(galsim.ImageD(i.copy())) for i in (a, b))
+        assert a.moments_sigma == pytest.approx(b.moments_sigma, rel=1e-6)
+        assert a.observed_shape.g1 == pytest.approx(b.observed_shape.g1, abs=1e-6)
+
+
 def test_right_ascension_wraps(tmp_path, monkeypatch):
     """On a tile centred at right ascension 0, galaxies on either side and next
     to the meridian have the shapes drawn, at positions between 0 and 360."""
