@@ -105,14 +105,11 @@ def serve(sock_path: str, stats_path: str):
     os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
     import jax
 
+    from shapepipe.utilities import jax_cache
+
     jax.config.update("jax_enable_x64", True)
     jax.config.update("jax_default_matmul_precision", "highest")
-    if os.environ.get("SP_JAX_CACHE_DIR"):
-        jax.config.update(
-            "jax_compilation_cache_dir",
-            os.environ["SP_JAX_CACHE_DIR"],
-        )
-        jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
+    jax_cache.use()
 
     devices = [str(d) for d in jax.devices()]
     print(f"jax gpu_server: starting on {sock_path} with devices={devices}", flush=True)

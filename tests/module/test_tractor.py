@@ -2384,7 +2384,9 @@ def test_atomic_lru_cache_put_and_compile_lock_exception(tmp_path, monkeypatch):
     cache a failed compile key."""
     from jax._src.lru_cache import LRUCache
 
-    jax_backend._install_atomic_jax_cache()
+    from shapepipe.utilities import jax_cache
+
+    jax_cache.write_atomically()
     cache = LRUCache(str(tmp_path), max_size=-1)
     cache.put("k1", b"payload-1")
     assert cache.get("k1") == b"payload-1"

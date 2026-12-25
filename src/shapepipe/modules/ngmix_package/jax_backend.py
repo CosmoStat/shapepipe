@@ -40,11 +40,11 @@ os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
+from shapepipe.utilities import jax_cache  # noqa: E402
+
 jax.config.update("jax_enable_x64", True)
 jax.config.update("jax_default_matmul_precision", "highest")
-if os.environ.get("SP_JAX_CACHE_DIR"):
-    jax.config.update("jax_compilation_cache_dir", os.environ["SP_JAX_CACHE_DIR"])
-    jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
+jax_cache.use()
 
 from .batches import (  # noqa: E402
     INIT_T,

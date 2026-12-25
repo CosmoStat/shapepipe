@@ -95,6 +95,7 @@ def _exp_psf_env():
         if PSF_GALAXIES_HELD_OUT:
             env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
         env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
+        env["SP_JAX_CACHE_DIR"] = f"{RUN_DIR}/.jax-cache"
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT

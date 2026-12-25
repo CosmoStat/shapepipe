@@ -23,7 +23,6 @@ from __future__ import annotations
 import contextlib
 import fcntl
 import os
-import uuid
 from functools import partial
 from typing import NamedTuple
 
@@ -36,59 +35,13 @@ if not os.environ.get("CUDA_VISIBLE_DEVICES") and not os.path.exists("/dev/nvidi
 import jax  # noqa: E402
 import jax.numpy as jnp  # noqa: E402
 
-
-def _install_atomic_jax_cache() -> None:
-    """Make JAX's unbounded file compilation cache publish entries atomically.
-
-    With default ``max_size = -1`` (``eviction_enabled = False``), JAX's
-    ``LRUCache.put`` writes directly to the final cache path without locking,
-    leaving concurrent processes across cores or nodes exposed to truncated
-    reads and permanently corrupted entries. Writing to a unique temp file and
-    calling ``os.replace`` makes cache writes atomic on local disk, NFS, and
-    Lustre.
-    """
-    try:
-        from jax._src.lru_cache import _CACHE_SUFFIX, LRUCache
-    except ImportError:
-        return
-    if getattr(LRUCache.put, "_sp_atomic", False):
-        return
-    orig_put = LRUCache.put
-
-    def _atomic_put(self, key: str, value: bytes) -> None:
-        if self.eviction_enabled:
-            return orig_put(self, key, value)
-        if not key:
-            raise ValueError("key cannot be empty")
-        cache_path = self.path / f"{key}{_CACHE_SUFFIX}"
-        if cache_path.exists():
-            return
-        tmp = self.path / (
-            f".{key}.{os.getpid()}.{uuid.uuid4().hex}{_CACHE_SUFFIX}.tmp"
-        )
-        try:
-            tmp.write_bytes(value)
-            os.replace(tmp, cache_path)
-        finally:
-            tmp.unlink(missing_ok=True)
-
-    _atomic_put._sp_atomic = True
-    LRUCache.put = _atomic_put
-
+from shapepipe.utilities import jax_cache  # noqa: E402
 
 jax.config.update("jax_enable_x64", True)
 # Disable TF32 truncation on Ampere/Hopper GPUs so normal-matrix contractions
 # (T^T W T and C^T W C) keep full IEEE float32 precision and match CPU parity.
 jax.config.update("jax_default_matmul_precision", "highest")
-if os.environ.get("SP_JAX_CACHE_DIR"):
-    jax.config.update(
-        "jax_compilation_cache_dir",
-        os.environ["SP_JAX_CACHE_DIR"],
-    )
-    if "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS" not in os.environ:
-        jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
-        jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
-    _install_atomic_jax_cache()
+jax_cache.use()
 
 from .constants import (  # noqa: E402
     DX_MAX_PIX,

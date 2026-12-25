@@ -10,7 +10,7 @@ MegaCam CCDs, without PSFEx or HSM:
   refraction, and seeing dilution of achromatic ellipticity (constants in
   ``colour_term.MEGACAM_CALIBRATED``),
 - ``optics_prior``: optional shared-optics prior across exposures,
-- ``cpu_kernels`` (CPU default) and ``render`` / ``gp_jax`` (GPU): numerical kernels,
+- ``render``: Lanczos rendering and adaptive moments in JAX, on CPU and GPU,
 - ``pipeline``: end-to-end exposure fit writing PSFEx-compatible ``.psf`` files.
 """
 

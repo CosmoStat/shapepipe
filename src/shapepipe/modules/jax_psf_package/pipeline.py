@@ -13,7 +13,7 @@ import time
 from pathlib import Path
 from typing import Dict, Optional, Sequence
 
-from shapepipe.utilities import threads
+from shapepipe.utilities import jax_cache, threads
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 if os.environ.get("SP_NGMIX_SERVER") or not threads.jax_gpu_visible():
@@ -76,6 +76,7 @@ from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
 
 jax.config.update("jax_enable_x64", True)
+jax_cache.use()
 
 # Exact MegaCam native CCD polynomial standardization matching R.ccd_coordinates
 MEGACAM_POLZERO1: float = R.XC
