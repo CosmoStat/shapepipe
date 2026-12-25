@@ -88,7 +88,8 @@ input_types:
       exposures: $base_dir/inputs/exposures
       aux: $base_dir/inputs/aux
       masks: $base_dir/masks
-    # Photometry in five bands: z is Subaru's, or Pan-STARRS's (z2) where a tile lacks it.
+    # Photometry in five bands: z is Subaru's (z), Pan-STARRS's (z2), or both where a tile has
+    # both, since Subaru's covers only part of some.
     tractor:
       bands: u,g,r,i,z/z2
     # @sc [decision:star_selection_psf.psf_modelling_software]
@@ -278,9 +279,10 @@ gaia_star_cat:
 # Tractor's photometry of every detection (tractor_runner, config_tile_Tr.ini), which
 # goes into the final catalogue (final_cat_tractor.param) and to tractor_phot-<tile>.parquet.
 # `tractor: {bands: }` measures no photometry, and so shapes in r alone.
-# - bands: of u, g (Subaru), r, i, z (Subaru) and z2 (Pan-STARRS). z/z2 takes z2 for the
-#   tiles without z. A tile without an image or a weight in a band stops, so that none is
-#   measured otherwise unnoticed; PHOTOMETRY_BANDS in its catalogue names them, and
+# - bands: of u, g (Subaru), r, i, z (Subaru) and z2 (Pan-STARRS). z/z2 takes, for each
+#   tile, those of the two that the archive has. A tile without an image or a weight in a
+#   band stops, so that none is measured otherwise unnoticed; PHOTOMETRY_BANDS in its
+#   catalogue names them, and
 #   PHOTOMETRY_PSF_STARS counts the stars its PSFs were made from (0: no photometry).
 # - band_dirs: the directories of the coadds; unset, inputs.tiles, where `sp stage` puts them.
 # - dust_map: a HEALPix map of E(B-V); unset, on data, SFD's in inputs.aux; with "", as for
