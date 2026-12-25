@@ -110,6 +110,8 @@ def catalogue_from_dict(
         out["BLEND_ID"] = np.asarray(raw["BLEND_ID"], dtype=np.int64)
     if "STAR_FLAG" in raw:
         out["STAR_FLAG"] = np.asarray(raw["STAR_FLAG"], dtype=bool)
+    if "GAIA_STAR" in raw:
+        out["GAIA_STAR"] = np.asarray(raw["GAIA_STAR"], dtype=bool)
     if "SNR_WIN" in raw:
         out["SNR_WIN"] = np.asarray(raw["SNR_WIN"], dtype=np.float64)
     for b in BANDS:
@@ -229,6 +231,7 @@ def fit_tile_arrays(
     sig_floor: float | None = None,
     model_err: float = MODEL_ERR_FRAC,
     flags: np.ndarray | None = None,
+    point: np.ndarray | None = None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
@@ -274,6 +277,8 @@ def fit_tile_arrays(
         (ignored on GPU), default ``1``.
     budget : float or None, optional
         Memory budget in bytes per batch for :func:`jax_backend.chunk_for`.
+    point : numpy.ndarray of bool, optional
+        Catalogue rows fitted as point sources, whatever their size.
 
     Returns
     -------
@@ -302,10 +307,16 @@ def fit_tile_arrays(
         & (rm_clean < 20.5),
         fr_star,
     )
-    b_factors = scenes.bin_factor(rm_clean, fr_clean, fr_star=star_size)
+    if point is None:
+        point = np.zeros(n_cat, dtype=bool)
+    b_factors = np.where(
+        point, 1, scenes.bin_factor(rm_clean, fr_clean, fr_star=star_size)
+    )
     # A star is its PSF, known better than any galaxy's profile: an error that
     # grows with the light would leave its flux to the wings of the PSF.
-    model_errs = np.where(fr_clean < 1.15 * star_size, 0.0, model_err)
+    model_errs = np.where(
+        point | (fr_clean < 1.15 * star_size), 0.0, model_err
+    )
 
     # Dynamic minimum PSF-matching floor across all loaded bands so
     # shape-weighted Fourier deconvolution stays strictly damped.
@@ -424,7 +435,7 @@ def fit_tile_arrays(
             x0=bucket.x0[part],
             y0=bucket.y0[part],
             theta0=theta0[b][part],
-            point=np.zeros_like(bucket.active[part]),
+            point=point[bucket.nbr[part]] & bucket.active[part],
             active=bucket.active[part],
             free=bucket.free[part],
             start=fitted[b][part],
@@ -496,7 +507,9 @@ def fit_tile_arrays(
         out["npix"][idx] = res["npix"]
 
         th_t = res["theta"][:, 0]
-        out["re_arcsec"][idx] = np.exp(th_t[:, 2]) * PIX_SCALE * bucket.bin
+        out["re_arcsec"][idx] = np.where(
+            point[idx], 0.0, np.exp(th_t[:, 2]) * PIX_SCALE * bucket.bin
+        )
         out["sersic_n"][idx] = th_t[:, 3]
         out["g1"][idx] = th_t[:, 4]
         out["g2"][idx] = th_t[:, 5]
@@ -951,6 +964,14 @@ class TractorPhotometry:
 
         psf_stack = np.stack(psfs, axis=1)
         del psfs
+
+        # A star whose core the r coadd has lost is known by its wings alone.
+        saturated = {
+            bn: tile.mask_saturated(ib, ivb, bn, x_pix, y_pix)
+            for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack)
+            if bn in tile.SATURATED
+        }
+        point = cat.get("GAIA_STAR", np.zeros(n_cat, bool)) & saturated.get("r", False)
         load_sec = time.perf_counter() - t_all
 
         if self.dust_map_path is not None:
@@ -1018,6 +1039,7 @@ class TractorPhotometry:
             sky_refit_sigma=self.sky_refit_sigma,
             n_workers=self.n_workers,
             flags=cat["FLAGS"],
+            point=point,
         )
         fit_sec = time.perf_counter() - t_fit
 

@@ -15,6 +15,7 @@ Gaia alone (:func:`native_columns`):
 * ``STAR_FLAG`` (bool): clean unsaturated point sources on the local
   ``FLUX_RADIUS`` stellar locus (for Tractor PSF stacking; does not veto on
   star-body or star-halo bits)
+* ``GAIA_STAR`` (bool): Gaia DR4 has a source here that is not a galaxy candidate
 """
 
 import os
@@ -23,7 +24,7 @@ import numpy as np
 from scipy.signal import find_peaks
 from scipy.spatial import cKDTree
 
-from shapepipe.pipeline.str_handler import gaia_binary
+from shapepipe.pipeline.str_handler import gaia_binary, gaia_star
 from shapepipe.utilities import cfis
 from shapepipe.utilities.gaia import stars_near
 from shapepipe.utilities.stellar_locus import local_star_size
@@ -492,10 +493,11 @@ def native_columns(
                 " no bright star"
             )
         mask |= compute_gaia_star_masks(ra, dec, star_ra, star_dec, star_g)
+    has_gaia = "SP_GAIA_BINARY_CAT" in os.environ
     stars, locus = select_tile_stars(
         columns["MAG_AUTO"], columns["FLUX_RADIUS"], columns["FLAGS"], mask,
         columns["XWIN_IMAGE"], columns["YWIN_IMAGE"],
-        binary=gaia_binary(ra, dec) if "SP_GAIA_BINARY_CAT" in os.environ else None,
+        binary=gaia_binary(ra, dec) if has_gaia else None,
     )
     if w_log is not None:
         w_log.info(
@@ -519,4 +521,5 @@ def native_columns(
         "N_BLEND": n_blend,
         "MASK_NATIVE": mask,
         "STAR_FLAG": stars,
+        "GAIA_STAR": gaia_star(ra, dec) if has_gaia else np.zeros(len(ra), bool),
     }
