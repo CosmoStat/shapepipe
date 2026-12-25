@@ -726,19 +726,31 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
 
 def test_a_galaxy_found_from_two_patches_is_one_row_per_image():
     """The later row of a pair within 0.3 arcsec goes, on each image on its
-    own; a galaxy 1 arcsec away, and one the other image alone repeats, stay."""
+    own; a galaxy 1 arcsec away, and one the other image alone repeats, stay.
+    NGMIX_MCAL_FLAGS and NGMIX_MCAL_TYPES_FAIL stay consistent with the
+    updated per-image flags."""
     n = 4
     ra = 10.0 + np.array([0.0, 0.05, 1.0, 5.0]) / 3600 / np.cos(np.radians(30.0))
-    cat = {"NGMIX_SLOT": np.zeros(n)}
+    cat = {
+        "NGMIX_SLOT": np.zeros(n),
+        "NGMIX_MCAL_FLAGS": np.zeros(n, dtype=float),
+        "NGMIX_MCAL_TYPES_FAIL": np.zeros(n, dtype=float),
+    }
     for t in ("1M", "1P", "2M", "2P", "NOSHEAR"):
         cat[f"NGMIX_DETECTED_{t}"] = np.ones(n, dtype=int)
         cat[f"NGMIX_FLAGS_{t}"] = np.zeros(n)
         cat[f"NGMIX_RA_{t}"], cat[f"NGMIX_DEC_{t}"] = ra.copy(), np.full(n, 30.0)
     cat["NGMIX_DETECTED_1P"][0] = 0
+    cat["NGMIX_FLAGS_1P"][0] = 4096
+    # Row 2 repeats row 0 on 2P only (kept on NOSHEAR).
+    cat["NGMIX_RA_2P"][2] = ra[0]
     make_cat.drop_doubles(cat)
     npt.assert_array_equal(cat["NGMIX_DETECTED_NOSHEAR"], [1, 0, 1, 1])
     npt.assert_array_equal(cat["NGMIX_FLAGS_NOSHEAR"] != 0, [False, True, False, False])
     npt.assert_array_equal(cat["NGMIX_DETECTED_1P"], [0, 1, 1, 1])
+    npt.assert_array_equal(cat["NGMIX_DETECTED_2P"], [1, 0, 0, 1])
+    npt.assert_array_equal(cat["NGMIX_MCAL_FLAGS"], [4096.0, 4096.0, 4096.0, 0.0])
+    npt.assert_array_equal(cat["NGMIX_MCAL_TYPES_FAIL"], [1.0, 4.0, 1.0, 0.0])
 
 
 def test_make_cat_runner_n_epoch_excludes_unvalidated_psf_epochs(tmp_path):

@@ -211,11 +211,13 @@ def drop_doubles(final_cat):
     On each metacalibrated image on its own, a detection that repeats an
     earlier row's (:func:`.exposures.doubles`) becomes one the image does not
     hold: ``NGMIX_DETECTED_<TYPE>`` 0, and ``NGMIX_FLAGS_<TYPE>`` as for a
-    row never fitted.
+    row never fitted. ``NGMIX_MCAL_FLAGS`` and ``NGMIX_MCAL_TYPES_FAIL`` are
+    recomputed from the updated per-image flags so they stay consistent.
 
     @sc [decision:detection.per_image_detection]
     """
-    for shear in ("1M", "1P", "2M", "2P", "NOSHEAR"):
+    shears = ("1M", "1P", "2M", "2P", "NOSHEAR")
+    for shear in shears:
         detected = final_cat[f"NGMIX_DETECTED_{shear}"]
         rows = np.flatnonzero(detected == 1)
         repeated = rows[doubles(
@@ -224,6 +226,15 @@ def drop_doubles(final_cat):
         )]
         detected[repeated] = 0
         final_cat[f"NGMIX_FLAGS_{shear}"][repeated] = get_type_flags({})
+    flags = [final_cat[f"NGMIX_FLAGS_{s}"].astype(np.int64) for s in shears]
+    if "NGMIX_MCAL_FLAGS" in final_cat:
+        final_cat["NGMIX_MCAL_FLAGS"] = np.bitwise_or.reduce(flags).astype(
+            final_cat["NGMIX_MCAL_FLAGS"].dtype
+        )
+    if "NGMIX_MCAL_TYPES_FAIL" in final_cat:
+        final_cat["NGMIX_MCAL_TYPES_FAIL"] = sum(
+            (f != 0).astype(np.int64) for f in flags
+        ).astype(final_cat["NGMIX_MCAL_TYPES_FAIL"].dtype)
 
 
 def save_tile_table(final_cat, path, tile_token, w_log):
