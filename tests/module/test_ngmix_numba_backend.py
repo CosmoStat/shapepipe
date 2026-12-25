@@ -183,3 +183,121 @@ def test_a_singular_fit_fails_its_own_row(monkeypatch):
         np.array([0.3]), sp.get_prior(0.187, np.random.RandomState(1)),
     )
     assert res == {"flags": nm.FIT_FAILED, "nfev": 9}
+
+
+@pytest.mark.parametrize("rotated", [False, True])
+def test_fusion_filter_handles_nyquist_row_for_narrow_psf(rotated):
+    """A narrow PSF reaches Nyquist rings; full-grid reflection matches _solve_fusion_filters_nb."""
+    dim = 51
+    scale = 0.187
+    if rotated:
+        c, s = np.cos(0.4), np.sin(0.4)
+        jmat = scale * np.array([[c, -s], [s, c]]) @ np.array([[1.03, 0.02], [0.01, 0.97]])
+    else:
+        jmat = np.array([[scale, 0.0], [0.0, scale]])
+    cen = (dim - 1) / 2.0
+    yy, xx = np.mgrid[:dim, :dim].astype(np.float64) - cen
+    psf = np.exp(-0.5 * (xx * xx / 1.03 + yy * yy / 0.97 - 2 * (-0.02) * xx * yy) / 0.95 ** 2)
+    psf /= psf.sum()
+    npad, npix = nm.default_pad_and_npix(dim)
+    k1_y, k1_x, ramp, _ = nm._cpu_static_grids(dim, npad, npix)
+    r = dim // 2
+    frac = (dim - 1.0) / 2.0 - r
+    sig, _ = nm.psf_sigma(psf, jmat)
+    sig *= 1.0 + 2.0 * nm.SHEAR_STEP
+    pf = float(psf.sum())
+    h_psf = nm._rfft2_shifted(psf, npad, dim, r, np.float64, None)
+    t_psf = nm._mirror_rfft_pad_nb(h_psf, npad).view(np.float64)
+    mk_p = nm._maxk_scan_half_nb(h_psf, pf, npad, nm.LANCZOS15_KRANGE_PIX)
+    dk_pad = 2.0 * np.pi / npad
+    max_ix_d = min(int(np.ceil(nm.LANCZOS15_KRANGE_PIX / dk_pad)), npad // 2)
+    _, _, _, pts_h, pts_rot_h = nm._build_nb(
+        t_psf, t_psf, t_psf, npad, npix, k1_y, k1_x, ramp,
+        np.ascontiguousarray(np.linalg.inv(jmat).T), np.ascontiguousarray(jmat.T),
+        nm._SHEAR_MATS, pf, sig, mk_p ** 2, mk_p ** 2, mk_p ** 2,
+        min((max_ix_d + 1) * dk_pad, mk_p) ** 2, frac,
+        2.0 * np.log(1e5) / sig ** 2, (nm.DECONV_FLOOR * pf) ** 2, np.float64, np.complex128,
+    )
+    hfilt, nvf = nm._solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix)
+    # Compare against an explicit full-grid ring solve (no half-plane mirroring).
+    half = npix // 2
+    nhalf = half + 1
+    k1 = 2.0 * np.pi / npix * np.where(np.arange(npix) < half, np.arange(npix), np.arange(npix) - npix)
+    j_inv_t = np.linalg.inv(jmat).T
+    inv_dk = npix * np.sqrt(abs(np.linalg.det(jmat))) / (2.0 * np.pi)
+    ky_g, kx_g = np.meshgrid(k1, k1, indexing="ij")
+    ksx = j_inv_t[0, 0] * kx_g + j_inv_t[0, 1] * ky_g
+    ksy = j_inv_t[1, 0] * kx_g + j_inv_t[1, 1] * ky_g
+    km = np.hypot(ksx, ksy)
+    ring = np.rint(km * inv_dk).astype(np.int64)
+    nb = int(ring.max()) + 1
+    iy_g, ix_g = np.meshgrid(np.arange(npix), np.arange(npix), indexing="ij")
+    ry = np.where(ix_g < nhalf, iy_g, np.where(iy_g == 0, 0, npix - iy_g))
+    rx = np.where(ix_g < nhalf, ix_g, npix - ix_g)
+    pts_full = pts_h[:, ry, rx]
+    ang = np.arctan2(ksy, ksx) % (2.0 * np.pi)
+    k2 = ksx * ksx + ksy * ksy
+    with np.errstate(divide="ignore", invalid="ignore"):
+        cc2 = np.where(k2 > 0, (ksx * ksx - ksy * ksy) / k2, 1.0)
+        ss2 = np.where(k2 > 0, 2.0 * ksx * ksy / k2, 0.0)
+    cc6 = cc2 * (4.0 * cc2 * cc2 - 3.0)
+    ss6 = ss2 * (3.0 - 4.0 * ss2 * ss2)
+    means = np.zeros((5, nb))
+    c2 = np.zeros((5, nb))
+    s2 = np.zeros((5, nb))
+    c6 = np.zeros((5, nb))
+    s6 = np.zeros((5, nb))
+    for b in range(nb):
+        m = ring == b
+        if not np.any(m):
+            continue
+        th = ang[m]
+        order = np.argsort(th)
+        th = th[order]
+        before = np.roll(th, 1)
+        before[0] -= 2.0 * np.pi
+        after = np.roll(th, -1)
+        after[-1] += 2.0 * np.pi
+        w = 0.5 * (after - before) / (2.0 * np.pi)
+        pf_b = pts_full[:, m][:, order]
+        means[:, b] = pf_b @ w
+        c2[:, b] = pf_b @ (w * cc2[m][order])
+        s2[:, b] = pf_b @ (w * ss2[m][order])
+        c6[:, b] = pf_b @ (w * cc6[m][order])
+        s6[:, b] = pf_b @ (w * ss6[m][order])
+    cmean = means.max(axis=0)
+    camp2 = (2.0 * np.hypot(c2, s2)).max(axis=0)
+    camp6 = (2.0 * np.hypot(c6, s6)).max(axis=0)
+    km_h = km[:, :nhalf]
+    kf = km_h * inv_dk
+    b0 = np.minimum(kf.astype(np.int64), nb - 2)
+    fb = np.where(kf >= nb - 1, 1.0, kf - b0)
+    b1 = b0 + 1
+    cm_i = (1.0 - fb) * cmean[b0] + fb * cmean[b1]
+    a2_i = (1.0 - fb) * camp2[b0] + fb * camp2[b1]
+    a6_i = (1.0 - fb) * camp6[b0] + fb * camp6[b1]
+    eps_t = 1e-4 * pts_rot_h.max(axis=(1, 2))
+    h_ref = np.zeros_like(hfilt)
+    for t in range(5):
+        pt = pts_rot_h[t]
+        pos = pt > 0
+        taper = np.where(pos, pt / (pt + eps_t[t]), 0.0)
+        dm = cm_i - ((1.0 - fb) * means[t, b0] + fb * means[t, b1])
+        c2k = (1.0 - fb) * c2[t, b0] + fb * c2[t, b1]
+        s2k = (1.0 - fb) * s2[t, b0] + fb * s2[t, b1]
+        c6k = (1.0 - fb) * c6[t, b0] + fb * c6[t, b1]
+        s6k = (1.0 - fb) * s6[t, b0] + fb * s6[t, b1]
+        padd = dm + (a2_i - 2.0 * (c2k * cc2[:, :nhalf] + s2k * ss2[:, :nhalf])) + (
+            a6_i - 2.0 * (c6k * cc6[:, :nhalf] + s6k * ss6[:, :nhalf])
+        )
+        padd = np.maximum(padd, 0.0)
+        hraw = np.where(pos & (padd > 0), np.minimum(np.sqrt(padd / np.where(pos, pt, 1.0)), 1.0), 0.0)
+        h_ref[t] = hraw * taper
+    # Rings where anisotropic WCS maps two collinear lattice points to identical
+    # theta can break sort ties differently; check whole-plane to 1e-4 (the
+    # unfixed Nyquist bug is ~0.02-0.37) and every Nyquist ring to 1e-12.
+    np.testing.assert_allclose(hfilt, h_ref, rtol=0.0, atol=1e-4)
+    nyq_rings = set(ring[half, :].tolist()) | set(ring[:, half].tolist())
+    nyq_mask = np.isin(ring[:, :nhalf], list(nyq_rings))
+    np.testing.assert_allclose(hfilt[:, nyq_mask], h_ref[:, nyq_mask], rtol=0.0, atol=1e-12)
+    assert np.isfinite(nvf) and nvf > 1.0

@@ -99,28 +99,37 @@ def _stencil_nb(x, npad, real):
 
 
 @njit(cache=True, inline="always", fastmath=True)
-def _row_nb(tab, j, i, w):
-    """Weighted sum of six table points in row ``j``: ``(real, imag)``."""
-    c0, c1, c2 = tab[j, i], tab[j, i + 1], tab[j, i + 2]
-    c3, c4, c5 = tab[j, i + 3], tab[j, i + 4], tab[j, i + 5]
-    w0, w1, w2, w3, w4, w5 = w
+def _gather_nb(tab_f, jy, wy, jx, wx):
+    """Quintic interpolation of a cyclic-padded complex table viewed as
+    ``(npad + 6, 2 * (npad + 6))`` interleaved real floats."""
+    c = jx * 2
+    y0, y1, y2, y3, y4, y5 = wy
+    w0, w1, w2, w3, w4, w5 = wx
+    r0 = (tab_f[jy, c] * y0 + tab_f[jy + 1, c] * y1 + tab_f[jy + 2, c] * y2
+          + tab_f[jy + 3, c] * y3 + tab_f[jy + 4, c] * y4 + tab_f[jy + 5, c] * y5)
+    i0 = (tab_f[jy, c + 1] * y0 + tab_f[jy + 1, c + 1] * y1 + tab_f[jy + 2, c + 1] * y2
+          + tab_f[jy + 3, c + 1] * y3 + tab_f[jy + 4, c + 1] * y4 + tab_f[jy + 5, c + 1] * y5)
+    r1 = (tab_f[jy, c + 2] * y0 + tab_f[jy + 1, c + 2] * y1 + tab_f[jy + 2, c + 2] * y2
+          + tab_f[jy + 3, c + 2] * y3 + tab_f[jy + 4, c + 2] * y4 + tab_f[jy + 5, c + 2] * y5)
+    i1 = (tab_f[jy, c + 3] * y0 + tab_f[jy + 1, c + 3] * y1 + tab_f[jy + 2, c + 3] * y2
+          + tab_f[jy + 3, c + 3] * y3 + tab_f[jy + 4, c + 3] * y4 + tab_f[jy + 5, c + 3] * y5)
+    r2 = (tab_f[jy, c + 4] * y0 + tab_f[jy + 1, c + 4] * y1 + tab_f[jy + 2, c + 4] * y2
+          + tab_f[jy + 3, c + 4] * y3 + tab_f[jy + 4, c + 4] * y4 + tab_f[jy + 5, c + 4] * y5)
+    i2 = (tab_f[jy, c + 5] * y0 + tab_f[jy + 1, c + 5] * y1 + tab_f[jy + 2, c + 5] * y2
+          + tab_f[jy + 3, c + 5] * y3 + tab_f[jy + 4, c + 5] * y4 + tab_f[jy + 5, c + 5] * y5)
+    r3 = (tab_f[jy, c + 6] * y0 + tab_f[jy + 1, c + 6] * y1 + tab_f[jy + 2, c + 6] * y2
+          + tab_f[jy + 3, c + 6] * y3 + tab_f[jy + 4, c + 6] * y4 + tab_f[jy + 5, c + 6] * y5)
+    i3 = (tab_f[jy, c + 7] * y0 + tab_f[jy + 1, c + 7] * y1 + tab_f[jy + 2, c + 7] * y2
+          + tab_f[jy + 3, c + 7] * y3 + tab_f[jy + 4, c + 7] * y4 + tab_f[jy + 5, c + 7] * y5)
+    r4 = (tab_f[jy, c + 8] * y0 + tab_f[jy + 1, c + 8] * y1 + tab_f[jy + 2, c + 8] * y2
+          + tab_f[jy + 3, c + 8] * y3 + tab_f[jy + 4, c + 8] * y4 + tab_f[jy + 5, c + 8] * y5)
+    i4 = (tab_f[jy, c + 9] * y0 + tab_f[jy + 1, c + 9] * y1 + tab_f[jy + 2, c + 9] * y2
+          + tab_f[jy + 3, c + 9] * y3 + tab_f[jy + 4, c + 9] * y4 + tab_f[jy + 5, c + 9] * y5)
+    r5 = (tab_f[jy, c + 10] * y0 + tab_f[jy + 1, c + 10] * y1 + tab_f[jy + 2, c + 10] * y2
+          + tab_f[jy + 3, c + 10] * y3 + tab_f[jy + 4, c + 10] * y4 + tab_f[jy + 5, c + 10] * y5)
+    i5 = (tab_f[jy, c + 11] * y0 + tab_f[jy + 1, c + 11] * y1 + tab_f[jy + 2, c + 11] * y2
+          + tab_f[jy + 3, c + 11] * y3 + tab_f[jy + 4, c + 11] * y4 + tab_f[jy + 5, c + 11] * y5)
     return (
-        c0.real * w0 + c1.real * w1 + c2.real * w2 + c3.real * w3 + c4.real * w4 + c5.real * w5,
-        c0.imag * w0 + c1.imag * w1 + c2.imag * w2 + c3.imag * w3 + c4.imag * w4 + c5.imag * w5,
-    )
-
-
-@njit(cache=True, inline="always", fastmath=True)
-def _gather_nb(tab, jy, wy, jx, wx):
-    """Quintic interpolation of a cyclic-padded table at one point's :func:`_stencil_nb`."""
-    r0, i0 = _row_nb(tab, jy, jx, wx)
-    r1, i1 = _row_nb(tab, jy + 1, jx, wx)
-    r2, i2 = _row_nb(tab, jy + 2, jx, wx)
-    r3, i3 = _row_nb(tab, jy + 3, jx, wx)
-    r4, i4 = _row_nb(tab, jy + 4, jx, wx)
-    r5, i5 = _row_nb(tab, jy + 5, jx, wx)
-    w0, w1, w2, w3, w4, w5 = wy
-    return complex(
         r0 * w0 + r1 * w1 + r2 * w2 + r3 * w3 + r4 * w4 + r5 * w5,
         i0 * w0 + i1 * w1 + i2 * w2 + i3 * w3 + i4 * w4 + i5 * w5,
     )
@@ -191,34 +200,44 @@ def _maxk_scan_half_nb(half, flux, npad, krange_pix):
 
 @njit(cache=True, fastmath=True)
 def _build_nb(
-    t_img, t_noi, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
+    t_img_f, t_noi_f, t_psf_f, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
     shear_mats, psf_flux, sigma_target, kcut_img2, kcut_noi2, pk2, dc2,
-    frac, gauss_cut2, floor2, real,
+    frac, gauss_cut2, floor2, real, cdtype,
 ):
     """The five types' galaxy images, noise and deconvolution factors on the output half-plane.
 
-    Returns the reconvolved galaxies, the co-sheared white noise, the factor
-    ``fN`` of the FusionFilter's added noise (using the quarter-turned PSF
-    operator ``M_N[t]``), and the power ``|factor|^2`` of the noise in the
-    galaxy image and in the added noise.
+    Takes the cyclic-padded tables as interleaved ``(npad + 6, 2 * (npad + 6))``
+    real float views and iterates the five shears inside the spatial row loop
+    so all five share the same L2-resident table rows. Returns the reconvolved
+    galaxies, the co-sheared white noise, the factor ``fN`` of the
+    FusionFilter's added noise (using the quarter-turned PSF operator
+    ``M_N[t]``), and the power ``|factor|^2`` of the noise in the galaxy image
+    and in the added noise.
     """
     nhalf = npix // 2 + 1
     inv_dk = npad / (2.0 * math.pi)
     sig2 = sigma_target * sigma_target
-    khs_gal = np.zeros((5, npix, nhalf), dtype=t_img.dtype)
-    khs_noi = np.zeros((5, npix, nhalf), dtype=t_img.dtype)
+    khs_gal = np.zeros((5, npix, nhalf), dtype=cdtype)
+    khs_noi = np.zeros((5, npix, nhalf), dtype=cdtype)
     fN = np.zeros((5, npix, nhalf), dtype=np.complex128)
     pts_h = np.zeros((5, npix, nhalf), dtype=np.float64)
     pts_rot_h = np.zeros((5, npix, nhalf), dtype=np.float64)
 
-    target = np.empty((npix, nhalf), dtype=np.complex128)
+    target_re = np.empty((npix, nhalf), dtype=np.float64)
+    target_im = np.empty((npix, nhalf), dtype=np.float64)
     in_gmask = np.empty((npix, nhalf), dtype=np.bool_)
+    j00, j01, j10, j11 = j_inv_t[0, 0], j_inv_t[0, 1], j_inv_t[1, 0], j_inv_t[1, 1]
     for iy in range(npix):
+        ky = k1_y[iy]
         for ix in range(nhalf):
-            ksx = j_inv_t[0, 0] * k1_x[ix] + j_inv_t[0, 1] * k1_y[iy]
-            ksy = j_inv_t[1, 0] * k1_x[ix] + j_inv_t[1, 1] * k1_y[iy]
+            kx = k1_x[ix]
+            ksx = j00 * kx + j01 * ky
+            ksy = j10 * kx + j11 * ky
             ks2 = ksx * ksx + ksy * ksy
-            target[iy, ix] = psf_flux * math.exp(-0.5 * sig2 * ks2) * ramp[iy, ix]
+            amp = psf_flux * math.exp(-0.5 * sig2 * ks2)
+            rm = ramp[iy, ix]
+            target_re[iy, ix] = amp * rm.real
+            target_im[iy, ix] = amp * rm.imag
             in_gmask[iy, ix] = ks2 <= gauss_cut2
 
     # Output wavevector -> input wavevector, of the galaxy/noise and of the quarter-turned PSF operator.
@@ -229,61 +248,151 @@ def _build_nb(
         M_A[t] = j_t @ shear_mats[t] @ j_inv_t
         M_N[t] = j_t @ (shear_mats[t] @ R90) @ j_inv_t
 
-    for t in range(5):
-        a00, a01, a10, a11 = M_A[t, 0, 0], M_A[t, 0, 1], M_A[t, 1, 0], M_A[t, 1, 1]
-        MN = M_N[t]
-        n00, n01, n10, n11 = MN[0, 0], MN[0, 1], MN[1, 0], MN[1, 1]
-        for iy in range(npix):
-            ky = k1_y[iy]
+    exact_t0 = (npad % npix) == 0
+    stride = npad // npix
+
+    for iy in range(npix):
+        ky = k1_y[iy]
+        ky2 = ky * ky
+        if exact_t0:
+            n00, n01, n10, n11 = M_N[0, 0, 0], M_N[0, 0, 1], M_N[0, 1, 0], M_N[0, 1, 1]
+            j_row = (iy * stride) % npad
+            nbx, nby = n01 * ky, n11 * ky
             for ix in range(nhalf):
                 kx = k1_x[ix]
-                kxA = a00 * kx + a01 * ky
-                kyA = a10 * kx + a11 * ky
+                a2 = kx * kx + ky2
+                in_A = a2 <= pk2
+                kxN = n00 * kx + nbx
+                kyN = n10 * kx + nby
+                in_N = in_gmask[iy, ix] and kxN * kxN + kyN * kyN <= kcut_noi2
+                if not (in_A or in_N):
+                    continue
+                c = ix * stride * 2
+                if in_A:
+                    dr = float(t_psf_f[j_row, c])
+                    di = float(t_psf_f[j_row, c + 1])
+                    inv_d = 1.0 / (dr * dr + di * di + floor2)
+                    tr, ti = target_re[iy, ix], target_im[iy, ix]
+                    fr = (tr * dr + ti * di) * inv_d
+                    fi = (ti * dr - tr * di) * inv_d
+                    if a2 <= dc2:
+                        pts_h[0, iy, ix] = fr * fr + fi * fi
+                    if a2 <= kcut_img2:
+                        gr = float(t_img_f[j_row, c])
+                        gi = float(t_img_f[j_row, c + 1])
+                        khs_gal[0, iy, ix] = complex(gr * fr - gi * fi, gr * fi + gi * fr)
+                if in_N:
+                    khs_noi[0, iy, ix] = complex(t_noi_f[j_row, c], t_noi_f[j_row, c + 1])
+            t_start = 1
+        else:
+            t_start = 0
+
+        for t in range(t_start, 5):
+            a00, a01, a10, a11 = M_A[t, 0, 0], M_A[t, 0, 1], M_A[t, 1, 0], M_A[t, 1, 1]
+            n00, n01, n10, n11 = M_N[t, 0, 0], M_N[t, 0, 1], M_N[t, 1, 0], M_N[t, 1, 1]
+            abx, aby = a01 * ky, a11 * ky
+            nbx, nby = n01 * ky, n11 * ky
+            for ix in range(nhalf):
+                kx = k1_x[ix]
+                kxA = a00 * kx + abx
+                kyA = a10 * kx + aby
                 a2 = kxA * kxA + kyA * kyA
                 in_A = a2 <= pk2
-                kxN = n00 * kx + n01 * ky
-                kyN = n10 * kx + n11 * ky
+                kxN = n00 * kx + nbx
+                kyN = n10 * kx + nby
                 in_N = in_gmask[iy, ix] and kxN * kxN + kyN * kyN <= kcut_noi2
                 if not (in_A or in_N):
                     continue
                 jx, wx = _stencil_nb(kxA * inv_dk, npad, real)
                 jy, wy = _stencil_nb(kyA * inv_dk, npad, real)
                 if in_A:
-                    den = _gather_nb(t_psf, jy, wy, jx, wx)
-                    fA = target[iy, ix] * den.conjugate() * (1.0 / (den.real * den.real + den.imag * den.imag + floor2))
+                    dr, di = _gather_nb(t_psf_f, jy, wy, jx, wx)
+                    dr_f, di_f = float(dr), float(di)
+                    inv_d = 1.0 / (dr_f * dr_f + di_f * di_f + floor2)
+                    tr, ti = target_re[iy, ix], target_im[iy, ix]
+                    fr = (tr * dr_f + ti * di_f) * inv_d
+                    fi = (ti * dr_f - tr * di_f) * inv_d
                     if a2 <= dc2:
-                        pts_h[t, iy, ix] = fA.real * fA.real + fA.imag * fA.imag
+                        pts_h[t, iy, ix] = fr * fr + fi * fi
                     if a2 <= kcut_img2:
-                        khs_gal[t, iy, ix] = _gather_nb(t_img, jy, wy, jx, wx) * fA
+                        gr, gi = _gather_nb(t_img_f, jy, wy, jx, wx)
+                        khs_gal[t, iy, ix] = complex(gr * fr - gi * fi, gr * fi + gi * fr)
                 if in_N:
-                    khs_noi[t, iy, ix] = _gather_nb(t_noi, jy, wy, jx, wx)
+                    nr, ni = _gather_nb(t_noi_f, jy, wy, jx, wx)
+                    khs_noi[t, iy, ix] = complex(nr, ni)
 
-    for t in range(5):
-        n00, n01, n10, n11 = M_N[t, 0, 0], M_N[t, 0, 1], M_N[t, 1, 0], M_N[t, 1, 1]
-        MA = M_A[t]
+    # Choose the outer axis so kyN stays nearly constant along the inner loop,
+    # keeping the active rows of t_psf_f in L2 across all five shears.
+    transposed = (
+        abs(M_N[0, 0, 1]) + abs(M_N[0, 1, 0])
+        > abs(M_N[0, 0, 0]) + abs(M_N[0, 1, 1])
+    )
+    if transposed:
+        for ix in range(nhalf):
+            kx = k1_x[ix]
+            for t in range(5):
+                n00, n01, n10, n11 = M_N[t, 0, 0], M_N[t, 0, 1], M_N[t, 1, 0], M_N[t, 1, 1]
+                a00, a01, a10, a11 = M_A[t, 0, 0], M_A[t, 0, 1], M_A[t, 1, 0], M_A[t, 1, 1]
+                cx, cy = n00 * kx, n10 * kx
+                for iy in range(npix):
+                    if not in_gmask[iy, ix]:
+                        continue
+                    ky = k1_y[iy]
+                    kxN = cx + n01 * ky
+                    kyN = cy + n11 * ky
+                    a2 = kxN * kxN + kyN * kyN
+                    if a2 > pk2:
+                        continue
+                    jx, wx = _stencil_nb(kxN * inv_dk, npad, real)
+                    jy, wy = _stencil_nb(kyN * inv_dk, npad, real)
+                    dr, di = _gather_nb(t_psf_f, jy, wy, jx, wx)
+                    dr_f, di_f = float(dr), float(di)
+                    inv_d = 1.0 / (dr_f * dr_f + di_f * di_f + floor2)
+                    tr, ti = target_re[iy, ix], target_im[iy, ix]
+                    fr = (tr * dr_f + ti * di_f) * inv_d
+                    fi = (ti * dr_f - tr * di_f) * inv_d
+                    if a2 <= dc2:
+                        pts_rot_h[t, iy, ix] = fr * fr + fi * fi
+                    if frac != 0.0:
+                        kxA = a00 * kx + a01 * ky
+                        kyA = a10 * kx + a11 * ky
+                        ang = ((kxA + kyA) - (kxN + kyN)) * frac
+                        ca, sa = math.cos(ang), math.sin(ang)
+                        fr, fi = fr * ca - fi * sa, fr * sa + fi * ca
+                    fN[t, iy, ix] = complex(fr, fi)
+    else:
         for iy in range(npix):
             ky = k1_y[iy]
-            for ix in range(nhalf):
-                if not in_gmask[iy, ix]:
-                    continue
-                kx = k1_x[ix]
-                kxN = n00 * kx + n01 * ky
-                kyN = n10 * kx + n11 * ky
-                a2 = kxN * kxN + kyN * kyN
-                if a2 > pk2:
-                    continue
-                jx, wx = _stencil_nb(kxN * inv_dk, npad, real)
-                jy, wy = _stencil_nb(kyN * inv_dk, npad, real)
-                den = _gather_nb(t_psf, jy, wy, jx, wx)
-                f = target[iy, ix] * den.conjugate() * (1.0 / (den.real * den.real + den.imag * den.imag + floor2))
-                if a2 <= dc2:
-                    pts_rot_h[t, iy, ix] = f.real * f.real + f.imag * f.imag
-                if frac != 0.0:
-                    kxA = MA[0, 0] * kx + MA[0, 1] * ky
-                    kyA = MA[1, 0] * kx + MA[1, 1] * ky
-                    ang = ((kxA + kyA) - (kxN + kyN)) * frac
-                    f = f * complex(math.cos(ang), math.sin(ang))
-                fN[t, iy, ix] = f
+            for t in range(5):
+                n00, n01, n10, n11 = M_N[t, 0, 0], M_N[t, 0, 1], M_N[t, 1, 0], M_N[t, 1, 1]
+                a00, a01, a10, a11 = M_A[t, 0, 0], M_A[t, 0, 1], M_A[t, 1, 0], M_A[t, 1, 1]
+                cx, cy = n01 * ky, n11 * ky
+                for ix in range(nhalf):
+                    if not in_gmask[iy, ix]:
+                        continue
+                    kx = k1_x[ix]
+                    kxN = n00 * kx + cx
+                    kyN = n10 * kx + cy
+                    a2 = kxN * kxN + kyN * kyN
+                    if a2 > pk2:
+                        continue
+                    jx, wx = _stencil_nb(kxN * inv_dk, npad, real)
+                    jy, wy = _stencil_nb(kyN * inv_dk, npad, real)
+                    dr, di = _gather_nb(t_psf_f, jy, wy, jx, wx)
+                    dr_f, di_f = float(dr), float(di)
+                    inv_d = 1.0 / (dr_f * dr_f + di_f * di_f + floor2)
+                    tr, ti = target_re[iy, ix], target_im[iy, ix]
+                    fr = (tr * dr_f + ti * di_f) * inv_d
+                    fi = (ti * dr_f - tr * di_f) * inv_d
+                    if a2 <= dc2:
+                        pts_rot_h[t, iy, ix] = fr * fr + fi * fi
+                    if frac != 0.0:
+                        kxA = a00 * kx + a01 * ky
+                        kyA = a10 * kx + a11 * ky
+                        ang = ((kxA + kyA) - (kxN + kyN)) * frac
+                        ca, sa = math.cos(ang), math.sin(ang)
+                        fr, fi = fr * ca - fi * sa, fr * sa + fi * ca
+                    fN[t, iy, ix] = complex(fr, fi)
     return khs_gal, khs_noi, fN, pts_h, pts_rot_h
 
 
@@ -312,30 +421,67 @@ def _polar_nb(j_inv_t, k_row, k_col):
 
 
 @njit(cache=True)
-def _ring_weights_nb(theta, ring, circle):
-    """Each point's share of its ring: half the angle between its two
-    neighbours, over the ``circle`` [rad] that the ring's points span."""
-    offsets = np.zeros(circle.size + 1, dtype=np.int64)
-    for b in ring:
-        offsets[b + 1] += 1
-    offsets = np.cumsum(offsets)
-    pos = offsets[:-1].copy()
-    members = np.empty(ring.size, dtype=np.int64)
-    for i, b in enumerate(ring):
-        members[pos[b]] = i
-        pos[b] += 1
-    weights = np.empty(ring.size, dtype=np.float64)
-    for b in range(circle.size):
-        sel = members[offsets[b]:offsets[b + 1]]
-        if sel.size == 0:
+def _sort_ring_inplace(keys, vals, lo, hi):
+    """In-place iterative quicksort with insertion fallback on ``[lo, hi)``."""
+    st_lo = np.empty(64, dtype=np.int64)
+    st_hi = np.empty(64, dtype=np.int64)
+    st_lo[0] = lo
+    st_hi[0] = hi
+    sp = 1
+    while sp > 0:
+        sp -= 1
+        l = st_lo[sp]
+        r = st_hi[sp]
+        if r - l <= 16:
+            for i in range(l + 1, r):
+                kv = keys[i]
+                vv = vals[i]
+                j = i - 1
+                while j >= l and keys[j] > kv:
+                    keys[j + 1] = keys[j]
+                    vals[j + 1] = vals[j]
+                    j -= 1
+                keys[j + 1] = kv
+                vals[j + 1] = vv
             continue
-        sel = sel[np.argsort(theta[sel])]
-        before = theta[sel[-1]] - circle[b]
-        for k, i in enumerate(sel):
-            after = theta[sel[k + 1]] if k + 1 < sel.size else theta[sel[0]] + circle[b]
-            weights[i] = 0.5 * (after - before) / circle[b]
-            before = theta[i]
-    return weights
+        piv = keys[(l + r) >> 1]
+        i = l
+        j = r - 1
+        while i <= j:
+            while keys[i] < piv:
+                i += 1
+            while keys[j] > piv:
+                j -= 1
+            if i <= j:
+                kt = keys[i]
+                keys[i] = keys[j]
+                keys[j] = kt
+                vt = vals[i]
+                vals[i] = vals[j]
+                vals[j] = vt
+                i += 1
+                j -= 1
+        # Push the larger sub-interval first so stack depth stays <= log2(n).
+        left_n = j + 1 - l
+        right_n = r - i
+        if left_n >= right_n:
+            if left_n > 1:
+                st_lo[sp] = l
+                st_hi[sp] = j + 1
+                sp += 1
+            if right_n > 1:
+                st_lo[sp] = i
+                st_hi[sp] = r
+                sp += 1
+        else:
+            if right_n > 1:
+                st_lo[sp] = i
+                st_hi[sp] = r
+                sp += 1
+            if left_n > 1:
+                st_lo[sp] = l
+                st_hi[sp] = j + 1
+                sp += 1
 
 
 @njit(cache=True)
@@ -349,72 +495,206 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4):
     k1 = np.empty(npix, dtype=np.float64)
     for i in range(npix):
         k1[i] = 2.0 * math.pi / npix * (i if i < half else i - npix)
+    j00, j01, j10, j11 = j_inv_t[0, 0], j_inv_t[0, 1], j_inv_t[1, 0], j_inv_t[1, 1]
 
-    ibin = np.empty((npix, npix), dtype=np.int64)
-    for iy in range(npix):
-        for ix in range(npix):
-            kx = j_inv_t[0, 0] * k1[ix] + j_inv_t[0, 1] * k1[iy]
-            ky = j_inv_t[1, 0] * k1[ix] + j_inv_t[1, 1] * k1[iy]
-            ibin[iy, ix] = int(round(math.sqrt(kx * kx + ky * ky) * inv_dk))
-    nb = ibin.max() + 1
+    k_min = k1[half]
+    k_max = k1[half - 1]
+    max_km = 0.0
+    for ky_c in (k_min, k_max):
+        for kx_c in (k_min, k_max):
+            km = math.hypot(j00 * kx_c + j01 * ky_c, j10 * kx_c + j11 * ky_c)
+            if km > max_km:
+                max_km = km
+    nb = int(round(max_km * inv_dk)) + 1
 
-    # Only rings with noise power count. The power at k is that at -k, and the
-    # harmonics too, so half of a ring's points say all. The rings that touch
-    # the Nyquist row or column, and the origin, lack some of the opposites:
-    # they use every point.
-    active = np.zeros(nb, dtype=np.bool_)
+    # Only rings up to the largest |k_sky| where pts_rot_h > 0 enter hfilt_h.
+    eps_t = np.zeros(5, dtype=np.float64)
+    max_rot_km = 0.0
     for iy in range(npix):
+        ky = k1[iy]
         for ix in range(nhalf):
-            for t in range(5):
-                if pts_h[t, iy, ix] != 0.0:
-                    active[ibin[iy, ix]] = active[ibin[-iy, -ix]] = True
-    circle = np.full(nb, math.pi)
-    circle[0] = 2.0 * math.pi
-    for i in range(npix):
-        circle[ibin[half, i]] = circle[ibin[i, half]] = 2.0 * math.pi
-
-    points = np.empty((npix * npix, 2), dtype=np.int64)
-    theta = np.empty(npix * npix, dtype=np.float64)
-    n = 0
-    for iy in range(npix):
-        for ix in range(npix):
-            b = ibin[iy, ix]
-            if not active[b] or circle[b] < 4.0 and (ix > half or ix == 0 and iy > half):
+            p0 = pts_rot_h[0, iy, ix]
+            p1 = pts_rot_h[1, iy, ix]
+            p2 = pts_rot_h[2, iy, ix]
+            p3 = pts_rot_h[3, iy, ix]
+            p4 = pts_rot_h[4, iy, ix]
+            if p0 <= 0.0 and p1 <= 0.0 and p2 <= 0.0 and p3 <= 0.0 and p4 <= 0.0:
                 continue
-            points[n, 0], points[n, 1] = iy, ix
-            theta[n] = math.atan2(
-                j_inv_t[1, 0] * k1[ix] + j_inv_t[1, 1] * k1[iy],
-                j_inv_t[0, 0] * k1[ix] + j_inv_t[0, 1] * k1[iy],
-            ) % circle[b]
+            if p0 > eps_t[0]:
+                eps_t[0] = p0
+            if p1 > eps_t[1]:
+                eps_t[1] = p1
+            if p2 > eps_t[2]:
+                eps_t[2] = p2
+            if p3 > eps_t[3]:
+                eps_t[3] = p3
+            if p4 > eps_t[4]:
+                eps_t[4] = p4
+            kx = k1[ix]
+            km = math.hypot(j00 * kx + j01 * ky, j10 * kx + j11 * ky)
+            if km > max_rot_km:
+                max_rot_km = km
+    for t in range(5):
+        eps_t[t] *= ktol
+
+    max_need_b = min(nb - 1, int(max_rot_km * inv_dk) + 1)
+    nb_act = max_need_b + 1
+
+    # Bounding box on the FFT grid covering every mode with ring <= max_need_b.
+    k_lim = (max_need_b + 0.5001) / inv_dk
+    inv_dk_pix = npix / (2.0 * math.pi)
+    ix_lim = min(
+        half, int(math.ceil(math.hypot(jmat[0, 0], jmat[1, 0]) * k_lim * inv_dk_pix)) + 1
+    )
+    iy_lim = min(
+        half, int(math.ceil(math.hypot(jmat[0, 1], jmat[1, 1]) * k_lim * inv_dk_pix)) + 1
+    )
+
+    # The power and harmonics at k equal those at -k, so half of a ring's
+    # points say all; rings touching the Nyquist row/column or the origin lack
+    # some opposites and use every point.
+    circle = np.full(nb_act, math.pi)
+    circle[0] = 2.0 * math.pi
+    k_nyq = k1[half]
+    for i in range(npix):
+        ki = k1[i]
+        b_row = int(round(math.hypot(j00 * ki + j01 * k_nyq, j10 * ki + j11 * k_nyq) * inv_dk))
+        if b_row < nb_act:
+            circle[b_row] = 2.0 * math.pi
+        b_col = int(round(math.hypot(j00 * k_nyq + j01 * ki, j10 * k_nyq + j11 * ki) * inv_dk))
+        if b_col < nb_act:
+            circle[b_col] = 2.0 * math.pi
+
+    max_pts = min(npix * npix, (2 * iy_lim + 2) * (2 * ix_lim + 2))
+    pt_iy = np.empty(max_pts, dtype=np.int32)
+    pt_ix = np.empty(max_pts, dtype=np.int32)
+    rings = np.empty(max_pts, dtype=np.int32)
+    theta = np.empty(max_pts, dtype=np.float64)
+    pt_c2 = np.empty(max_pts, dtype=np.float64)
+    pt_s2 = np.empty(max_pts, dtype=np.float64)
+    pt_c6 = np.empty(max_pts, dtype=np.float64)
+    pt_s6 = np.empty(max_pts, dtype=np.float64)
+    offsets = np.zeros(nb_act + 1, dtype=np.int64)
+
+    n = 0
+    neg_start = max(iy_lim + 1, npix - iy_lim)
+    for pass_y in range(2):
+        y0 = 0 if pass_y == 0 else neg_start
+        y1 = (iy_lim + 1) if pass_y == 0 else npix
+        for iy in range(y0, y1):
+            ky = k1[iy]
+            for ix in range(ix_lim + 1):
+                kx = k1[ix]
+                ksx = j00 * kx + j01 * ky
+                ksy = j10 * kx + j11 * ky
+                k2 = ksx * ksx + ksy * ksy
+                b = int(round(math.sqrt(k2) * inv_dk))
+                if b > max_need_b:
+                    continue
+                circ = circle[b]
+                if circ < 4.0 and ix == 0 and iy > half:
+                    continue
+                if k2 == 0.0:
+                    cc2, ss2, cc6, ss6 = 1.0, 0.0, 1.0, 0.0
+                else:
+                    inv_k2 = 1.0 / k2
+                    cc2 = (ksx * ksx - ksy * ksy) * inv_k2
+                    ss2 = 2.0 * ksx * ksy * inv_k2
+                    cc6 = cc2 * (4.0 * cc2 * cc2 - 3.0)
+                    ss6 = ss2 * (3.0 - 4.0 * ss2 * ss2)
+                pt_iy[n] = iy
+                pt_ix[n] = ix
+                rings[n] = b
+                theta[n] = math.atan2(ksy, ksx) % circ
+                pt_c2[n], pt_s2[n], pt_c6[n], pt_s6[n] = cc2, ss2, cc6, ss6
+                offsets[b + 1] += 1
+                n += 1
+                if circ >= 4.0 and 0 < ix < half and iy != half:
+                    pt_iy[n] = 0 if iy == 0 else npix - iy
+                    pt_ix[n] = npix - ix
+                    rings[n] = b
+                    theta[n] = math.atan2(-ksy, -ksx) % circ
+                    pt_c2[n], pt_s2[n], pt_c6[n], pt_s6[n] = cc2, ss2, cc6, ss6
+                    offsets[b + 1] += 1
+                    n += 1
+
+    # On the Nyquist row (iy == half, ky = -pi), reflecting ix maps (kx, -pi)
+    # to (-kx, -pi) rather than (-kx, +pi), so its sky wavevector and ring
+    # differ from -(ksx, ksy) whenever the WCS is not axis-aligned.
+    if iy_lim == half:
+        ky = k1[half]
+        for ix in range(half + 1, npix):
+            kx = k1[ix]
+            ksx = j00 * kx + j01 * ky
+            ksy = j10 * kx + j11 * ky
+            k2 = ksx * ksx + ksy * ksy
+            b = int(round(math.sqrt(k2) * inv_dk))
+            if b > max_need_b:
+                continue
+            circ = circle[b]
+            if circ < 4.0:
+                continue
+            inv_k2 = 1.0 / k2
+            cc2 = (ksx * ksx - ksy * ksy) * inv_k2
+            ss2 = 2.0 * ksx * ksy * inv_k2
+            cc6 = cc2 * (4.0 * cc2 * cc2 - 3.0)
+            ss6 = ss2 * (3.0 - 4.0 * ss2 * ss2)
+            pt_iy[n] = half
+            pt_ix[n] = ix
+            rings[n] = b
+            theta[n] = math.atan2(ksy, ksx) % circ
+            pt_c2[n], pt_s2[n], pt_c6[n], pt_s6[n] = cc2, ss2, cc6, ss6
+            offsets[b + 1] += 1
             n += 1
-    rings = np.empty(n, dtype=np.int64)
-    for i in range(n):
-        rings[i] = ibin[points[i, 0], points[i, 1]]
-    weights = _ring_weights_nb(theta[:n], rings, circle)
 
-    means = np.zeros((5, nb), dtype=np.float64)
-    c2 = np.zeros((5, nb), dtype=np.float64)
-    s2 = np.zeros((5, nb), dtype=np.float64)
-    c6 = np.zeros((5, nb), dtype=np.float64)
-    s6 = np.zeros((5, nb), dtype=np.float64)
+    for b in range(nb_act):
+        offsets[b + 1] += offsets[b]
+    pos = offsets[:-1].copy()
+    members = np.empty(n, dtype=np.int32)
+    m_theta = np.empty(n, dtype=np.float64)
     for i in range(n):
-        iy, ix, b = points[i, 0], points[i, 1], rings[i]
-        _, cc2, ss2, cc6, ss6 = _polar_nb(j_inv_t, k1[iy], k1[ix])
-        for t in range(5):
-            p = weights[i] * (pts_h[t, iy, ix] if ix < nhalf else pts_h[t, -iy, npix - ix])
-            means[t, b] += p
-            c2[t, b] += cc2 * p
-            s2[t, b] += ss2 * p
-            c6[t, b] += cc6 * p
-            s6[t, b] += ss6 * p
+        b = rings[i]
+        p = pos[b]
+        members[p] = i
+        m_theta[p] = theta[i]
+        pos[b] = p + 1
 
-    cmean = np.zeros(nb, dtype=np.float64)
-    camp2 = np.zeros(nb, dtype=np.float64)
-    camp6 = np.zeros(nb, dtype=np.float64)
-    for b in range(nb):
-        mm = 0.0
-        a2 = 0.0
-        a6 = 0.0
+    means = np.zeros((5, nb_act + 1), dtype=np.float64)
+    c2 = np.zeros((5, nb_act + 1), dtype=np.float64)
+    s2 = np.zeros((5, nb_act + 1), dtype=np.float64)
+    c6 = np.zeros((5, nb_act + 1), dtype=np.float64)
+    s6 = np.zeros((5, nb_act + 1), dtype=np.float64)
+    for b in range(nb_act):
+        s0, s1 = offsets[b], offsets[b + 1]
+        m = s1 - s0
+        if m == 0:
+            continue
+        if m > 1:
+            _sort_ring_inplace(m_theta, members, s0, s1)
+        circ = circle[b]
+        inv_2circ = 0.5 / circ
+        before = m_theta[s1 - 1] - circ
+        for k in range(s0, s1):
+            after = m_theta[k + 1] if k + 1 < s1 else m_theta[s0] + circ
+            wi = (after - before) * inv_2circ
+            before = m_theta[k]
+            i = members[k]
+            iy, ix = pt_iy[i], pt_ix[i]
+            ry, rx = (iy, ix) if ix < nhalf else (0 if iy == 0 else npix - iy, npix - ix)
+            cc2, ss2, cc6, ss6 = pt_c2[i], pt_s2[i], pt_c6[i], pt_s6[i]
+            for t in range(5):
+                p = wi * pts_h[t, ry, rx]
+                means[t, b] += p
+                c2[t, b] += cc2 * p
+                s2[t, b] += ss2 * p
+                c6[t, b] += cc6 * p
+                s6[t, b] += ss6 * p
+
+    cmean = np.zeros(nb_act + 1, dtype=np.float64)
+    camp2 = np.zeros(nb_act + 1, dtype=np.float64)
+    camp6 = np.zeros(nb_act + 1, dtype=np.float64)
+    for b in range(nb_act):
+        mm = a2 = a6 = 0.0
         for t in range(5):
             if means[t, b] > mm:
                 mm = means[t, b]
@@ -430,22 +710,21 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4):
 
     # Build half-plane H_t directly with linear interpolation between rings
     hfilt_h = np.zeros((5, npix, nhalf), dtype=np.float64)
-    for t in range(5):
-        pt_max = 0.0
-        for iy in range(npix):
-            for ix in range(nhalf):
-                v = pts_rot_h[t, iy, ix]
-                if v > pt_max:
-                    pt_max = v
-        eps = ktol * pt_max
-
-        for iy in range(npix):
-            for ix in range(nhalf):
-                pt = pts_rot_h[t, iy, ix]
-                if pt <= 0.0:
+    for pass_y in range(2):
+        y0 = 0 if pass_y == 0 else neg_start
+        y1 = (iy_lim + 1) if pass_y == 0 else npix
+        for iy in range(y0, y1):
+            ky = k1[iy]
+            for ix in range(ix_lim + 1):
+                if (
+                    pts_rot_h[0, iy, ix] <= 0.0
+                    and pts_rot_h[1, iy, ix] <= 0.0
+                    and pts_rot_h[2, iy, ix] <= 0.0
+                    and pts_rot_h[3, iy, ix] <= 0.0
+                    and pts_rot_h[4, iy, ix] <= 0.0
+                ):
                     continue
-                taper = pt / (pt + eps)
-                km, cc2, ss2, cc6, ss6 = _polar_nb(j_inv_t, k1[iy], k1[ix])
+                km, cc2, ss2, cc6, ss6 = _polar_nb(j_inv_t, ky, k1[ix])
                 kf = km * inv_dk
                 b0 = int(kf)
                 if b0 >= nb - 1:
@@ -455,25 +734,30 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4):
                     frac_b = kf - b0
                 b1 = b0 + 1
                 omf = 1.0 - frac_b
-
-                dm = omf * (cmean[b0] - means[t, b0]) + frac_b * (cmean[b1] - means[t, b1])
-                c2k = omf * c2[t, b0] + frac_b * c2[t, b1]
-                s2k = omf * s2[t, b0] + frac_b * s2[t, b1]
+                cm_interp = omf * cmean[b0] + frac_b * cmean[b1]
                 a2k = omf * camp2[b0] + frac_b * camp2[b1]
-                c6k = omf * c6[t, b0] + frac_b * c6[t, b1]
-                s6k = omf * s6[t, b0] + frac_b * s6[t, b1]
                 a6k = omf * camp6[b0] + frac_b * camp6[b1]
-
-                padd = dm
-                padd += a2k - 2.0 * c2k * cc2 - 2.0 * s2k * ss2
-                padd += a6k - 2.0 * c6k * cc6 - 2.0 * s6k * ss6
-                if padd <= 0.0:
-                    hfilt_h[t, iy, ix] = 0.0
-                else:
-                    hraw = math.sqrt(padd / pt)
-                    if hraw > 1.0:
-                        hraw = 1.0
-                    hfilt_h[t, iy, ix] = hraw * taper
+                c2_2, s2_2, c6_2, s6_2 = 2.0 * cc2, 2.0 * ss2, 2.0 * cc6, 2.0 * ss6
+                for t in range(5):
+                    pt = pts_rot_h[t, iy, ix]
+                    if pt <= 0.0:
+                        continue
+                    taper = pt / (pt + eps_t[t])
+                    dm = cm_interp - (omf * means[t, b0] + frac_b * means[t, b1])
+                    c2k = omf * c2[t, b0] + frac_b * c2[t, b1]
+                    s2k = omf * s2[t, b0] + frac_b * s2[t, b1]
+                    c6k = omf * c6[t, b0] + frac_b * c6[t, b1]
+                    s6k = omf * s6[t, b0] + frac_b * s6[t, b1]
+                    padd = (
+                        dm
+                        + (a2k - c2k * c2_2 - s2k * s2_2)
+                        + (a6k - c6k * c6_2 - s6k * s6_2)
+                    )
+                    if padd > 0.0:
+                        hraw = math.sqrt(padd / pt)
+                        if hraw > 1.0:
+                            hraw = 1.0
+                        hfilt_h[t, iy, ix] = hraw * taper
 
     # Exact Parseval noise_var_factor on noshear (t=0)
     v_plain = 0.0
@@ -505,7 +789,12 @@ def _psf_sigma_nb(psf_img, jmat, maxiter, etol, ttol, dilation_max):
     [arcsec] before its dilation by ``1 + 2 step``, and whether they converged."""
     n = psf_img.shape[0]
     cen = (n - 1.0) / 2.0
-    area = abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
+    j00, j01, j10, j11 = jmat[0, 0], jmat[0, 1], jmat[1, 0], jmat[1, 1]
+    det_j = j00 * j11 - j01 * j10
+    area = abs(det_j)
+    if area <= 1e-200:
+        return 0.0, False
+
     irr = 2.0 * area
     icc = 2.0 * area
     irc = 0.0
@@ -515,92 +804,206 @@ def _psf_sigma_nb(psf_img, jmat, maxiter, etol, ttol, dilation_max):
     e2_old = 1e9
     T_old = 1e9
     ok = False
-    for _ in range(maxiter):
-        det = irr * icc - irc * irc
-        if det <= 1e-200:
-            break
-        idet = 1.0 / det
-        drr = irr * idet
-        drc = irc * idet
-        dcc = icc * idet
-        sv = 0.0
-        su = 0.0
-        sf = 0.0
+
+    if n <= 64:
+        # Pack nonzero pixels once so every iteration walks a compact flat list.
+        cnt = 0
+        for r in range(n):
+            for c in range(n):
+                if psf_img[r, c] != 0.0:
+                    cnt += 1
+        if cnt == 0:
+            return 0.0, False
+        p_u = np.empty(cnt, dtype=np.float64)
+        p_v = np.empty(cnt, dtype=np.float64)
+        p_val = np.empty(cnt, dtype=np.float64)
+        k = 0
         for r in range(n):
             dr = r - cen
+            ur, vr = j01 * dr, j11 * dr
             for c in range(n):
                 val = psf_img[r, c]
-                if val == 0.0:
-                    continue
-                dc = c - cen
-                u = jmat[0, 0] * dc + jmat[0, 1] * dr
-                v = jmat[1, 0] * dc + jmat[1, 1] * dr
+                if val != 0.0:
+                    dc = c - cen
+                    p_u[k] = j00 * dc + ur
+                    p_v[k] = j10 * dc + vr
+                    p_val[k] = val
+                    k += 1
+        for _ in range(maxiter):
+            det = irr * icc - irc * irc
+            if det <= 1e-200:
+                break
+            idet = 1.0 / det
+            drr = irr * idet
+            drc = irc * idet
+            dcc = icc * idet
+            drc2 = 2.0 * drc
+            sv = su = sf = 0.0
+            for i in range(cnt):
+                u = p_u[i]
+                v = p_v[i]
                 dv = v - v0
                 du = u - u0
-                chi2 = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
+                chi2 = dcc * dv * dv + drr * du * du - drc2 * dv * du
                 if 0.0 <= chi2 < 100.0:
-                    wd = math.exp(-0.5 * chi2) * val
+                    wd = math.exp(-0.5 * chi2) * p_val[i]
                     sv += wd * v
                     su += wd * u
                     sf += wd
-        if sf <= 0.0:
-            break
-        v0 = sv / sf
-        u0 = su / sf
+            if sf <= 0.0:
+                break
+            v0 = sv / sf
+            u0 = su / sf
 
-        s1 = 0.0
-        s2 = 0.0
-        sT = 0.0
-        sf = 0.0
-        for r in range(n):
-            dr = r - cen
-            for c in range(n):
-                val = psf_img[r, c]
-                if val == 0.0:
-                    continue
-                dc = c - cen
-                u = jmat[0, 0] * dc + jmat[0, 1] * dr
-                v = jmat[1, 0] * dc + jmat[1, 1] * dr
-                dv = v - v0
-                du = u - u0
-                chi2 = dcc * dv * dv + drr * du * du - 2.0 * drc * dv * du
+            s1 = s2 = sT = sf = 0.0
+            for i in range(cnt):
+                dv = p_v[i] - v0
+                du = p_u[i] - u0
+                chi2 = dcc * dv * dv + drr * du * du - drc2 * dv * du
                 if 0.0 <= chi2 < 100.0:
-                    wd = math.exp(-0.5 * chi2) * val
+                    wd = math.exp(-0.5 * chi2) * p_val[i]
                     s1 += wd * (du * du - dv * dv)
                     s2 += wd * (2.0 * dv * du)
                     sT += wd * (du * du + dv * dv)
                     sf += wd
-        if sf <= 0.0 or sT <= 0.0:
-            break
-        finv = 1.0 / sf
-        M1 = s1 * finv
-        M2 = s2 * finv
-        Tm = sT * finv
-        Irr = 0.5 * (Tm - M1)
-        Icc = 0.5 * (Tm + M1)
-        Irc = 0.5 * M2
-        e1 = (Icc - Irr) / Tm
-        e2 = 2.0 * Irc / Tm
-        if abs(e1 - e1_old) < etol and abs(e2 - e2_old) < etol and abs(Tm / T_old - 1.0) < ttol:
-            ok = True
-            break
-        detm = Irr * Icc - Irc * Irc
-        if detm <= 1e-200:
-            break
-        idetm = 1.0 / detm
-        Nrr = Icc * idetm - icc * idet
-        Ncc = Irr * idetm - irr * idet
-        Nrc = -Irc * idetm + irc * idet
-        detn = Nrr * Ncc - Nrc * Nrc
-        if detn <= 1e-200:
-            break
-        idetn = 1.0 / detn
-        irr = Ncc * idetn
-        icc = Nrr * idetn
-        irc = -Nrc * idetn
-        e1_old = e1
-        e2_old = e2
-        T_old = Tm
+            if sf <= 0.0 or sT <= 0.0:
+                break
+            finv = 1.0 / sf
+            M1 = s1 * finv
+            M2 = s2 * finv
+            Tm = sT * finv
+            Irr = 0.5 * (Tm - M1)
+            Icc = 0.5 * (Tm + M1)
+            Irc = 0.5 * M2
+            e1 = (Icc - Irr) / Tm
+            e2 = 2.0 * Irc / Tm
+            if abs(e1 - e1_old) < etol and abs(e2 - e2_old) < etol and abs(Tm / T_old - 1.0) < ttol:
+                ok = True
+                break
+            detm = Irr * Icc - Irc * Irc
+            if detm <= 1e-200:
+                break
+            idetm = 1.0 / detm
+            Nrr = Icc * idetm - icc * idet
+            Ncc = Irr * idetm - irr * idet
+            Nrc = -Irc * idetm + irc * idet
+            detn = Nrr * Ncc - Nrc * Nrc
+            if detn <= 1e-200:
+                break
+            idetn = 1.0 / detn
+            irr = Ncc * idetn
+            icc = Nrr * idetn
+            irc = -Nrc * idetn
+            e1_old = e1
+            e2_old = e2
+            T_old = Tm
+    else:
+        # Large stamps (patches): bound each iteration to the exact chi2 < 100 box.
+        inv_dj = 1.0 / det_j
+        ji00, ji01 = j11 * inv_dj, -j01 * inv_dj
+        ji10, ji11 = -j10 * inv_dj, j00 * inv_dj
+        c_reach = math.hypot(ji00, ji01)
+        r_reach = math.hypot(ji10, ji11)
+        for _ in range(maxiter):
+            det = irr * icc - irc * irc
+            if det <= 1e-200:
+                break
+            idet = 1.0 / det
+            drr = irr * idet
+            drc = irc * idet
+            dcc = icc * idet
+            drc2 = 2.0 * drc
+            lam_max = 0.5 * (irr + icc + math.hypot(irr - icc, 2.0 * irc))
+            rad_sky = math.sqrt(100.0 * lam_max) + 1e-9
+            c_cen = cen + ji00 * u0 + ji01 * v0
+            r_cen = cen + ji10 * u0 + ji11 * v0
+            r_lo = max(0, int(math.floor(r_cen - rad_sky * r_reach)))
+            r_hi = min(n, int(math.ceil(r_cen + rad_sky * r_reach)) + 1)
+            c_lo = max(0, int(math.floor(c_cen - rad_sky * c_reach)))
+            c_hi = min(n, int(math.ceil(c_cen + rad_sky * c_reach)) + 1)
+
+            sv = su = sf = 0.0
+            for r in range(r_lo, r_hi):
+                dr = r - cen
+                ur, vr = j01 * dr, j11 * dr
+                for c in range(c_lo, c_hi):
+                    val = psf_img[r, c]
+                    if val == 0.0:
+                        continue
+                    dc = c - cen
+                    u = j00 * dc + ur
+                    v = j10 * dc + vr
+                    dv = v - v0
+                    du = u - u0
+                    chi2 = dcc * dv * dv + drr * du * du - drc2 * dv * du
+                    if 0.0 <= chi2 < 100.0:
+                        wd = math.exp(-0.5 * chi2) * val
+                        sv += wd * v
+                        su += wd * u
+                        sf += wd
+            if sf <= 0.0:
+                break
+            v0 = sv / sf
+            u0 = su / sf
+
+            c_cen = cen + ji00 * u0 + ji01 * v0
+            r_cen = cen + ji10 * u0 + ji11 * v0
+            r_lo = max(0, int(math.floor(r_cen - rad_sky * r_reach)))
+            r_hi = min(n, int(math.ceil(r_cen + rad_sky * r_reach)) + 1)
+            c_lo = max(0, int(math.floor(c_cen - rad_sky * c_reach)))
+            c_hi = min(n, int(math.ceil(c_cen + rad_sky * c_reach)) + 1)
+
+            s1 = s2 = sT = sf = 0.0
+            for r in range(r_lo, r_hi):
+                dr = r - cen
+                ur, vr = j01 * dr, j11 * dr
+                for c in range(c_lo, c_hi):
+                    val = psf_img[r, c]
+                    if val == 0.0:
+                        continue
+                    dc = c - cen
+                    u = j00 * dc + ur
+                    v = j10 * dc + vr
+                    dv = v - v0
+                    du = u - u0
+                    chi2 = dcc * dv * dv + drr * du * du - drc2 * dv * du
+                    if 0.0 <= chi2 < 100.0:
+                        wd = math.exp(-0.5 * chi2) * val
+                        s1 += wd * (du * du - dv * dv)
+                        s2 += wd * (2.0 * dv * du)
+                        sT += wd * (du * du + dv * dv)
+                        sf += wd
+            if sf <= 0.0 or sT <= 0.0:
+                break
+            finv = 1.0 / sf
+            M1 = s1 * finv
+            M2 = s2 * finv
+            Tm = sT * finv
+            Irr = 0.5 * (Tm - M1)
+            Icc = 0.5 * (Tm + M1)
+            Irc = 0.5 * M2
+            e1 = (Icc - Irr) / Tm
+            e2 = 2.0 * Irc / Tm
+            if abs(e1 - e1_old) < etol and abs(e2 - e2_old) < etol and abs(Tm / T_old - 1.0) < ttol:
+                ok = True
+                break
+            detm = Irr * Icc - Irc * Irc
+            if detm <= 1e-200:
+                break
+            idetm = 1.0 / detm
+            Nrr = Icc * idetm - icc * idet
+            Ncc = Irr * idetm - irr * idet
+            Nrc = -Irc * idetm + irc * idet
+            detn = Nrr * Ncc - Nrc * Nrc
+            if detn <= 1e-200:
+                break
+            idetn = 1.0 / detn
+            irr = Ncc * idetn
+            icc = Nrr * idetn
+            irc = -Nrc * idetn
+            e1_old = e1
+            e2_old = e2
+            T_old = Tm
 
     if not ok or (irr + icc) <= 0.0:
         return 0.0, False
@@ -618,15 +1021,39 @@ def psf_sigma(psf_img, jmat):
     )
 
 
-def _pad_shifted(src: np.ndarray, pad: np.ndarray, dim: int, r: int):
-    """Write ``src`` shifted by ``(-r, -r)`` mod ``pad.shape`` in place."""
-    pad.fill(0.0)
+def _rfft2_shifted(src: np.ndarray, npad: int, dim: int, r: int, real, pad=None):
+    """``rfft2`` of ``src`` shifted by ``(-r, -r)`` mod ``npad``.
+
+    For small stamps (``dim <= 64``), skips the zero rows via separable
+    1D ``rfft`` + ``fft`` inside L2 cache; for large patches, runs a single
+    cache-tiled 2D ``rfft2`` on ``pad`` to keep the working set inside L3.
+    """
     tail = dim - r
+    if dim <= 64:
+        rows = np.zeros((dim, npad), dtype=real)
+        rows[:tail, :tail] = src[r:, r:]
+        rows[:tail, -r:] = src[r:, :r]
+        rows[tail:, :tail] = src[:r, r:]
+        rows[tail:, -r:] = src[:r, :r]
+        row_fft = sp_fft.rfft(rows, axis=-1)
+        full = np.zeros((npad, npad // 2 + 1), dtype=row_fft.dtype)
+        full[:tail, :] = row_fft[:tail, :]
+        full[-r:, :] = row_fft[tail:, :]
+        return sp_fft.fft(full, axis=-2)
+    pad.fill(0.0)
     pad[:tail, :tail] = src[r:, r:]
     pad[:tail, -r:] = src[r:, :r]
     pad[-r:, :tail] = src[:r, r:]
     pad[-r:, -r:] = src[:r, :r]
-    return pad
+    return sp_fft.rfft2(pad)
+
+
+def _cropped_irfft2(khs_gal, npix, lo, dim):
+    """Separable irfft2 returning only the ``[lo:lo+dim, lo:lo+dim]`` crop."""
+    y = sp_fft.ifft(khs_gal, n=npix, axis=-2)
+    return sp_fft.irfft(y[:, lo : lo + dim, :], n=npix, axis=-1)[
+        :, :, lo : lo + dim
+    ]
 
 
 def metacal_epoch(
@@ -668,40 +1095,45 @@ def metacal_epoch(
         sigma_target *= 1.0 + 2.0 * SHEAR_STEP
     psf_flux = float(psf.sum())
 
-    def table(stamp, flux):
-        """Cyclic-padded k-table of a stamp, and its GalSim maxk."""
-        half = sp_fft.rfft2(_pad_shifted(stamp, pad, dim, r))
-        return (_mirror_rfft_pad_nb(half, npad),
-                _maxk_scan_half_nb(half, flux, npad, LANCZOS15_KRANGE_PIX))
-
     # Patches serve the search only, so single precision is enough for them.
     real = np.float32 if dim > 64 else np.float64
-    pad = np.zeros((npad, npad), dtype=real)
-    t_psf, psf_maxk = table(psf, psf_flux)
-    t_img, img_maxk = table(image, float(image.sum()))
-    t_noi, noi_maxk = table(noise, float(noise.sum()))
+    cdtype = np.complex64 if dim > 64 else np.complex128
+    pad = np.zeros((npad, npad), dtype=real) if dim > 64 else None
+    h_psf = _rfft2_shifted(psf, npad, dim, r, real, pad)
+    t_psf = _mirror_rfft_pad_nb(h_psf, npad)
+    psf_maxk = _maxk_scan_half_nb(h_psf, psf_flux, npad, LANCZOS15_KRANGE_PIX)
+    h_img = _rfft2_shifted(image, npad, dim, r, real, pad)
+    t_img = _mirror_rfft_pad_nb(h_img, npad)
+    img_maxk = _maxk_scan_half_nb(
+        h_img, float(image.sum()), npad, LANCZOS15_KRANGE_PIX
+    )
+    h_noi = _rfft2_shifted(noise, npad, dim, r, real, pad)
+    t_noi = _mirror_rfft_pad_nb(h_noi, npad)
+    noi_maxk = _maxk_scan_half_nb(
+        h_noi, float(noise.sum()), npad, LANCZOS15_KRANGE_PIX
+    )
 
     dk_pad = 2.0 * math.pi / npad
     max_ix_d = min(int(math.ceil(LANCZOS15_KRANGE_PIX / dk_pad)), npad // 2)
+    j_inv_t = np.ascontiguousarray(np.linalg.inv(jmat).T)
+    j_t = np.ascontiguousarray(jmat.T)
     khs_gal, khs_noi, fN, pts_h, pts_rot_h = _build_nb(
-        t_img, t_noi, t_psf, npad, npix, k1_y, k1_x, ramp,
-        np.ascontiguousarray(np.linalg.inv(jmat).T), np.ascontiguousarray(jmat.T),
+        t_img.view(real), t_noi.view(real), t_psf.view(real),
+        npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
         _SHEAR_MATS, psf_flux, sigma_target,
         min(img_maxk, psf_maxk) ** 2, min(noi_maxk, psf_maxk) ** 2, psf_maxk ** 2,
         min((max_ix_d + 1) * dk_pad, psf_maxk) ** 2,
         frac, 2.0 * math.log(1.0e5) / (sigma_target * sigma_target),
-        (DECONV_FLOOR * psf_flux) ** 2, real,
+        (DECONV_FLOOR * psf_flux) ** 2, real, cdtype,
     )
 
     hfilt_h, nvf = _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix)
     _add_noise_nb(khs_gal, khs_noi, fN, hfilt_h)
-    ims = sp_fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[
-        :, lo : lo + dim, lo : lo + dim
-    ]
+    ims = _cropped_irfft2(khs_gal, npix, lo, dim)
     if noise_table:
         transfer = pts_h[0] + hfilt_h[0] ** 2 * pts_rot_h[0]
         return ims, sigma_target, float(nvf), filtered_noise(
-            transfer, k1_x, k1_y, np.linalg.inv(jmat).T, npix
+            transfer, k1_x, k1_y, j_inv_t, npix
         )
     return ims, sigma_target, float(nvf)
 
