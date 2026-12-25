@@ -39,8 +39,8 @@ class SceneBucket:
         Boolean mask ``nbr >= 0``, shape ``(N, K)``.
     free : numpy.ndarray
         Boolean mask of sources whose shape parameters vary during LM
-        (``True`` for every active source, anchored by ``PRIOR_SIG``),
-        shape ``(N, K)``.
+        (``True`` for active sources except faint knots shredded inside a
+        brighter galaxy's disk), shape ``(N, K)``.
     x0, y0 : numpy.ndarray
         Source positions in stamp pixel coordinates, shape ``(N, K)`` float32.
     corner : numpy.ndarray
@@ -49,6 +49,9 @@ class SceneBucket:
     dropped : numpy.ndarray
         True where more than ``kmax - 1`` neighbours fell in the stamp and
         fainter ones were dropped (``TRACTOR_FLAGS`` bit 2), shape ``(N,)``.
+    bin : int
+        Integer pixel binning factor (``1`` for native resolution, ``2`` for
+        ``2 x 2`` binned stamps of extended bright galaxies).
 
     """
 
@@ -62,6 +65,7 @@ class SceneBucket:
     y0: np.ndarray
     corner: np.ndarray
     dropped: np.ndarray
+    bin: int = 1
 
 
 def stamp_size(rmag: np.ndarray, re_pix: np.ndarray) -> np.ndarray:
@@ -89,6 +93,26 @@ def stamp_size(rmag: np.ndarray, re_pix: np.ndarray) -> np.ndarray:
     return size
 
 
+def bin_factor(
+    rmag: np.ndarray,
+    re_pix: np.ndarray,
+    fr_star: float = 2.0,
+) -> np.ndarray:
+    """Assign pixel binning factor (``2`` for bright extended galaxies, else ``1``).
+
+    Binning ``2 x 2`` into existing ``S = 64`` or ``S = 96`` stamps covers 128
+    or 192 native pixels (23.8 or 35.7 arcsec) without adding a new compiled
+    stamp size, while compact bright stars and faint galaxies stay at native
+    resolution.
+    """
+    rm = np.asarray(rmag, dtype=np.float64)
+    re = np.asarray(re_pix, dtype=np.float64)
+    extended_bright = (
+        ((rm < 19.0) & (re > 1.3 * fr_star)) | ((rm < 20.5) & (re > 7.0))
+    )
+    return np.where(extended_bright, 2, 1).astype(np.int32)
+
+
 def light_reach(rmag: np.ndarray, re_pix: np.ndarray) -> np.ndarray:
     """How far from its centre a source's light matters to its neighbours [pixels].
 
@@ -105,6 +129,7 @@ def plan_scenes(
     targets: np.ndarray | None = None,
     blend_id: np.ndarray | None = None,
     re_pix: np.ndarray | None = None,
+    bin_factors: np.ndarray | None = None,
     margin: float = 2.0,
     bright_mag: float = 19.0,
     bright_re_min: float = 6.0,
@@ -166,6 +191,11 @@ def plan_scenes(
     y_arr = np.asarray(y, dtype=np.float64)
     rm_arr = np.asarray(rmag, dtype=np.float64)
     s_arr = np.asarray(stamp_sizes, dtype=np.int32).copy()
+    b_arr = (
+        np.ones(len(x_arr), dtype=np.int32)
+        if bin_factors is None
+        else np.asarray(bin_factors, dtype=np.int32).copy()
+    )
     bid_arr = (
         None if blend_id is None else np.asarray(blend_id, dtype=np.int64)
     )
@@ -207,28 +237,29 @@ def plan_scenes(
     tree = cKDTree(np.c_[x_arr, y_arr])
     buckets: list[SceneBucket] = []
 
-    for s_val in np.unique(s_arr[tgt]):
-        s_int = int(s_val)
-        tt = tgt[s_arr[tgt] == s_int]
+    pairs = sorted({(int(s_arr[i]), int(b_arr[i])) for i in tgt})
+    for s_int, bin_int in pairs:
+        s_nat = s_int * bin_int
+        tt = tgt[(s_arr[tgt] == s_int) & (b_arr[tgt] == bin_int)]
         pts_tt = np.c_[x_arr[tt], y_arr[tt]]
-        # A source beyond S - 20 pixels from the stamp would come back on its
-        # other side: the FFT has 2 S pixels and the PSF reaches 20.
+        # A source beyond s_nat - 20 pixels from the stamp would come back on its
+        # other side: the FFT has 2 * s_nat native pixels and the PSF reaches 20.
         near = tree.query_ball_point(
             pts_tt,
-            r=s_int / 2.0 + s_int - 20.0,
+            r=s_nat / 2.0 + s_nat - 20.0,
             p=np.inf,
         )
         if re_pix is not None:
-            reach = np.clip(light_reach(rm_arr, re_arr), margin, s_int - 20.0)
+            reach = np.clip(light_reach(rm_arr, re_arr), margin, s_nat - 20.0)
             near = [
                 [j for j in cand if max(abs(x_arr[j] - px), abs(y_arr[j] - py))
-                 < s_int / 2.0 + reach[j]]
+                 < s_nat / 2.0 + reach[j]]
                 for cand, (px, py) in zip(near, pts_tt)
             ]
         if use_bright and bright_tree is not None:
             near_bright = bright_tree.query_ball_point(
                 pts_tt,
-                r=s_int / 2.0 + bright_margin,
+                r=s_nat / 2.0 + bright_margin,
                 p=np.inf,
             )
         else:
@@ -247,6 +278,14 @@ def plan_scenes(
                 if bj != t_idx:
                     cand_set.add(bj)
             nb = np.array(sorted(cand_set), dtype=np.int64)
+            if len(nb) > 0 and bin_int > 1:
+                # On wide binned cutouts of bright galaxies, distant background
+                # specks > 4 mag fainter (< 2.5% of the target's light) do not
+                # affect the bright model and would bloat K to 16.
+                keep_nb = rm_arr[nb] <= rm_arr[t_idx] + 4.0
+                if bid_arr is not None and bid_arr[t_idx] > 0:
+                    keep_nb |= bid_arr[nb] == bid_arr[t_idx]
+                nb = nb[keep_nb]
             if len(nb) > 0:
                 if bid_arr is not None and bid_arr[t_idx] > 0:
                     same_blend = bid_arr[nb] == bid_arr[t_idx]
@@ -265,8 +304,9 @@ def plan_scenes(
             [min(k for k in K_BUCKETS if k >= int(n_src)) for n_src in nk],
             dtype=np.int32,
         )
-        x_lo = np.round(x_arr[tt]).astype(np.int64) - s_int // 2
-        y_lo = np.round(y_arr[tt]).astype(np.int64) - s_int // 2
+        x_lo = np.round(x_arr[tt]).astype(np.int64) - s_nat // 2
+        y_lo = np.round(y_arr[tt]).astype(np.int64) - s_nat // 2
+        shift_pix = 0.5 * (bin_int - 1)
 
         for k_val in np.unique(kb):
             k_int = int(k_val)
@@ -276,13 +316,27 @@ def plan_scenes(
             nb = nbr[sel, :k_int]
             ok = nb >= 0
             safe_nb = np.maximum(nb, 0)
-            x0 = np.where(ok, x_arr[safe_nb] - xl[:, None], 0.0).astype(
-                np.float32
-            )
-            y0 = np.where(ok, y_arr[safe_nb] - yl[:, None], 0.0).astype(
-                np.float32
-            )
+            x0 = np.where(
+                ok, (x_arr[safe_nb] - xl[:, None] - shift_pix) / bin_int, 0.0
+            ).astype(np.float32)
+            y0 = np.where(
+                ok, (y_arr[safe_nb] - yl[:, None] - shift_pix) / bin_int, 0.0
+            ).astype(np.float32)
             free = ok.copy()
+            if re_pix is not None and k_int > 1:
+                # Faint knots shredded inside a brighter galaxy's disk keep
+                # their detection shape so they do not grow to steal the disk.
+                dist_nat = np.hypot(
+                    x_arr[safe_nb] - x_arr[nb[:, :1]],
+                    y_arr[safe_nb] - y_arr[nb[:, :1]],
+                )
+                shred = (
+                    ok
+                    & (np.arange(k_int)[None, :] > 0)
+                    & (dist_nat < 2.5 * re_arr[nb[:, :1]])
+                    & (rm_arr[safe_nb] > rm_arr[nb[:, :1]] + 1.5)
+                )
+                free &= ~shred
             buckets.append(
                 SceneBucket(
                     S=s_int,
@@ -295,6 +349,7 @@ def plan_scenes(
                     y0=y0,
                     corner=np.c_[xl, yl],
                     dropped=dropped[sel],
+                    bin=bin_int,
                 )
             )
     return buckets
@@ -305,11 +360,15 @@ def extract_chunk_stamps(
     ivar: np.ndarray,
     corner: np.ndarray,
     stamp_s: int,
+    bin_factor: int = 1,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Extract a batch of ``(N, B, S, S)`` stamps directly from unpadded tiles.
 
     Out-of-bounds pixels receive zero data and zero inverse variance without
-    ever allocating a padded copy of the full 10,000 x 10,000 tile stack.
+    ever allocating a padded copy of the full 10,000 x 10,000 tile stack. When
+    ``bin_factor > 1``, extracts ``(bin_factor * S)`` native pixels from
+    ``corner`` and sums ``bin_factor x bin_factor`` blocks (masking any block
+    that contains a masked native pixel).
 
     Parameters
     ----------
@@ -318,7 +377,9 @@ def extract_chunk_stamps(
     corner : numpy.ndarray
         Integer ``(x_lo, y_lo)`` lower-left coordinates, shape ``(N, 2)``.
     stamp_s : int
-        Stamp side in pixels.
+        Stamp side in binned pixels.
+    bin_factor : int, optional
+        Integer pixel binning factor (default ``1``).
 
     Returns
     -------
@@ -327,6 +388,21 @@ def extract_chunk_stamps(
         float32.
 
     """
+    m = int(bin_factor)
+    if m > 1:
+        d_nat, iv_nat = extract_chunk_stamps(img, ivar, corner, stamp_s * m, 1)
+        n_s, n_b = d_nat.shape[:2]
+        d4 = d_nat.reshape(n_s, n_b, stamp_s, m, stamp_s, m)
+        iv4 = iv_nat.reshape(n_s, n_b, stamp_s, m, stamp_s, m)
+        good = (iv4 > 0.0).all(axis=(3, 5))
+        d_bin = np.where(good, d4.sum(axis=(3, 5)), 0.0).astype(np.float32)
+        var_sum = np.where(
+            good, np.sum(1.0 / np.maximum(iv4, 1e-30), axis=(3, 5)), 1e30
+        )
+        iv_bin = np.where(
+            good, 1.0 / np.maximum(var_sum, 1e-30), 0.0
+        ).astype(np.float32)
+        return d_bin, iv_bin
     n_bands, height, width = img.shape
     n_scenes = len(corner)
     data = np.zeros((n_scenes, n_bands, stamp_s, stamp_s), dtype=np.float32)

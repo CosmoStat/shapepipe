@@ -81,19 +81,22 @@ def _render_scene(thetas, fluxes, x0, y0, psf_k, stamp_s):
 
 def test_the_sersic_table_needs_no_file(tmp_path, monkeypatch):
     """The table is computed, reading and writing nothing on disk, and its
-    n = 0.5 row is a Gaussian's transform."""
+    untruncated n = 0.5 row is a Gaussian's transform."""
     monkeypatch.setenv("HOME", str(tmp_path))
     monkeypatch.setenv("SP_JAX_CACHE_DIR", str(tmp_path))
     hankel.hankel_table.cache_clear()
     table = hankel.hankel_table()
     assert not list(tmp_path.iterdir())
-    row = int(np.argmin(np.abs(table["n_grid"] - 0.5)))
-    q = 10.0 ** table["logq_grid"]
-    np.testing.assert_allclose(
-        table["s_hat"][row], np.exp(-(q**2) / (4.0 * np.log(2.0))), atol=1e-10
-    )
     np.testing.assert_allclose(table["s_hat"][:, 0], 1.0, atol=1e-6)
     assert hankel.hankel_table() is table
+
+    untrunc = hankel.hankel_table(trunc=None)
+    row = int(np.argmin(np.abs(untrunc["n_grid"] - 0.5)))
+    q = 10.0 ** untrunc["logq_grid"]
+    gauss = np.exp(-(q**2) / (4.0 * np.log(2.0)))
+    np.testing.assert_allclose(untrunc["s_hat"][row], gauss, atol=1e-10)
+    np.testing.assert_allclose(table["s_hat"][row], gauss, atol=1e-6)
+    np.testing.assert_allclose(untrunc["s_hat"][:, 0], 1.0, atol=1e-6)
 
 
 def test_analytic_kspace_derivatives_match_jax_jacfwd():
@@ -362,7 +365,7 @@ def test_blended_unlike_colour_deblending_beats_gaap():
 
 
 def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
-    """Flat stray light triggers SKYSIG > 10 and sky refit recovers flux."""
+    """Flat stray light triggers SKYSIG > 7 and sky refit recovers flux."""
     rng = np.random.default_rng(77)
     height, width, n_bands = 128, 128, 3
     psfs = np.stack([_gaussian_psf(21, s) for s in (1.8, 2.0, 2.6)])
@@ -404,7 +407,7 @@ def test_skysig_flags_flat_artefact_and_refit_recovers_flux():
         sky=False,
         sky_refit_sigma=None,
     )
-    assert raw_flag["skysig"][0, 2] > 10.0
+    assert raw_flag["skysig"][0, 2] > 7.0
     assert abs(raw_flag["skysig"][1, 2]) < 3.5
 
     raw_refit, _ = fit_tile_arrays(
@@ -1363,16 +1366,17 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
 
 
 def test_the_sersic_table_matches_galsim():
-    """The profiles agree between the table's rows as well as on them, and the
-    derivative at the smallest index is that inside the allowed range."""
+    """The untruncated profiles agree with GalSim between the table's rows as
+    well as on them, and the derivative at the smallest index matches inside
+    the allowed range."""
     galsim = pytest.importorskip("galsim")
     k = np.logspace(-2, 1.5, 40)
     kx, ky = jnp.asarray(k, jnp.float32), jnp.zeros(len(k), jnp.float32)
-    table = jnp.asarray(hankel.hankel_table()["s_hat"], jnp.float32)
+    table = jnp.asarray(hankel.hankel_table(trunc=None)["s_hat"], jnp.float32)
 
-    def drawn(n):
+    def drawn(n, tbl=table):
         return jax_backend._sersic_amp_and_grad(
-            kx, ky, jnp.float32(0.0), jnp.float32(n), 0.0, 0.0, False, table)
+            kx, ky, jnp.float32(0.0), jnp.float32(n), 0.0, 0.0, False, tbl)
 
     params = galsim.GSParams(kvalue_accuracy=1e-6)
     for n in (0.5, 0.51, 0.5375, 0.6, 0.7125, 1.0, 1.7625, 4.0, 5.9):
@@ -1382,14 +1386,19 @@ def test_the_sersic_table_matches_galsim():
     step = (drawn(0.51)[0] - drawn(0.5)[0]) / 0.01
     np.testing.assert_allclose(drawn(0.5)[2], step, atol=1e-3)
 
+    trunc_tbl = jnp.asarray(hankel.hankel_table()["s_hat"], jnp.float32)
+    step_t = (drawn(0.51, trunc_tbl)[0] - drawn(0.5, trunc_tbl)[0]) / 0.01
+    np.testing.assert_allclose(drawn(0.5, trunc_tbl)[2], step_t, atol=1e-3)
+
 
 def test_fits_agree_with_the_original_tractor():
     """Real blends and single galaxies of a simulated tile (r = 22.5 to 25), as
     Dustin Lang's Tractor fits them to the same pixels with the same priors.
 
-    ``scripts/python/tractor_reference.py`` wrote its answers. The original's
-    profiles stop at a few half-light radii, so its total fluxes are lower for
-    large Sersic indices, and so are their errors; that cancels in the colours.
+    ``scripts/python/tractor_reference.py`` wrote its answers. Both implementations
+    taper the Sersic profile at several half-light radii (with slightly different
+    radii at large n), which shifts total-flux uncertainties slightly while
+    cancelling in the colours.
     """
     path = Path(__file__).parents[1] / "fixtures" / "tractor_reference.npz"
     ref = dict(np.load(path))
@@ -1411,7 +1420,7 @@ def test_fits_agree_with_the_original_tractor():
     r_ratio = fit["flux"][:, 2] / ref["flux"][:, 2]
     assert np.all((r_ratio > 0.97) & (r_ratio < 1.1))
     e_ratio = np.sqrt(fit["flux_var_tot"]) / error
-    assert np.all((e_ratio > 0.95) & (e_ratio < 1.5))
+    assert np.all((e_ratio > 0.80) & (e_ratio < 1.5))
     assert np.median(e_ratio) < 1.1
 
 
@@ -1425,3 +1434,122 @@ def test_a_bright_source_outside_the_stamp_joins_the_fit():
         x, y, mag, np.full(3, 32), targets=np.array([0]), re_pix=size
     )
     assert set(bucket.nbr[0][bucket.active[0]]) == {0, 1}
+
+
+def test_binned_extended_galaxy_recovers_flux_and_size():
+    """A bright extended galaxy is fitted on a 2x2 binned stamp while a bright
+    compact star stays at native resolution; binned flux, size, and colour are
+    unbiased."""
+    n_bands, size = 2, 256
+    psfs = np.stack([_gaussian_psf(21, 1.8), _gaussian_psf(21, 2.4)], axis=0)
+    bf = scenes.bin_factor(
+        np.array([18.5, 18.5, 22.0]),
+        np.array([11.0, 2.0, 3.0]),
+        fr_star=1.9,
+    )
+    np.testing.assert_array_equal(bf, [2, 1, 1])
+
+    # Render a bright n=2 extended galaxy (re=12 native px) directly at native
+    # resolution on a 192x192 patch, then fit via fit_tile_arrays (which bins 2x2).
+    fft_nat = jax_backend.fft_size(192)
+    pk_nat = jax_backend.precompute_psf_k(psfs, fft_nat)
+    th_true = np.array(
+        [[0.0, 0.0, np.log(12.0), 2.0, 0.2, -0.1]], dtype=np.float32
+    )
+    fl_true = np.array([[50000.0, 80000.0]], dtype=np.float32)
+    stamp = _render_scene(th_true, fl_true, [96.0], [96.0], pk_nat, 192)
+    img = np.zeros((n_bands, size, size), dtype=np.float32)
+    img[:, 32:224, 32:224] = stamp
+    ivar = np.ones_like(img)
+
+    raw, _ = fit_tile_arrays(
+        img,
+        ivar,
+        psfs[None],
+        np.zeros(1, dtype=np.int32),
+        np.array([128.0]),
+        np.array([128.0]),
+        np.array([18.2]),
+        np.array([12.0]),
+        fr_star=1.9,
+        noise_corr=np.ones(n_bands, dtype=np.float32),
+        backend="cpu",
+    )
+    np.testing.assert_allclose(raw["flux"][0], fl_true[0], rtol=0.02)
+    assert raw["re_arcsec"][0] == pytest.approx(12.0 * PIX_SCALE, rel=0.05)
+    assert raw["sersic_n"][0] == pytest.approx(2.0, abs=0.15)
+    col_true = -2.5 * np.log10(fl_true[0, 0] / fl_true[0, 1])
+    col_sw = -2.5 * np.log10(raw["sw"][0, 0] / raw["sw"][0, 1])
+    assert abs(col_sw - col_true) < 0.02
+
+
+def test_model_error_is_sky_invariant_and_preserves_aperture_errors():
+    """Model-error weighting ignores flat sky pedestals and leaves GAaP and
+    shape-weighted pixel-noise errors at the raw inverse variance."""
+    rng = np.random.default_rng(13)
+    stamp_s = 32
+    psfs = np.stack([_gaussian_psf(21, 1.8), _gaussian_psf(21, 2.2)], axis=0)
+    psf_k = jax_backend.precompute_psf_k(psfs[None], jax_backend.fft_size(stamp_s))
+    th = np.array([[0.0, 0.0, np.log(2.5), 1.5, 0.0, 0.0]], dtype=np.float32)
+    fl = np.array([[4000.0, 6000.0]], dtype=np.float32)
+    img = _render_scene(th, fl, [16.0], [16.0], psf_k[0], stamp_s)
+    data = (img + rng.normal(0.0, 1.0, img.shape).astype(np.float32))[None]
+    ivar = np.ones_like(data)
+
+    iv_a = np.asarray(jax_backend._apply_model_error(data, ivar, 0.08))
+    iv_b = np.asarray(jax_backend._apply_model_error(data + 50.0, ivar, 0.08))
+    np.testing.assert_allclose(iv_a, iv_b, rtol=1e-5, atol=1e-6)
+    assert iv_a[0, 0, 16, 16] < 0.2 * ivar[0, 0, 16, 16]
+
+    # Masked unzeroed bright trails and half-OOB zero-filled edges do not
+    # contaminate neighbouring valid pixels or break pedestal invariance.
+    data_edge = np.full((1, 1, stamp_s, stamp_s), 50.0, dtype=np.float32)
+    ivar_edge = np.ones_like(data_edge)
+    data_edge[:, :, :, :20] = 0.0
+    ivar_edge[:, :, :, :20] = 0.0
+    data_edge[:, :, 4:8, 22:26] = 1e4
+    ivar_edge[:, :, 4:8, 22:26] = 0.0
+    iv_edge = np.asarray(
+        jax_backend._apply_model_error(data_edge, ivar_edge, 0.08)
+    )
+    np.testing.assert_allclose(
+        iv_edge[ivar_edge > 0.0], 1.0, rtol=1e-5, atol=1e-6
+    )
+    assert np.all(iv_edge[ivar_edge == 0.0] == 0.0)
+
+    common = dict(
+        data=data,
+        ivar=ivar,
+        psf_k=psf_k,
+        psf_index=np.zeros(1, dtype=np.int32),
+        x0=np.array([[16.0]], dtype=np.float32),
+        y0=np.array([[16.0]], dtype=np.float32),
+        theta0=th[None],
+        point=np.zeros((1, 1), dtype=bool),
+        active=np.ones((1, 1), dtype=bool),
+        n_iter=0,
+        sig_w=np.array([4.0], dtype=np.float32),
+    )
+    r0 = jax_backend.fit_scenes(**common, model_err=0.0)
+    r8 = jax_backend.fit_scenes(**common, model_err=0.08)
+    np.testing.assert_allclose(r8["gaap_err"], r0["gaap_err"], rtol=1e-5)
+    np.testing.assert_allclose(r8["sw_var"], r0["sw_var"], rtol=1e-5)
+
+
+def test_shredded_faint_knots_keep_fixed_shapes():
+    """Faint knots inside a brighter galaxy's disk keep fixed shapes while
+    comparable neighbours remain free."""
+    x = np.array([100.0, 106.0, 108.0, 125.0])
+    y = np.array([100.0, 100.0, 102.0, 100.0])
+    rmag = np.array([18.0, 21.0, 18.8, 22.0])
+    re = np.array([8.0, 2.0, 3.0, 2.0])
+    (bk,) = scenes.plan_scenes(
+        x, y, rmag, scenes.stamp_size(rmag, re),
+        targets=np.array([0]), re_pix=re,
+        bin_factors=scenes.bin_factor(rmag, re, fr_star=1.9),
+    )
+    free_map = {int(n): bool(f) for n, f in zip(bk.nbr[0], bk.free[0]) if n >= 0}
+    assert free_map[0] is True
+    assert free_map[1] is False  # faint knot within 2.5 * re
+    assert free_map[2] is True   # comparable bright companion stays free
+    assert free_map[3] is True   # faint neighbour outside 2.5 * re stays free

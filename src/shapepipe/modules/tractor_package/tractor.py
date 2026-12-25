@@ -33,6 +33,7 @@ from .constants import (
     FLAG_NOT_CONVERGED,
     FLAG_NOT_FITTED,
     MAX_FRACMASKED,
+    MODEL_ERR_FRAC,
     NPSF,
     OBJECT_ID_OFFSET,
     PIX_SCALE,
@@ -177,8 +178,8 @@ def _start_worker(psf):
 
     threads.start_jax_on_cpu(1)
     _worker_psf_k = functools.cache(
-        lambda stamp_s: jax_backend.precompute_psf_k(
-            psf, jax_backend.fft_size(stamp_s)
+        lambda stamp_s, bin_factor=1: jax_backend.precompute_psf_k(
+            psf, jax_backend.fft_size(stamp_s), bin_factor=bin_factor
         )
     )
 
@@ -187,8 +188,10 @@ def _fit_in_worker(arguments):
     """Fit some scenes of one bucket in a worker."""
     from . import jax_backend
 
+    args = dict(arguments)
+    bin_factor = args.pop("bin_factor", 1)
     return jax_backend.fit_scenes(
-        psf_k=_worker_psf_k(arguments["data"].shape[-1]), **arguments
+        psf_k=_worker_psf_k(args["data"].shape[-1], bin_factor), **args
     )
 
 
@@ -212,6 +215,7 @@ def fit_tile_arrays(
     n_workers: int = 1,
     budget: float | None = None,
     sig_floor: float | None = None,
+    model_err: float = MODEL_ERR_FRAC,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
@@ -270,6 +274,7 @@ def fit_tile_arrays(
     fr_clean = np.clip(np.nan_to_num(flux_radius, nan=2.0), 0.5, 40.0)
     re0 = np.sqrt(np.maximum(fr_clean**2 - fr_star**2, 0.4**2))
     s_sizes = scenes.stamp_size(rm_clean, fr_clean)
+    b_factors = scenes.bin_factor(rm_clean, fr_clean, fr_star=fr_star)
 
     # Dynamic minimum PSF-matching floor across all loaded bands so
     # shape-weighted Fourier deconvolution stays strictly damped.
@@ -338,6 +343,7 @@ def fit_tile_arrays(
         targets=tgt,
         blend_id=blend_id,
         re_pix=fr_clean,
+        bin_factors=b_factors,
     )
     eng, eng_name, jax_dev = _select_backend(
         backend, cpu_threads=1 if n_workers > 1 else None
@@ -349,13 +355,16 @@ def fit_tile_arrays(
     if use_mp:
         eng_name = f"jax_cpu_mp{n_workers}"
 
-    theta0 = [scenes.start_params(bucket.nbr, re0) for bucket in buckets]
+    theta0 = [
+        scenes.start_params(bucket.nbr, re0 / bucket.bin)
+        for bucket in buckets
+    ]
     fitted = [theta.copy() for theta in theta0]
 
     @functools.cache
-    def psf_k(stamp_s):
+    def psf_k(stamp_s, bin_factor=1):
         with eng.jax.default_device(jax_dev):
-            return eng.precompute_psf_k(psf, eng.fft_size(stamp_s))
+            return eng.precompute_psf_k(psf, eng.fft_size(stamp_s), bin_factor)
 
     def _chunk(bucket):
         return eng.chunk_for(
@@ -366,11 +375,15 @@ def fit_tile_arrays(
     def _arguments(b, part, sky):
         bucket = buckets[b]
         idx = bucket.idx[part]
+        m = bucket.bin
         data, iv = scenes.extract_chunk_stamps(
-            img, ivar, bucket.corner[part], bucket.S
+            img, ivar, bucket.corner[part], bucket.S, bin_factor=m
         )
         sig_w = np.minimum(
-            np.sqrt((fr_clean[idx] / 1.1774) ** 2 + (0.7 / PIX_SCALE) ** 2),
+            np.sqrt(
+                (fr_clean[idx] / m / 1.1774) ** 2
+                + (0.7 / (PIX_SCALE * m)) ** 2
+            ),
             bucket.S / 6.0,
         )
         return dict(
@@ -388,7 +401,8 @@ def fit_tile_arrays(
             chunk=_chunk(bucket),
             sky=sky,
             sig_w=sig_w.astype(np.float32),
-            sig_floor=sw_sig_floor,
+            sig_floor=sw_sig_floor / m,
+            model_err=model_err,
         )
 
     def _fit(rows, sky, store):
@@ -408,11 +422,14 @@ def fit_tile_arrays(
         parts.sort(key=lambda p: -(buckets[p[0]].S ** 2) * buckets[p[0]].K)
 
         def _fit_part(p):
+            bucket = buckets[p[0]]
             arguments = _arguments(*p, sky)
             if use_mp:
-                return pool.submit(_fit_in_worker, arguments).result()
+                return pool.submit(
+                    _fit_in_worker, {**arguments, "bin_factor": bucket.bin}
+                ).result()
             return eng.fit_scenes(
-                psf_k=psf_k(buckets[p[0]].S), device=jax_dev, **arguments
+                psf_k=psf_k(bucket.S, bucket.bin), device=jax_dev, **arguments
             )
 
         # A thread for each part in flight: no more stamps are cut than that.
@@ -448,7 +465,7 @@ def fit_tile_arrays(
         out["npix"][idx] = res["npix"]
 
         th_t = res["theta"][:, 0]
-        out["re_arcsec"][idx] = np.exp(th_t[:, 2]) * PIX_SCALE
+        out["re_arcsec"][idx] = np.exp(th_t[:, 2]) * PIX_SCALE * bucket.bin
         out["sersic_n"][idx] = th_t[:, 3]
         out["g1"][idx] = th_t[:, 4]
         out["g2"][idx] = th_t[:, 5]
