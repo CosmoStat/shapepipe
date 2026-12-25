@@ -204,13 +204,16 @@ SIMS = {"input_type": "image_sims", "tractor": {"bands": "g,r"}, "frostz": {"bun
 
 
 @pytest.mark.parametrize("over, fitted", [
-    (R_ALONE, "rung2_nonaffine"),
+    (R_ALONE, "stack5"),
+    ({"tractor": {"bands": "r"}}, "stack5"),
     ({"tractor": {"bands": "g,r"}}, "stack5"),
+    ({**R_ALONE, "psfex_reg_prior": "stack5_shared_optics"}, "stack5_shared_optics"),
     (SIMS, "rung2_nonaffine"),
     ({**SIMS, "gaia_colour_cat": "/c.npz"}, "stack5"),
-    ({**R_ALONE, "psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
+    ({**SIMS, "gaia_colour_cat": "/c.npz", "tractor": {"bands": None}}, "rung2_nonaffine"),
+    ({**SIMS, "psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
 ])
-def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
+def test_a_colour_term_is_fitted_on_data_and_coloured_sims(over, fitted):
     cfg = load(**over)
     prior, why = run_config.fitted_psf_prior(cfg)
     assert prior == fitted
@@ -218,11 +221,12 @@ def test_a_colour_term_is_fitted_where_galaxies_have_colours(over, fitted):
 
 
 @pytest.mark.parametrize("over, name", [
-    (R_ALONE, None),
+    (R_ALONE, "gaia_dr3_unions.h5"),
+    ({"tractor": {"bands": "r"}}, "gaia_dr3_unions.h5"),
     ({"tractor": {"bands": "g,r"}}, "gaia_dr3_unions.h5"),
     ({"gaia_colour_cat": "none", "tractor": {"bands": "g,r"}}, "none"),
     ({"gaia_colour_cat": "/c.npz", "tractor": {"bands": "g,r"}}, "c.npz"),
-    ({"tractor": {"bands": "r"}}, None),
+    ({"psfex_reg_prior": "rung2_nonaffine"}, None),
 ])
 def test_stars_have_gaias_colours_where_the_psf_has_a_colour_term(over, name):
     colours = load(**over).get("gaia_colour_cat")

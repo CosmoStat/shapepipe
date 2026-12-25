@@ -324,7 +324,7 @@ def build_manifest(stage, run_dir, unit):
         if without.exists():
             manifest["exposures_without_psf"] = json.loads(without.read_text())
 
-        # Rows whose PSF is at the PSF model's reference colour, for want of
+        # Rows whose PSF used the r-magnitude fallback colour, for want of
         # a colour of their own.
         if os.environ.get("SP_CHROMATIC_PSF") == "True":
             import h5py

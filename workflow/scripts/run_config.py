@@ -194,30 +194,28 @@ def fitted_psf_prior(config):
     """The `psfex_reg_prior` the exposures are fitted with, and why it is not
     the one the config names ("" when it is).
 
-    A colour term corrects each star's PSF to one colour and each galaxy's from
-    it. Where galaxies have no colours, correcting the stars alone would leave
-    the galaxies' PSF at a colour that is not theirs, so the same model is
-    fitted without the term. A simulation says that its stars have colours by
-    naming them (`gaia_colour_cat`).
+    On data, PSF stars carry Gaia colours whatever bands are measured; galaxies
+    with two or more bands take their own frostz colour, and galaxies without
+    one take the five-band shear-sample mean at their r magnitude. A simulation
+    keeps the colour term only when it supplies both star colours
+    (`gaia_colour_cat`) and galaxy photo-z (`tractor.bands`, `frostz.bundle`).
 
     @sc [decision:star_selection_psf.psf_chromaticity]
     """
     prior = config["psfex_reg_prior"]
     if prior not in COLOUR_PSF_PRIORS:
         return prior, ""
-    if (config.get("input_type", "data") == "image_sims"
-            and (config.get("gaia_colour_cat") or "none") == "none"):
-        why = "the simulated stars have no colours (gaia_colour_cat)"
-    elif not photoz_bundle(config):
-        why = "galaxies have no colours without photo-z (tractor.bands, frostz.bundle)"
-    else:
-        bands = band_choices(config)[0].split(",")
-        if len(bands) < 2:
+    if config.get("input_type", "data") == "image_sims":
+        if (config.get("gaia_colour_cat") or "none") == "none":
             return PIXEL_PSF_PRIORS[prior], (
-                "photo-z needs at least 2 bands for galaxy colours "
-                f"(tractor.bands has {len(bands)}: {','.join(bands)})")
-        return prior, ""
-    return PIXEL_PSF_PRIORS[prior], why
+                "the simulated stars have no colours (gaia_colour_cat)"
+            )
+        if not photoz_bundle(config):
+            return PIXEL_PSF_PRIORS[prior], (
+                "galaxies have no colours without photo-z "
+                "(tractor.bands, frostz.bundle)"
+            )
+    return prior, ""
 
 
 def listed(defaults):

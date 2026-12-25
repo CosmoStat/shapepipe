@@ -80,50 +80,55 @@ def test_photometry_runs_eight_processes(plan, photometry, colours):
     (None, "rung2_nonaffine"),
     ("stack5_shared_optics", "jax_nonaffine_shared_optics"),
 ])
-@pytest.mark.parametrize("mode, use_phot, why", [
-    ("data", False, "galaxies have no colours"),
-    ("image_sims", False, "galaxies have no colours"),
-    ("image_sims", True, "the simulated stars have no colours"),
+@pytest.mark.parametrize("use_phot, why", [
+    (False, "galaxies have no colours"),
+    (True, "the simulated stars have no colours"),
 ])
-def test_without_galaxy_colours_the_psf_has_no_colour_term(
-        plan, photometry, colours, prior, fitted, mode, use_phot, why):
-    """On r alone, whatever colour files are named, and on simulations that name no
-    star colours: stars corrected to a colour the galaxies do not have would shift
-    the galaxies' PSF."""
+def test_simulations_without_star_or_galaxy_colours_drop_the_psf_colour_term(
+        plan, photometry, colours, prior, fitted, use_phot, why):
+    """Simulations that omit either star colours or galaxy photo-z fit the PSF
+    without a colour term."""
     extra = photometry if use_phot else {}
     if use_phot:
         colours = "none"
     exports, jobs, log = plan(
-        mode, gaia_colour_cat=colours, **extra,
+        "image_sims", gaia_colour_cat=colours, **extra,
         **({"psfex_reg_prior": prior} if prior else {}))
     psf = exports["exp_psf"]
     assert psf["SP_PSFEX_REG_PRIOR"] == fitted
-    for rule in ("exp_psf", "tile_vignets", "tile_make_cat"):
+    for rule in ("exp_psf", "tile_vignets", "tile_ngmix", "tile_make_cat"):
         assert not {"SP_GAIA_COLOUR_CAT", "SP_CHROMATIC_PSF"} & exports[rule].keys()
     assert "SP_FROSTZ_SED" not in exports["tile_vignets"]
     assert "final_cat_colour.param" not in jobs["final_cat_merge"].shellcmd
     assert f"as {fitted}: " in log and why in log
 
 
-def test_one_photometry_band_drops_the_psf_colour_term(plan, photometry, colours):
-    """With photo-z on but r alone measured, no galaxy gets a colour, so the PSF drops its colour term instead of correcting stars alone."""
-    exports, jobs, log = plan(
-        tractor={**photometry["tractor"], "bands": "r"},
-        frostz=photometry["frostz"],
-        gaia_colour_cat=colours,
+@pytest.mark.parametrize("bands", [None, "r"])
+def test_r_alone_on_data_keeps_the_psf_colour_term(plan, photometry, colours, bands):
+    """On data with r alone (with or without Tractor), stars still have Gaia
+    colours and galaxies take the r-magnitude fallback, so the PSF keeps its
+    colour term and writes PSF_COLOUR_OWN."""
+    extra = (
+        {"tractor": {**photometry["tractor"], "bands": "r"}, "frostz": photometry["frostz"]}
+        if bands == "r"
+        else {"tractor": {"bands": None}}
     )
-    assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "rung2_nonaffine"
-    assert "SP_GAIA_COLOUR_CAT" not in exports["exp_psf"]
-    assert "SP_FROSTZ_SED" not in exports["tile_vignets"]
-    assert "final_cat_colour.param" not in jobs["final_cat_merge"].shellcmd
-    assert "photo-z needs at least 2 bands" in log
+    exports, jobs, log = plan(gaia_colour_cat=colours, **extra)
+    assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
+    assert exports["exp_psf"]["SP_GAIA_COLOUR_CAT"] == colours
+    for rule in ("tile_vignets", "tile_ngmix", "tile_make_cat"):
+        assert exports[rule]["SP_CHROMATIC_PSF"] == "True"
+    assert ("SP_FROSTZ_SED" in exports["tile_vignets"]) is (bands == "r")
+    assert "final_cat_colour.param" in jobs["final_cat_merge"].shellcmd
+    assert "colour" not in log
 
 
-def test_named_star_colours_without_photoz_warn_on_data(
+def test_named_star_colours_ignored_warn_when_colour_term_dropped(
         tmp_path, resolve_dag, monkeypatch, colours):
-    """Naming gaia_colour_cat on a data run whose colour term is dropped logs a warning saying the file is ignored and star residuals
-    carry no colour correction."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    """Naming gaia_colour_cat on a simulation whose colour term is dropped logs a
+    warning saying the file is ignored and star residuals carry no colour
+    correction."""
+    campaign = Campaign(tmp_path / "campaign", "image_sims", "psfex")
     campaign.config["gaia_colour_cat"] = colours
     campaign.write_config()
     warnings = []

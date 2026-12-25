@@ -6,6 +6,8 @@ Module runner for ``make_cat``.
 
 """
 
+import numpy as np
+
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.module_decorator import module_runner
 
@@ -123,9 +125,14 @@ def make_cat_runner(
         )
 
     # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
-    # own colour (1), the table's B_LN and V_DCR, or the reference colour (0).
+    # own colour (1), the table's B_LN and V_DCR, or the r-magnitude fallback (0).
     if config.getexpandedboolean(module_config_sec, "CHROMATIC_PSF", fallback=False):
-        final_cat["PSF_COLOUR_OWN"] = final_cat["CHROM_VALID"].astype("int8")
+        if "CHROM_VALID" in final_cat:
+            final_cat["PSF_COLOUR_OWN"] = final_cat["CHROM_VALID"].astype("int8")
+        else:
+            final_cat["PSF_COLOUR_OWN"] = np.zeros(
+                len(final_cat["NUMBER"]), dtype="int8"
+            )
 
     make_cat.write_final_cat(
         make_cat.get_output_name(run_dirs["output"], file_number_string),

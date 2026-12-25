@@ -1,3 +1,3 @@
 # Written by make_cat when the PSF model has a colour term: 1 where the object's PSF was
-# evaluated at its own colour, frostz's, 0 where at the PSF model's reference colour.
+# evaluated at its own colour, frostz's, 0 where at the r-magnitude shear-sample mean fallback.
 PSF_COLOUR_OWN

@@ -760,8 +760,13 @@ def true_psf_path(exp_name, ccd):
     return paths[0]
 
 
-def load_tile_sed(data, tile, frostz_sed, w_log):
+def load_tile_sed(data, tile, frostz_sed, w_log, *, chromatic=False):
     """The colour of every tile object, for a PSF model with a colour term.
+
+    Objects with a valid frostz colour keep their own ``B_LN`` and ``V_DCR``;
+    objects without one (and every object on a chromatic run without a
+    ``frostz_sed`` file) take the five-band shear-sample mean at their r-band
+    ``MAG_AUTO``.
 
     Parameters
     ----------
@@ -769,23 +774,61 @@ def load_tile_sed(data, tile, frostz_sed, w_log):
         The tile catalogue's rows.
     tile : str
         Tile number.
-    frostz_sed : str
-        The tile's ``frostz_sed`` file; empty for a model without a colour term.
+    frostz_sed : str or None
+        The tile's ``frostz_sed`` file; empty when photo-z did not run or the
+        PSF model has no colour term.
     w_log : logging.Logger
+    chromatic : bool, optional
+        When ``True`` and ``frostz_sed`` is empty, return the r-magnitude
+        fallback colours for every object instead of ``None``.
 
     Returns
     -------
     dict of numpy.ndarray or None
-        ``b_ln``, ``v_dcr_45`` and ``valid`` per row; ``None`` without a file.
+        ``b_ln``, ``v_dcr_45`` and ``valid`` per row; ``None`` for a PSF model
+        without a colour term.
     """
-    if not frostz_sed:
+    if not frostz_sed and not chromatic:
         return None
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        galaxy_fallback_spectral_moments,
+    )
+
+    names = data if isinstance(data, dict) else data.dtype.names
+    mag_r = data["MAG_AUTO"] if (names is not None and "MAG_AUTO" in names) else None
+    n_obj = len(data["NUMBER"]) if isinstance(data, dict) else len(data)
+
+    if not frostz_sed:
+        fb_b, fb_v = galaxy_fallback_spectral_moments(mag_r, n=n_obj)
+        w_log.info(
+            f"chromatic PSF fallback colour for tile {tile}: "
+            f"0/{n_obj} own, {n_obj} from r-magnitude table"
+        )
+        return dict(
+            b_ln=fb_b,
+            v_dcr_45=fb_v,
+            valid=np.ones(n_obj, dtype=bool),
+        )
+
     from shapepipe.modules.frostz_package.frostz import load_frostz_sed
 
     sed = load_frostz_sed(frostz_sed, data, tile)
+    own = (
+        np.asarray(sed["valid"], dtype=bool)
+        & np.isfinite(sed["b_ln"])
+        & np.isfinite(sed["v_dcr_45"])
+    )
+    n_own = int(own.sum())
+    if n_own < n_obj:
+        fb_b, fb_v = galaxy_fallback_spectral_moments(mag_r, n=n_obj)
+        sed = dict(
+            b_ln=np.where(own, sed["b_ln"], fb_b),
+            v_dcr_45=np.where(own, sed["v_dcr_45"], fb_v),
+            valid=np.ones(n_obj, dtype=bool),
+        )
     w_log.info(
         f"frostz chromatic SED for tile {tile}: "
-        f"valid={int(sed['valid'].sum())}/{len(data)}"
+        f"own={n_own}/{n_obj}, fallback={n_obj - n_own}"
     )
     return sed
 
@@ -999,6 +1042,7 @@ class PSFExInterpolator(object):
         frostz_sed=None,
         gaia_cat=None,
         galaxies_held_out=False,
+        chromatic_psf=False,
     ):
 
         # Path to PSFEx output file
@@ -1030,6 +1074,7 @@ class PSFExInterpolator(object):
         self._frostz_sed = frostz_sed or None
         self._gaia_cat = gaia_cat or None
         self._galaxies_held_out = galaxies_held_out
+        self._chromatic_psf = bool(chromatic_psf)
 
         # Logging
         self._w_log = w_log
@@ -1755,7 +1800,11 @@ class PSFExInterpolator(object):
         ]
 
         tile_sed = load_tile_sed(
-            cat.get_data(), self._img_number, self._frostz_sed, self._w_log
+            cat.get_data(),
+            self._img_number,
+            self._frostz_sed,
+            self._w_log,
+            chromatic=self._chromatic_psf,
         )
 
         from concurrent.futures import ProcessPoolExecutor, ThreadPoolExecutor

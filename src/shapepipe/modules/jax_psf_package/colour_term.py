@@ -103,6 +103,25 @@ _FAINT_VDCR_MAG_KNOTS = np.array([19.75, 20.25, 20.75, 21.25, 21.75, 22.25], dty
 _FAINT_VDCR_VALUES = np.array([0.004761, 0.004753, 0.004748, 0.004741, 0.004737, 0.004735], dtype=np.float64)
 FAINT_STAR_MAG_VDCR = np.interp(FAINT_STAR_MAG_KNOTS, _FAINT_VDCR_MAG_KNOTS, _FAINT_VDCR_VALUES)
 
+# Mean UNIONS shear-sample r-band spectral moments on LAM_REF_NM=644.20 nm,
+# measured on 240 five-band tiles (4.87M shear galaxies, inverse-variance
+# weighted) as a function of SExtractor MAG_AUTO. Used for galaxies without
+# their own frostz colour, including r-alone tiles.
+MEAN_GALAXY_BLN_644: float = 0.004386
+MEAN_GALAXY_VDCR: float = 0.0047894
+GALAXY_MAG_KNOTS = np.array(
+    [19.2632, 20.5745, 21.5671, 22.2669, 22.7677, 23.2667, 23.7618, 24.2508, 24.7199, 25.1690],
+    dtype=np.float64,
+)
+GALAXY_MAG_BLN = np.array(
+    [0.003524, 0.002369, 0.000999, 0.000867, 0.001678, 0.003129, 0.004685, 0.005903, 0.006691, 0.007187],
+    dtype=np.float64,
+)
+GALAXY_MAG_VDCR = np.array(
+    [0.0047626, 0.0046939, 0.0046592, 0.0046875, 0.0047295, 0.0047734, 0.0048078, 0.0048304, 0.0048452, 0.0048552],
+    dtype=np.float64,
+)
+
 
 @dataclass(frozen=True)
 class MegacamChromaticTensor:
@@ -192,6 +211,36 @@ def gaia_star_spectral_moments(
             valid = valid | faint
 
     return b_ln, v_dcr, valid
+
+
+def galaxy_fallback_spectral_moments(
+    mag_r: Optional[np.ndarray],
+    n: Optional[int] = None,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean five-band shear-sample ``(b_ln, v_dcr_45)`` at each galaxy's r magnitude.
+
+    Interpolates ``(GALAXY_MAG_KNOTS, GALAXY_MAG_BLN, GALAXY_MAG_VDCR)`` linearly
+    in ``mag_r`` with flat clamping beyond the end knots. Non-finite or unphysical
+    magnitudes (such as SExtractor's ``99.0`` sentinel), or ``mag_r is None``,
+    receive ``(MEAN_GALAXY_BLN_644, MEAN_GALAXY_VDCR)``.
+    """
+    if mag_r is None:
+        if n is None:
+            raise ValueError("n is required when mag_r is None")
+        return (
+            np.full(int(n), MEAN_GALAXY_BLN_644, dtype=np.float64),
+            np.full(int(n), MEAN_GALAXY_VDCR, dtype=np.float64),
+        )
+    mr = np.asarray(mag_r, dtype=np.float64)
+    ok = np.isfinite(mr) & (mr > 0.0) & (mr < 50.0)
+    safe = np.where(ok, mr, GALAXY_MAG_KNOTS[0])
+    b_ln = np.where(
+        ok, np.interp(safe, GALAXY_MAG_KNOTS, GALAXY_MAG_BLN), MEAN_GALAXY_BLN_644
+    )
+    v_dcr = np.where(
+        ok, np.interp(safe, GALAXY_MAG_KNOTS, GALAXY_MAG_VDCR), MEAN_GALAXY_VDCR
+    )
+    return b_ln, v_dcr
 
 
 def _read_gaia_table(

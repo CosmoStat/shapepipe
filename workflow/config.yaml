@@ -243,10 +243,12 @@ gaia_binary_cat:
 # 40 CCDs' stars together, without PSFEx, by JAX on a GPU where the job has one, or the CPU.
 # Assumes a smooth focal-plane PSF with MegaCam's 180-degree top-CCD rotation:
 # - stack5, the default: pixel PSF plus a colour term, the response of the
-#   telescope and the atmosphere to an object's colour. Stars take their colours
-#   from gaia_colour_cat, galaxies from photo-z (frostz). Without
-#   galaxy colours (no photometry, or simulated images) the term is left out,
-#   which is rung2_nonaffine, and the log says so.
+#   telescope and the atmosphere to an object's colour. On data, stars take
+#   their colours from gaia_colour_cat whatever bands are measured; galaxies
+#   take their own frostz colour where measured and the five-band shear-sample
+#   mean at their r magnitude otherwise. On simulated images without star
+#   colours or galaxy photo-z the term is left out, which is rung2_nonaffine,
+#   and the log says so.
 # - rung2_nonaffine: the same pixel PSF without a colour term.
 # - stack5_shared_optics, and jax_nonaffine_shared_optics without a colour term:
 #   the same with a prior on the optics learned from UNIONS exposures, a stiffer

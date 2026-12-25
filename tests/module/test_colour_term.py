@@ -14,15 +14,22 @@ from astropy.wcs import WCS
 from sqlitedict import SqliteDict
 
 from shapepipe.modules.jax_psf_package.colour_term import (
+    GALAXY_MAG_BLN,
+    GALAXY_MAG_KNOTS,
+    GALAXY_MAG_VDCR,
+    MEAN_GALAXY_BLN_644,
+    MEAN_GALAXY_VDCR,
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
     MEGACAM_CALIBRATED,
     evaluate_chromatic_3_from_header,
     focal_plane_arcmin,
+    galaxy_fallback_spectral_moments,
 )
 from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     PSFExInterpolator,
+    load_tile_sed,
     native_psf_stamps,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
@@ -183,7 +190,7 @@ def test_interpsfex_applies_chromatic_shift_on_top_and_bottom_ccds(tmp_path, ccd
 TILE_RA, TILE_DEC = np.array([144.0, 144.1]), np.array([60.0, 60.0])
 
 
-def _tile_psf(tmp_path, frostz_sed):
+def _tile_psf(tmp_path, frostz_sed, *, mag_auto=(22.0, 22.0, 24.5), chromatic_psf=False):
     """The multi-epoch PSF of three objects on two exposures of tile 144.300,
     the second without a PSF model; returns the tile's catalogue and its PSFs."""
     good, declined = "2236653", "2236654"
@@ -211,8 +218,15 @@ def _tile_psf(tmp_path, frostz_sed):
         for k, e in enumerate((good, declined))
     ]
     objects = np.array(
-        list(zip(number, np.full(3, 2), ra, dec)),
-        dtype=[("NUMBER", "i8"), ("N_EPOCH", "i4"), ("XWIN_WORLD", "f8"), ("YWIN_WORLD", "f8")])
+        list(zip(number, np.full(3, 2), ra, dec, mag_auto)),
+        dtype=[
+            ("NUMBER", "i8"),
+            ("N_EPOCH", "i4"),
+            ("XWIN_WORLD", "f8"),
+            ("YWIN_WORLD", "f8"),
+            ("MAG_AUTO", "f4"),
+        ],
+    )
     cat = tmp_path / "sexcat-144-300.fits"
     fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU(name="LDAC_IMHEAD"),
                   fits.BinTableHDU(objects, name="LDAC_OBJECTS"), *epochs]).writeto(
@@ -220,21 +234,24 @@ def _tile_psf(tmp_path, frostz_sed):
     PSFExInterpolator(
         None, str(cat), str(tmp_path), "-144-300", logging.getLogger("test_colour_term"),
         pos_params=["XWIN_WORLD", "YWIN_WORLD"], get_shapes=True, star_thresh=22,
-        chi2_thresh=2, frostz_sed=str(frostz_sed),
+        chi2_thresh=2, frostz_sed=str(frostz_sed) if frostz_sed else None,
+        chromatic_psf=chromatic_psf,
     ).process_me([str(d) for d in dirs], "star_split_ratio_90", str(headers))
     return cat, tmp_path / "galaxy_psf-144-300.sqlite"
 
 
 def test_the_catalogue_says_which_psfs_were_evaluated_at_the_objects_colour(tmp_path):
-    """An object without a colour takes the PSF at the model's reference colour, which
-    an object of that colour takes too."""
+    """An object without a colour takes the five-band shear-sample mean at its r
+    magnitude, matching an object whose own colour equals that fallback, while
+    PSF_COLOUR_OWN records 0 and B_LN stays NaN."""
+    fb_b, fb_v = galaxy_fallback_spectral_moments(np.array([24.5]))
     sed = tmp_path / "frostz_sed-144-300.parquet"
     pq.write_table(pa.table({
         "OBJECT_ID": [1_144_300_000_001 + i for i in range(3)],
-        "B_LN": [MEAN_STAR_BLN_644 + 0.02, MEAN_STAR_BLN_644, np.nan],
-        "V_DCR": [MEAN_STAR_VDCR, MEAN_STAR_VDCR, np.nan],
+        "B_LN": [MEAN_STAR_BLN_644 + 0.02, float(fb_b[0]), np.nan],
+        "V_DCR": [MEAN_STAR_VDCR, float(fb_v[0]), np.nan],
         "CHROM_VALID": [True, True, False]}), sed)
-    cat, store = _tile_psf(tmp_path, sed)
+    cat, store = _tile_psf(tmp_path, sed, mag_auto=(22.0, 24.5, 24.5))
     with SqliteDict(str(store)) as db:
         assert [list(db[k]) for k in ("1", "2", "3")] == [["2236653-22"]] * 3
         size = [db[k]["2236653-22"]["SHAPES"]["HSM_T_PSF"] for k in ("1", "2", "3")]
@@ -250,7 +267,70 @@ def test_the_catalogue_says_which_psfs_were_evaluated_at_the_objects_colour(tmp_
     with h5py.File(tmp_path / "final_cat-144-300.hdf5") as final:
         assert final["PSF_COLOUR_OWN"][()].tolist() == [1, 1, 0]
         np.testing.assert_allclose(
-            final["B_LN"][()], [MEAN_STAR_BLN_644 + 0.02, MEAN_STAR_BLN_644, np.nan])
+            final["B_LN"][()], [MEAN_STAR_BLN_644 + 0.02, float(fb_b[0]), np.nan])
+
+
+def test_galaxy_mag_fallback_and_r_alone_chromatic_psf(tmp_path):
+    """r-magnitude fallback clamps at the table ends, falls back to the overall
+    mean on sentinel/NaN magnitudes, leaves own-colour rows bit-exact, and works
+    for chromatic r-alone runs without frostz_sed."""
+    mags = np.array([15.0, 22.2669, 24.7199, 28.0, 99.0, np.nan])
+    b, v = galaxy_fallback_spectral_moments(mags)
+    assert b[0] == GALAXY_MAG_BLN[0] and b[3] == GALAXY_MAG_BLN[-1]
+    assert b[1] == pytest.approx(GALAXY_MAG_BLN[3], rel=1e-6)
+    assert b[2] > b[1] + 0.005  # faint galaxies are much bluer than r ~ 22.3
+    assert b[4] == MEAN_GALAXY_BLN_644 and b[5] == MEAN_GALAXY_BLN_644
+    assert v[4] == MEAN_GALAXY_VDCR and v[5] == MEAN_GALAXY_VDCR
+    b_none, v_none = galaxy_fallback_spectral_moments(None, n=4)
+    np.testing.assert_array_equal(b_none, MEAN_GALAXY_BLN_644)
+    np.testing.assert_array_equal(v_none, MEAN_GALAXY_VDCR)
+
+    # load_tile_sed: None when non-chromatic without frostz_sed; mag fallback when chromatic
+    cat = np.array(
+        [(1, 22.2669), (2, 24.7199), (3, 99.0)],
+        dtype=[("NUMBER", "i8"), ("MAG_AUTO", "f4")],
+    )
+    log = logging.getLogger("test_colour_term")
+    assert load_tile_sed(cat, "-144-300", None, log, chromatic=False) is None
+    fb_only = load_tile_sed(cat, "-144-300", None, log, chromatic=True)
+    assert fb_only["valid"].all()
+    np.testing.assert_allclose(
+        fb_only["b_ln"], [GALAXY_MAG_BLN[3], GALAXY_MAG_BLN[8], MEAN_GALAXY_BLN_644], atol=1e-6
+    )
+
+    # Own-colour rows are preserved bit-for-bit when mixed with fallback rows
+    sed_path = tmp_path / "frostz_sed-144-300.parquet"
+    own_b = np.array([0.008123, np.nan, -0.004321], dtype=np.float32)
+    own_v = np.array([0.00491, np.nan, 0.00462], dtype=np.float32)
+    pq.write_table(pa.table({
+        "OBJECT_ID": [1_144_300_000_001 + i for i in range(3)],
+        "B_LN": own_b,
+        "V_DCR": own_v,
+        "CHROM_VALID": [True, False, True],
+    }), sed_path)
+    mixed = load_tile_sed(cat, "-144-300", str(sed_path), log, chromatic=True)
+    assert mixed["valid"].all()
+    assert mixed["b_ln"][0] == np.float64(own_b[0])
+    assert mixed["b_ln"][2] == np.float64(own_b[2])
+    assert mixed["v_dcr_45"][0] == np.float64(own_v[0])
+    assert mixed["v_dcr_45"][2] == np.float64(own_v[2])
+    assert mixed["b_ln"][1] == pytest.approx(GALAXY_MAG_BLN[8], abs=1e-6)
+
+    # Chromatic r-alone run without frostz_sed writes PSF_COLOUR_OWN = 0 everywhere
+    cat_path, store = _tile_psf(tmp_path / "ralone", None, mag_auto=(22.3, 24.7, 99.0), chromatic_psf=True)
+    with SqliteDict(str(store)) as db:
+        sizes = [db[k]["2236653-22"]["SHAPES"]["HSM_T_PSF"] for k in ("1", "2", "3")]
+    assert sizes[1] > sizes[0]  # faint r=24.7 fallback is bluer -> larger PSF than r=22.3
+    ngmix = tmp_path / "ralone" / "ngmix-144-300.fits"
+    _write_ngmix_cat(ngmix, [1, 2, 3])
+    config = CustomParser()
+    config.read_dict({"MAKE_CAT_RUNNER": {
+        "SHAPE_MEASUREMENT_TYPE": "ngmix", "SAVE_PSF_DATA": "True", "N_EPOCH_SLOTS": "3",
+        "CHROMATIC_PSF": "True"}})
+    make_cat_runner([str(cat_path), str(store), str(ngmix)], {"output": str(tmp_path / "ralone")},
+                    "-144-300", config, "MAKE_CAT_RUNNER", log)
+    with h5py.File(tmp_path / "ralone" / "final_cat-144-300.hdf5") as final:
+        assert final["PSF_COLOUR_OWN"][()].tolist() == [0, 0, 0]
 
 
 def test_chromatic_guardrails_reject_silent_noop(tmp_path):

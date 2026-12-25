@@ -46,6 +46,9 @@ def psfex_interp_runner(
         if config.has_option(module_config_sec, "FROSTZ_SED")
         else ""
     ) or None
+    chromatic_psf = config.getexpandedboolean(
+        module_config_sec, "CHROMATIC_PSF", fallback=False
+    )
     gaia_cat = (
         config.getexpanded(module_config_sec, "GAIA_COLOUR_CAT").strip()
         if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
@@ -125,6 +128,7 @@ def psfex_interp_runner(
             stamp_phase,
             frostz_sed=frostz_sed,
             galaxies_held_out=galaxies_held_out,
+            chromatic_psf=chromatic_psf,
         )
 
         # Process inputs multi-epoch

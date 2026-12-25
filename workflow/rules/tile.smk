@@ -174,7 +174,9 @@ def _exposure_reader_env(tile):
     if PSF_GALAXIES_HELD_OUT:
         env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
     if CHROMATIC_PSF:
-        env["SP_FROSTZ_SED"] = frostz_sed(tile)
+        env["SP_CHROMATIC_PSF"] = "True"
+        if FROSTZ_PHOTOZ:
+            env["SP_FROSTZ_SED"] = frostz_sed(tile)
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     return env

@@ -83,8 +83,13 @@ def open_exposures(
     if given:
         return exposures, None
     sed = load_tile_sed(
-        fits.getdata(cat_path, 2), tile,
-        config.getexpanded(section, "FROSTZ_SED").strip(), w_log,
+        fits.getdata(cat_path, 2),
+        tile,
+        config.getexpanded(section, "FROSTZ_SED").strip(),
+        w_log,
+        chromatic=config.getexpandedboolean(
+            section, "CHROMATIC_PSF", fallback=False
+        ),
     )
     return exposures, sed
 

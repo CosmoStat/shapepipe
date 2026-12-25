@@ -204,7 +204,7 @@ if PSFEX_REG_PRIOR not in run_config.PIXEL_PSF_PRIORS:
 if _no_colour_term and PSF_MODEL == "psfex":
     note(f"psfex_reg_prior: {config['psfex_reg_prior']} is fitted without its "
          f"colour term, as {PSFEX_REG_PRIOR}: {_no_colour_term}.")
-    if INPUT_TYPE == "data" and (config.get("gaia_colour_cat") or "none") != "none":
+    if (config.get("gaia_colour_cat") or "none") != "none":
         note(f"gaia_colour_cat={config['gaia_colour_cat']!r} is ignored because the PSF "
              "colour term was dropped; star residuals carry no colour correction.",
              "warning")
@@ -212,8 +212,9 @@ if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
     note("the fitted PSF assumes a smooth focal-plane PSF and MegaCam's "
          "180-degree top-CCD rotation, which SKiLLS images do not have.")
 # Whether the PSF model has a colour term, so that exp_psf reads its stars'
-# colours, and tile_vignets and tile_ngmix evaluate it at each galaxy's own. A model without one
-# refuses colours, so it is given none.
+# colours, and tile_vignets and tile_ngmix evaluate it at each galaxy's own
+# colour (or the r-magnitude shear-sample mean where a galaxy lacks one). A
+# model without one refuses colours, so it is given none.
 CHROMATIC_PSF = (PSF_MODEL == "psfex"
                  and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
 
