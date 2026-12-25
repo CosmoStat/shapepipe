@@ -157,6 +157,7 @@ HSC_Z_COLUMNS = [
     "g1_psf_reconv_z",
     "g2_psf_reconv_z",
     "T_psf_reconv_z",
+    "n_z",
 ]
 
 
@@ -427,7 +428,7 @@ class Postage_stamp:
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
-        self.z = None
+        self.z = []
         self.z_psf = None
         self.z_failure = None
 
@@ -480,18 +481,24 @@ class Postage_stamp:
 
 
 class HscZBand:
-    """The tile's WISHES HSC z coadd, a second band in the ngmix fit.
+    """The tile's WISHES HSC z images, a second band in the ngmix fit.
 
     Cuts z stamps at sky positions near one chunk: image, inverse-variance and
-    mask planes, with the native LSST ``CoaddPsf`` rendered at the position's
-    sub-pixel phase and aligned by the tile's galaxy-calibrated astrometric
-    offset.
+    mask planes, with the PSF rendered at the position's sub-pixel phase and
+    aligned by the tile's galaxy-calibrated astrometric offset. A position has
+    one stamp of the coadd with its native LSST ``CoaddPsf``, or, given
+    ``visits_dir``, one of each single visit in the coadd
+    (:class:`shapepipe.utilities.hsc.HscVisits`).
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
 
-    def __init__(self, path, cat_path, ra, dec):
-        from shapepipe.utilities.hsc import HscCoadd, galaxy_astrometric_offset
+    def __init__(self, path, cat_path, ra, dec, visits_dir=None):
+        from shapepipe.utilities.hsc import (
+            HscCoadd,
+            HscVisits,
+            galaxy_astrometric_offset,
+        )
 
         cat = file_io.FITSCatalogue(cat_path, SEx_catalogue=True, memmap=True)
         cat.open()
@@ -508,11 +515,22 @@ class HscZBand:
 
         self._coadd = HscCoadd(path)
         self.offset = galaxy_astrometric_offset(self._coadd, *galaxies)
+        if visits_dir is not None:
+            self.visits = HscVisits(self._coadd.psf, visits_dir, ra, dec)
+            return
+        self.visits = None
         self._coadd.crop(ra, dec, PATCH_SIZE // 2)
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
 
     def stamps(self, ra, dec, noise=None):
-        """Yield a z stamp dict per position, or ``None`` where unusable."""
+        """Yield each position's list of z stamp dicts, empty where unusable."""
+        if self.visits is not None:
+            from shapepipe.utilities.hsc import apply_astrometric_offset
+
+            yield from self.visits.stamps(
+                *apply_astrometric_offset(ra, dec, self.offset), STAMP_SIZE, noise
+            )
+            return
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
         )
@@ -523,11 +541,11 @@ class HscZBand:
             weight = b.weight[k]
             defect = (weight <= 0) | (b.flag[k] != 0)
             if not b.valid[k] or defect.mean() > EPOCH_MASKED_FRACTION_CUT:
-                yield None
+                yield []
                 continue
             sky = ~defect & ~detected[k]
             w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
-            yield dict(
+            yield [dict(
                 gal=b.image[k].astype(np.float64),
                 weight=np.where(defect, 0.0, w_sky),
                 flag=defect.astype(np.int32),
@@ -537,9 +555,9 @@ class HscZBand:
                 )),
                 offset=b.offsets[k],
                 psf_offset=b.offsets[k],
-                unit_noise=None if noise is None else noise(*b.int_pos[k]),
+                unit_noise=None if noise is None else noise("z", *b.int_pos[k]),
                 psf_wrong=rejected[k],
-            )
+            )]
 
 
 class ExposureWCSLog(dict):
@@ -573,6 +591,7 @@ class Ngmix:
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
     _hsc_z_path = None
+    _hsc_z_visits_dir = None
 
     def __init__(
         self,
@@ -588,6 +607,7 @@ class Ngmix:
         weight_source=WEIGHT_SOURCE,
         backend=NGMIX_BACKEND,
         hsc_z_path=None,
+        hsc_z_visits_dir=None,
     ):
         if weight_source not in WEIGHT_SOURCES:
             raise ValueError(
@@ -612,6 +632,7 @@ class Ngmix:
         self._weight_source = weight_source
         self._backend = resolve_ngmix_backend(backend)
         self._hsc_z_path = hsc_z_path
+        self._hsc_z_visits_dir = hsc_z_visits_dir
 
         self._w_log.info(
             "Per-object RNG seeded from sky position (ngmix#796): results are"
@@ -698,7 +719,8 @@ class Ngmix:
                     out["flux_err_z"].append(flux_err_z)
                     out["hsc_z"].append(fit.get("hsc_z", 0))
                     out["s2n_r"].append(fit.get("s2n_r", fit.get("s2n", np.nan)))
-                    for key in HSC_Z_COLUMNS[4:]:
+                    out["n_z"].append(fit.get("n_z", 0))
+                    for key in HSC_Z_COLUMNS[4:-1]:
                         out[key].append(row[key])
 
         return output_dict
@@ -902,7 +924,10 @@ class Ngmix:
             )
             return None
         try:
-            hsc_z = HscZBand(self._hsc_z_path, self._tile_cat_path, ra, dec)
+            hsc_z = HscZBand(
+                self._hsc_z_path, self._tile_cat_path, ra, dec,
+                visits_dir=self._hsc_z_visits_dir,
+            )
         except TooFewMatches as err:
             self._w_log.info(
                 f"HSC z band: {self._hsc_z_path} can't be aligned: {err}"
@@ -915,6 +940,11 @@ class Ngmix:
             + f" {hsc_z.offset.ddec_arcsec * 1e3:+.1f}) mas from"
             + f" {hsc_z.offset.n_matched} galaxies"
         )
+        if hsc_z.visits is not None:
+            self._w_log.info(
+                f"HSC z band: {len(hsc_z.visits.ccds)} CCDs of single visits;"
+                + f" not in {self._hsc_z_visits_dir}: {hsc_z.visits.missing}"
+            )
         return hsc_z
 
     def _patch_jobs(self, tile_cat, backend, tally):
@@ -993,9 +1023,11 @@ class Ngmix:
             else:
                 sed = None
             fitted = self._exposures.stamps(ra_s, dec_s, STAMP_SIZE, sed=sed)
-            z_stamps = repeat(None) if hsc_z is None else hsc_z.stamps(
+            z_stamps = repeat([]) if hsc_z is None else hsc_z.stamps(
                 ra_s, dec_s,
-                noise=lambda r, c: self._exposures.noise_at("z", r, c, STAMP_SIZE),
+                noise=lambda name, r, c: self._exposures.noise_at(
+                    name, r, c, STAMP_SIZE
+                ),
             )
             for idx_group, stamp, z, i_tile, ra0, dec0 in zip(
                 groups, fitted, z_stamps, nearest, ra_s, dec_s
@@ -1359,7 +1391,7 @@ def named_epochs(rows, stamp):
 
 def _reset_job_without_z(job, err):
     """Clear a failed z stamp and rebuild the object's r-only prior and RNG."""
-    job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
+    job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = [], None, err
     job.stamp.epoch_failures.clear()
     prior, rng = object_prior(job.stamp)
     return job._replace(prior=prior, rng=rng)
@@ -1395,7 +1427,7 @@ class NumbaBackend:
                 weight_source=self._weight_source,
             )
         except Exception as err:
-            if job.stamp.z is None:
+            if not job.stamp.z:
                 return err
             return self._fit(_reset_job_without_z(job, err))
 
@@ -1504,20 +1536,17 @@ class JaxBackend(NumbaBackend):
             except Exception as err:
                 out[k] = err
                 continue
-            z_obs = None
-            if job.stamp.z is not None:
-                try:
-                    z_obs = z_observation(
-                        job.stamp, job.rng,
-                        defect_weighting=self._defect_weighting,
-                    )
-                except Exception as err:
-                    job.stamp.z = None
-                    job.stamp.z_psf = None
-                    job.stamp.z_failure = err
-            all_obs = list(obs) + ([z_obs] if z_obs is not None else [])
+            try:
+                z_obs = z_observations(
+                    job.stamp, job.rng,
+                    defect_weighting=self._defect_weighting,
+                )
+            except Exception as err:
+                z_obs = job.stamp.z = []
+                job.stamp.z_psf = None
+                job.stamp.z_failure = err
             idx.append(k)
-            objs.append(obs_arrays(all_obs, joint=z_obs is not None))
+            objs.append(obs_arrays([*obs, *z_obs], n_z=len(z_obs)))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
             z_obs_list.append(z_obs)
         if not idx:
@@ -1528,7 +1557,7 @@ class JaxBackend(NumbaBackend):
                 [jobs[k] for k in idx], objs, cen_sigmas, z_obs_list
             )
             for k, r in zip(idx, results):
-                if isinstance(r, Exception) and jobs[k].stamp.z is not None:
+                if isinstance(r, Exception) and jobs[k].stamp.z:
                     retry_items.append((k, r))
                 else:
                     out[k] = r
@@ -1543,7 +1572,7 @@ class JaxBackend(NumbaBackend):
                         jobs[k].stamp, reconv_fits, orig_fits
                     )
                 except Exception as err:
-                    if jobs[k].stamp.z is not None:
+                    if jobs[k].stamp.z:
                         retry_items.append((k, err))
                     else:
                         out[k] = err
@@ -1582,20 +1611,13 @@ class JaxBackend(NumbaBackend):
             wts, sigma = m["weights"][:n_e], m["sigma"][:n_e]
             epochs = pid.stamp_epochs(o["jac"], o["offset"], (n, n))
             r_names = fitted_epochs(job.stamp)
-            z_bmask = pid.defect_masks([z_obs])[0] if z_obs is not None else None
-            z_sigma = sigma[-1] if z_obs is not None else None
-            z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
-            z_psf_offset = o["psf_offset"][-1] if z_obs is not None else None
             for row in job.rows:
-                joint, n_use, masks, origins = pid.prepare_row_for_stamp(
-                    row, epochs, r_names, (n, n),
-                    z_bmask, z_sigma, z_psf_wrong,
-                    z_psf_offset=z_psf_offset,
+                n_z, use, masks, origins = pid.prepare_row_for_stamp(
+                    row, epochs, r_names, (n, n), z_obs, sigma, o["psf_offset"],
                 )
                 rows.append(row_arrays(
-                    m["images"][row["type"], :n_use], wts[:n_use] * ~masks,
-                    o["jac"][:n_use], origins - c, sigma[:n_use] ** 2,
-                    joint=joint,
+                    m["images"][row["type"], use], wts[use] * ~masks,
+                    o["jac"][use], origins - c, sigma[use] ** 2, n_z=n_z,
                 ))
                 row_cs.append(cen_sigmas[k])
                 owners.append((k, row["type"], row))
@@ -1672,31 +1694,33 @@ def build_observations(
     return gal_obs_list
 
 
-def z_observation(stamp, rng, defect_weighting=DEFECT_WEIGHTING):
-    """Build the observation of ``stamp.z`` after the r epochs, or ``None``.
+def z_observations(stamp, rng, defect_weighting=DEFECT_WEIGHTING):
+    """Build the observations of ``stamp.z``, which follow the r epochs.
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
-    if stamp.z is None:
-        return None
-    z = dict(stamp.z)
-    psf_wrong = z.pop("psf_wrong")
-    obs = make_ngmix_observation(
-        rng=rng, defect_weighting=defect_weighting,
-        weight_source="exposure_weight", **z,
-    )
-    obs.update_meta_data({"psf_wrong": psf_wrong})
-    return obs
+    out = []
+    for z in stamp.z:
+        z = dict(z)
+        psf_wrong = z.pop("psf_wrong")
+        obs = make_ngmix_observation(
+            rng=rng, defect_weighting=defect_weighting,
+            weight_source="exposure_weight", **z,
+        )
+        obs.update_meta_data({"psf_wrong": psf_wrong})
+        out.append(obs)
+    return out
 
 
 def split_z_psf(stamp, reconv_fits, orig_fits):
     """Average r-epoch PSF fits and store z-band PSF fits on ``stamp.z_psf``."""
-    if stamp.z is not None:
+    if stamp.z:
+        n_r = len(orig_fits) - len(stamp.z)
         stamp.z_psf = {
-            "reconv": _average_psf_fits(reconv_fits[-1:]),
-            "orig": _average_psf_fits(orig_fits[-1:]),
+            "reconv": _average_psf_fits(reconv_fits[n_r:]),
+            "orig": _average_psf_fits(orig_fits[n_r:]),
         }
-        reconv_fits, orig_fits = reconv_fits[:-1], orig_fits[:-1]
+        reconv_fits, orig_fits = reconv_fits[:n_r], orig_fits[:n_r]
     return _average_psf_fits(reconv_fits), _average_psf_fits(orig_fits)
 
 
@@ -1714,7 +1738,7 @@ def do_per_image_metacal(
         stamp, rng, defect_weighting=defect_weighting,
         weight_source=weight_source,
     )
-    z_obs = z_observation(stamp, rng, defect_weighting=defect_weighting)
+    z_obs = z_observations(stamp, rng, defect_weighting=defect_weighting)
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
         gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs
     )
@@ -1736,7 +1760,7 @@ def do_ngmix_metacal(
         stamp, rng, defect_weighting=defect_weighting,
         weight_source=weight_source,
     )
-    z_obs = z_observation(stamp, rng, defect_weighting=defect_weighting)
+    z_obs = z_observations(stamp, rng, defect_weighting=defect_weighting)
     resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
         gal_obs_list, prior, z_obs
     )

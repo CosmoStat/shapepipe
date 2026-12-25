@@ -9,6 +9,13 @@ NGMIX_HSC_Z_2M
 NGMIX_HSC_Z_2P
 NGMIX_HSC_Z_NOSHEAR
 
+# number of z images in the fit: 1 for the coadd, or the single visits
+NGMIX_N_Z_1M
+NGMIX_N_Z_1P
+NGMIX_N_Z_2M
+NGMIX_N_Z_2P
+NGMIX_N_Z_NOSHEAR
+
 # matched-filter S/N of the r epochs alone (NGMIX_SNR_<TYPE> counts both bands)
 NGMIX_SNR_R_1M
 NGMIX_SNR_R_1P

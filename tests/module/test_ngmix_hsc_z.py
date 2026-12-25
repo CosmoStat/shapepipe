@@ -58,7 +58,7 @@ def _fit(stamp):
 
 def test_joint_fit_has_two_fluxes_and_the_z_psf():
     stamp, z = _stamp_and_z()
-    stamp.z = z
+    stamp.z = [z]
     res, psf, _ = _fit(stamp)
     for t in sp_ngmix.METACAL_TYPES:
         assert res[t]["flags"] == 0
@@ -83,7 +83,7 @@ def test_z_raises_the_signal_to_noise():
     stamp, z = _stamp_and_z()
     s2n_r = _fit(stamp)[0]["noshear"]["s2n"]
     stamp, z = _stamp_and_z()
-    stamp.z = z
+    stamp.z = [z]
     s2n_rz = _fit(stamp)[0]["noshear"]["s2n"]
     assert s2n_rz > 1.1 * s2n_r
 
@@ -102,13 +102,13 @@ def test_failed_joint_fit_is_the_r_only_fit(backend):
         pytest.importorskip("jax")
     stamp, z = _stamp_and_z()
     z["offset"] = None
-    stamp.z = z
+    stamp.z = [z]
     be = sp_ngmix.make_backend(backend, weight_source="exposure_weight")
     prior, rng = sp_ngmix.object_prior(stamp)
     job = sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)
     res, psf, orig = be.fit([job])[0]
     assert isinstance(stamp.z_failure, ValueError)
-    assert stamp.z is None and stamp.z_psf is None
+    assert stamp.z == [] and stamp.z_psf is None
 
     r_stamp, _ = _stamp_and_z()
     prior, rng = sp_ngmix.object_prior(r_stamp)
@@ -136,12 +136,12 @@ def test_failed_z_psf_falls_back_to_r_only(backend):
 
     stamp, z = _stamp_and_z()
     z["psf"] = np.zeros_like(z["psf"])
-    stamp.z = z
+    stamp.z = [z]
     be = sp_ngmix.make_backend(backend, weight_source="exposure_weight")
     prior, rng = sp_ngmix.object_prior(stamp)
     res, psf, orig = be.fit([sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)])[0]
     assert isinstance(stamp.z_failure, BootPSFFailure)
-    assert stamp.z is None and stamp.z_psf is None
+    assert stamp.z == [] and stamp.z_psf is None
 
     r_stamp, _ = _stamp_and_z()
     prior, rng = sp_ngmix.object_prior(r_stamp)
@@ -265,7 +265,7 @@ def test_z_changes_no_decision_and_joins_every_row(backend):
     stamp, z = _scene(RED_PAIR)
     r_rows = _rows(stamp, backend)
     stamp, z = _scene(RED_PAIR)
-    stamp.z = z
+    stamp.z = [z]
     rz_rows = _rows(stamp, backend)
     assert stamp.z_failure is None and stamp.z_psf["orig"]["n_epoch"] == 1
     for t in sp_ngmix.METACAL_TYPES:
@@ -291,7 +291,7 @@ def test_z_fluxes_shapes_and_centres_are_the_galaxies():
     stamp, z = _scene(bright)
     r_rows = _rows(stamp)["noshear"]
     stamp, z = _scene(bright)
-    stamp.z = z
+    stamp.z = [z]
     rows = _rows(stamp)["noshear"]
     colour = {}
     for row, r_row in zip(rows, r_rows):
@@ -316,7 +316,7 @@ def test_a_z_defect_hides_only_the_rows_under_it(backend):
     row, col = int(round(row)), int(round(col))
     z["flag"][row - 1 : row + 2, col - 1 : col + 2] = 1
     z["weight"][row - 1 : row + 2, col - 1 : col + 2] = 0
-    stamp.z = z
+    stamp.z = [z]
     for t, rows in _rows(stamp, backend).items():
         for a, b in zip(rows, r_rows[t]):
             hidden = a["det_u"] < 0
@@ -339,7 +339,7 @@ def test_a_rejected_visit_takes_z_from_the_rows_on_it(backend):
     epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
     row, col = np.round(epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])).astype(int)
     z["psf_wrong"][row, col] = True
-    stamp.z = z
+    stamp.z = [z]
     for t, rows in _rows(stamp, backend).items():
         for a, b in zip(rows, r_rows[t]):
             assert a["hsc_z"] == int(a["det_u"] > 0), (t, a["det_u"])
@@ -365,7 +365,7 @@ def test_row_takes_z_accounts_for_z_psf_offset(backend):
     centre_gal = [(0.0, 0.0, 4000.0, 6000.0, 0.4, 0.1, -0.05)]
     stamp, z = _scene(centre_gal, z_phase=(-0.45, -0.45))
     z["psf_wrong"][26, 26] = True
-    stamp.z = z
+    stamp.z = [z]
     for t, rows in _rows(stamp, backend).items():
         assert len(rows) == 1 and rows[0]["hsc_z"] == 1, t
 

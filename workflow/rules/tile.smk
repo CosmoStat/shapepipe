@@ -231,6 +231,7 @@ rule tile_ngmix:
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
                  "SP_HSC_Z_DIR": HSC_Z_DIR,
+                 "SP_HSC_Z_VISITS_DIR": config.get("hsc_z_visits_dir") or "",
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.

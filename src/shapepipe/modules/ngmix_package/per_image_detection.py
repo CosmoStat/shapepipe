@@ -58,11 +58,12 @@ and one metacalibrated image:
    and its UberSeg partition (every other footprint, detected or not, and the
    pixels nearer to them) as zero weight (:func:`row_on_stamp`). An epoch the
    coadd leaves out at that centre has no weight in the fit.
-5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is cut at the
-   same unsheared position as the row's stamp, metacalibrated like an epoch,
-   and joins the row's fit with that row's centre and mask, unless its own
-   defects hide the centre (:func:`visible`) or the coadd's PSF is
-   wrong there (:func:`shapepipe.utilities.hsc.psf_wrong_at`).
+5. The stamps in a second band (HSC z, one of the coadd or one of each visit)
+   take no part in 1 to 3. They are cut at the same unsheared position as the
+   row's stamp, metacalibrated like epochs, and join the row's fit with that
+   row's centre and mask, except one whose own defects hide the centre
+   (:func:`visible`) or whose PSF is wrong there
+   (:func:`shapepipe.utilities.hsc.psf_wrong_at`).
 
 Rows sharing a stamp are numbered by ``slot``, separately on each image. A
 row's five images need not be the same galaxy: nothing may match objects
@@ -866,36 +867,39 @@ def row_takes_z(
     )
 
 
-def prepare_row_for_stamp(
-    row, epochs, r_names, shape, z_bmask=None, z_sigma=None, z_psf_wrong=None,
-    z_psf_offset=None,
-):
-    """Decide whether ``row`` takes z and build its neighbour masks and origins.
+def prepare_row_for_stamp(row, epochs, r_names, shape, z_obs, sigma, psf_offset):
+    """Decide which z images ``row`` takes and build its neighbour masks and origins.
 
     Shared by the numba and JAX engines so the z-selection rule and stamp
-    masking exist once. When ``z_bmask`` is given, ``epochs[-1]`` is the z
-    epoch and ``r_names`` names the r epochs before it.
+    masking exist once. ``epochs``, ``sigma`` and ``psf_offset`` hold the r
+    epochs ``r_names`` and then those of the z observations ``z_obs``.
 
     Returns
     -------
-    joint : bool
-    n : int
-        Number of leading epochs in ``epochs`` that enter this row's fit.
+    n_z : int
+        Number of z images in this row's fit.
+    use : numpy.ndarray
+        Indices in ``epochs`` of the ``n`` that enter it, z last.
     masks : numpy.ndarray
         ``(n, N, N)`` bool mask from :func:`row_on_stamp`.
     origins : numpy.ndarray
         ``(n, 2)`` row centres ``(row, col)`` on those epochs.
     """
-    has_z = z_bmask is not None
-    joint = has_z and row_takes_z(
-        row, r_names, epochs[-1], z_bmask, z_sigma, z_psf_wrong,
-        z_psf_offset=(0.0, 0.0) if z_psf_offset is None else z_psf_offset,
+    n_r = len(epochs) - len(z_obs)
+    taken = [
+        n_r + k for k, (obs, bmask) in enumerate(zip(z_obs, defect_masks(z_obs)))
+        if row_takes_z(
+            row, r_names, epochs[n_r + k], bmask, sigma[n_r + k],
+            obs.meta["psf_wrong"], z_psf_offset=psf_offset[n_r + k],
+        )
+    ]
+    use = np.array([*range(n_r), *taken])
+    names = [*r_names, *(("z", k) for k in taken)]
+    masks, origins = row_on_stamp(
+        dict(row, epochs=row["epochs"] | set(names[n_r:])),
+        [epochs[k] for k in use], names, shape,
     )
-    row_use = dict(row, epochs=row["epochs"] | {"z"}) if joint else row
-    n = len(epochs) - (has_z and not joint)
-    names = list(r_names) + (["z"] if has_z else [])
-    masks, origins = row_on_stamp(row_use, epochs[:n], names, shape)
-    return joint, n, masks, origins
+    return len(taken), use, masks, origins
 
 
 def stamp_epochs(jac, offset, shape):

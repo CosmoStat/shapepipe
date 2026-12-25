@@ -219,6 +219,10 @@ gaia_colour_cat:
 # hsc_z_dir holds the coadds, WISHES.<x>.<yyy>.z.fits: inputs.tiles unless set, on data with
 # photometry; with "", or unset on a simulation, shapes are fitted in r alone.
 hsc_z_dir:
+# Folder of the archive's calibrated Subaru CCD images, CORR-<visit>-<ccd>.fits. Given, a
+# galaxy is fitted on each visit of the z coadd by itself, with that visit's PSF, and
+# REJECTED plays no part; unset, on the coadd.
+hsc_z_visits_dir:
 
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
 # gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its

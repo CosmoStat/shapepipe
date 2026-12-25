@@ -13,6 +13,7 @@ import re
 from dataclasses import dataclass
 from typing import Optional
 
+import galsim
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
@@ -38,6 +39,9 @@ _KEY_VAL_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$")
 _BEGIN_RE = re.compile(r"Begin\s+([A-Za-z0-9_]+)")
 _END_RE = re.compile(r"End\s+([A-Za-z0-9_]+)")
 
+
+# Flag of a visit's cosmic rays: weightmask's bit, which ngmix interpolates over.
+COSMIC_RAY = 4
 
 # Distance [pixels] within which a pixel of the z coadd that lost a visit costs a
 # galaxy its z band: the CoaddPsf is wrong there, by 6% in size on average.
@@ -558,6 +562,32 @@ class _CcdPsfEntry:
     ctx_offset: np.ndarray
     ctx_scale: np.ndarray
     coadd_bbox: tuple
+    visit: int
+    flux_scale: float
+
+    def covers(self, x, y):
+        """Whether the CCD pixel ``(x, y)`` lies on the CCD and in its valid polygon."""
+        return (
+            self.bbox[0] <= x <= self.bbox[2]
+            and self.bbox[1] <= y <= self.bbox[3]
+            and (self.polygon is None or _point_in_polygon(x, y, self.polygon))
+        )
+
+    def render(self, x, y, dx, dy, order=3):
+        """The PSF at CCD pixel ``(x, y)``, sampled at CCD offsets ``(dx, dy)`` from it.
+
+        Not normalised.
+        """
+        u = (x - self.ctx_offset[0]) / self.ctx_scale[0]
+        v = (y - self.ctx_offset[1]) / self.ctx_scale[1]
+        model = np.tensordot(
+            _psfex_monomials(u, v, self.degree), self.basis, axes=(0, 0)
+        )
+        ny, nx = model.shape
+        return map_coordinates(
+            model, [ny // 2 + dy / self.pixstep, nx // 2 + dx / self.pixstep],
+            order=order, mode="constant", cval=0.0,
+        )
 
 
 _WCS_HEADER_KEYS = (
@@ -623,13 +653,14 @@ def _needed_archive_hdus(h0, ar_hdu, idx, read_tab1):
     )
     ref_ids = {
         int(v)
-        for col in ("wcs", "psf", "validPolygon")
+        for col in ("wcs", "psf", "validPolygon", "photoCalib")
         if col in col_names
         for v in tab1[col]
         if int(v) > 0
     }
-    if h0.get("FILTER_ID") is not None:
-        ref_ids.add(int(h0["FILTER_ID"]))
+    for key in ("FILTER_ID", "PHOTOCALIB_ID"):
+        if h0.get(key) is not None:
+            ref_ids.add(int(h0[key]))
     for r in idx[np.isin(idx["id"], list(ref_ids))]:
         needed.add(ar_hdu + int(r["cat.archive"]))
     return sorted(needed)
@@ -738,6 +769,16 @@ class HscCoaddPsf:
         inp_hdu, inp_r0, inp_nr = psf_parts[1]
         inp_tab = tables[inp_hdu][inp_r0 : inp_r0 + inp_nr]
 
+        def calibration(archive_id):
+            """nJy per count of a ``PhotoCalib``, 1 without one."""
+            if int(archive_id or 0) not in by_id:
+                return 1.0
+            _, chdu, cr0, _ = by_id[int(archive_id)][0]
+            return float(tables[chdu]["calibrationMean"][cr0])
+
+        coadd_calib = calibration(h0.get("PHOTOCALIB_ID"))
+        has_calib = "photoCalib" in inp_tab.dtype.names
+
         self.entries = []
         wcs_cache = {}
         poly_cache = {}
@@ -830,6 +871,11 @@ class HscCoaddPsf:
                     ctx_offset=ctx_offset,
                     ctx_scale=ctx_scale,
                     coadd_bbox=coadd_bbox,
+                    visit=int(row["id"]) // 200 if "id" in inp_tab.dtype.names else 0,
+                    flux_scale=(
+                        calibration(row["photoCalib"]) / coadd_calib
+                        if has_calib else 1.0
+                    ),
                 )
             )
 
@@ -910,14 +956,7 @@ class HscCoaddPsf:
         for entry in candidates:
             xc_arr, yc_arr = entry.wcs.sky_to_pixel(ras_fd, decs_fd)
             xc, yc = float(xc_arr[0]), float(yc_arr[0])
-            if not (
-                entry.bbox[0] <= xc <= entry.bbox[2]
-                and entry.bbox[1] <= yc <= entry.bbox[3]
-            ):
-                continue
-            if entry.polygon is not None and not _point_in_polygon(
-                xc, yc, entry.polygon
-            ):
+            if not entry.covers(xc, yc):
                 continue
 
             # Local Jacobian d(x_ccd, y_ccd) / d(x_coadd, y_coadd)
@@ -926,23 +965,9 @@ class HscCoaddPsf:
             dxc_dy = (xc_arr[3] - xc_arr[4]) / (2.0 * eps)
             dyc_dy = (yc_arr[3] - yc_arr[4]) / (2.0 * eps)
 
-            # Evaluate PSFEx polynomial basis at CCD position (xc, yc)
-            u = (xc - entry.ctx_offset[0]) / entry.ctx_scale[0]
-            v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
-            poly = _psfex_monomials(u, v, entry.degree)
-            model = np.tensordot(poly, entry.basis, axes=(0, 0))
-
-            ny, nx = model.shape
-            inv_step = 1.0 / entry.pixstep
-            mx = (nx // 2) + (dxc_dx * gx + dxc_dy * gy) * inv_step
-            my = (ny // 2) + (dyc_dx * gx + dyc_dy * gy) * inv_step
-
-            warped = map_coordinates(
-                model,
-                [my, mx],
+            warped = entry.render(
+                xc, yc, dxc_dx * gx + dxc_dy * gy, dyc_dx * gx + dyc_dy * gy,
                 order=self.warp_order,
-                mode="constant",
-                cval=0.0,
             )
             flux = float(np.sum(warped))
             if not np.isfinite(flux) or flux <= 0.0:
@@ -1385,6 +1410,139 @@ class HscCoadd:
             d_psf.commit()
 
         return paths
+
+
+class HscVisits:
+    """The single visits of an HSC coadd, as stamps on each CCD's own pixels.
+
+    The coadd's tables give every visit's WCS, PSF, valid polygon and flux
+    scale; the pixels are those of the archive's calibrated CCD images,
+    ``CORR-<visit>-<ccd>.fits``. Only the part of a CCD around the positions
+    is kept in memory.
+
+    Parameters
+    ----------
+    coadd_psf : HscCoaddPsf
+    directory : str
+        Folder of the calibrated CCD images. A CCD that is not there is left
+        out and listed in ``missing``.
+    ra, dec : array-like
+        Sky positions [deg] between which stamps will be asked for.
+    reach : int, optional
+        Pixels kept around the box they span.
+    """
+
+    def __init__(self, coadd_psf, directory, ra, dec, reach=150):
+        self.ccds, self.missing = [], []
+        x, y = coadd_psf.wcs.all_world2pix(ra, dec, 0)
+        for entry in coadd_psf.entries:
+            x0, x1, y0, y1 = entry.coadd_bbox
+            if (x0 > x.max() + reach or x1 < x.min() - reach
+                    or y0 > y.max() + reach or y1 < y.min() - reach):
+                continue
+            path = f"{directory}/CORR-{entry.visit:07d}-{entry.ccd_id:03d}.fits"
+            if not os.path.exists(path):
+                self.missing.append((entry.visit, entry.ccd_id))
+                continue
+            ccd = self._read(entry, path, ra, dec, reach)
+            if ccd is not None:
+                self.ccds.append(ccd)
+
+    @staticmethod
+    def _read(entry, path, ra, dec, reach):
+        """``(entry, name, corner, planes)`` of one CCD, or ``None`` away from the box."""
+        x, y = entry.wcs.sky_to_pixel(
+            *np.meshgrid([np.min(ra), np.max(ra)], [np.min(dec), np.max(dec)])
+        )
+        image = HscCoadd(path)
+        (r0, r1), (c0, c1) = (
+            np.clip([np.floor(p.min()) - reach, np.ceil(p.max()) + reach + 1], 0, n)
+            .astype(int)
+            for p, n in zip((y, x), image.shape)
+        )
+        if r1 <= r0 or c1 <= c0:
+            return None
+        part = np.s_[r0:r1, c0:c1]
+        pixels, mask, variance = (
+            p[part].copy() for p in (image.image, image.mask, image.variance)
+        )
+        ray = mask & image.bad_bitmask(("CR",)) != 0
+        good = (
+            (mask & image.bad_bitmask((*DEFAULT_BAD_MASK_PLANES, "INTRP")) == 0)
+            & ~ray & np.isfinite(pixels) & np.isfinite(variance) & (variance > 0)
+        )
+        weight = np.divide(
+            entry.flux_scale ** -2, variance, out=np.zeros_like(variance), where=good
+        )
+        planes = dict(
+            gal=np.where(np.isfinite(pixels), pixels, 0) * entry.flux_scale,
+            weight=weight,
+            flag=np.where(ray, COSMIC_RAY, ~good).astype(np.uint8),
+            detected=mask & image.bad_bitmask(("DETECTED",)) != 0,
+        )
+        return entry, f"{entry.visit}-{entry.ccd_id}", (r0, c0), planes
+
+    def stamps(self, ra, dec, stamp_size, noise=None):
+        """Each position's list of z stamp dicts, one per visit that covers it.
+
+        Every pixel's inverse variance is the stamp's median over clean sky.
+        A visit whose PSF has no adaptive moments, or which has no clean
+        pixel, is left out.
+        """
+        from shapepipe.modules.ngmix_package.numba_metacal import psf_sigma
+
+        ra, dec = np.asarray(ra, dtype=float), np.asarray(dec, dtype=float)
+        rad = stamp_size // 2
+        gx, gy = np.meshgrid(*2 * [np.arange(stamp_size, dtype=float) - rad])
+        out = [[] for _ in ra]
+        for entry, name, corner, planes in self.ccds:
+            x, y = entry.wcs.sky_to_pixel(ra, dec)
+            on = [k for k in range(len(ra)) if entry.covers(x[k], y[k])]
+            if not on:
+                continue
+            pos = np.column_stack([y[on], x[on]])
+            cuts = {k: slice_stamps(p, pos, rad, corner) for k, p in planes.items()}
+            _, int_pos, offsets = cuts["gal"]
+            for i, k in enumerate(on):
+                weight = cuts["weight"][0][i]
+                defect = weight <= 0
+                if defect.all():
+                    continue
+                flag = cuts["flag"][0][i].astype(np.int32)
+                psf = entry.render(
+                    x[k], y[k], gx - offsets[i, 1], gy - offsets[i, 0]
+                )
+                psf /= psf.sum()
+                jac = _sky_jacobian(entry.wcs, x[k], y[k])
+                if not psf_sigma(psf, jac)[1]:
+                    continue
+                sky = ~defect & ~cuts["detected"][0][i]
+                out[k].append(dict(
+                    gal=cuts["gal"][0][i].astype(np.float64),
+                    weight=np.where(
+                        defect, 0.0, np.median(weight[sky if sky.any() else ~defect])
+                    ),
+                    # Off the CCD the weight is 0 and the flag was never set.
+                    flag=np.where(defect & (flag == 0), 1, flag),
+                    psf=psf,
+                    wcs=galsim.JacobianWCS(*jac.ravel()),
+                    offset=offsets[i],
+                    psf_offset=offsets[i],
+                    unit_noise=(
+                        None if noise is None else noise(name, *int_pos[i])
+                    ),
+                    psf_wrong=np.zeros(psf.shape, dtype=bool),
+                ))
+        return out
+
+
+def _sky_jacobian(wcs, x, y):
+    """``[[dudx, dudy], [dvdx, dvdy]]`` [arcsec] at a pixel, u west and v north."""
+    ra, dec = wcs.pixel_to_sky(
+        np.array([x - 1, x + 1, x, x]), np.array([y, y, y - 1, y + 1])
+    )
+    dra, ddec = (np.diff(p.reshape(2, 2))[:, 0] * 1800.0 for p in (ra, dec))
+    return np.array([-dra * np.cos(np.deg2rad(dec.mean())), ddec])
 
 
 def galaxy_astrometric_offset(coadd, ra_gal, dec_gal):

@@ -55,6 +55,7 @@ from .batches import (
     SHEAR_STEP,
     TYPES,
     assemble_fit_result,
+    band_of_epochs,
     default_pad_and_npix,
     good_fft_size as _good_fft_size,
     obs_arrays,
@@ -1278,29 +1279,26 @@ def fit_cold(images, weights, vs, us, areas, psf_T, prior, band=None):
     return res
 
 
-def fit_bands(images, weights, vs, us, areas, psf_T, prior, joint):
-    """:func:`fit_cold`, with the last epoch as a second band if ``joint``.
+def fit_bands(images, weights, vs, us, areas, psf_T, prior, n_z):
+    """:func:`fit_cold`, with the last ``n_z`` epochs as a second band.
 
     The result says whether the fit was joint (``hsc_z``), and a joint one
     carries the S/N of the first band alone (``s2n_r``) beside that of both
     (``s2n``).
     """
-    band = np.zeros(len(images), dtype=np.int64)
-    if joint:
-        band[-1] = 1
+    band = band_of_epochs(len(images), n_z).astype(np.int64)
     res = fit_cold(images, weights, vs, us, areas, psf_T, prior, band)
-    return tag_band_result(res, joint)
+    return tag_band_result(res, n_z)
 
 
-def metacal_fit(gal_obs_list, prior, z_obs=None):
+def metacal_fit(gal_obs_list, prior, z_obs=()):
     """Metacalibrate and fit one multi-epoch object.
 
     Every fit, sheared or not, starts from its own image: the PSF-template
     flux, ``T = 0.25``, round and centred, refit once from ``T = 1`` if it
     fails.
     """
-    joint = z_obs is not None
-    gal_obs_list = list(gal_obs_list) + ([z_obs] if joint else [])
+    gal_obs_list = [*gal_obs_list, *z_obs]
     n_epoch = len(gal_obs_list)
     shape = gal_obs_list[0].image.shape
     ims = np.empty((5, n_epoch) + shape)
@@ -1332,7 +1330,7 @@ def metacal_fit(gal_obs_list, prior, z_obs=None):
         orig_fits.append((fit_psf(obs.psf, prior), obs.weight.sum()))
 
     resdict = {
-        mtype: fit_bands(ims[i], wts, vs, us, areas, psf_T, prior, joint)
+        mtype: fit_bands(ims[i], wts, vs, us, areas, psf_T, prior, len(z_obs))
         for i, mtype in enumerate(METACAL_TYPES)
     }
     return resdict, reconv_fits, orig_fits
@@ -1372,7 +1370,7 @@ def detect_patch(gal_obs_list, owns):
     return patch_rows(coadder, ims, owns)
 
 
-def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
+def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=()):
     """Metacalibrate a stamp and fit, on each image, the rows found there.
 
     Parameters
@@ -1384,12 +1382,12 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     prior : ngmix.joint_prior.PriorSimpleSep
     rows : list of per_image_detection.Row
         The detections this stamp fits.
-    z_obs : ngmix.observation.Observation, optional
-        The HSC z stamp, metacalibrated as an epoch. A row with an r epoch,
-        whose centre it shows (:func:`.per_image_detection.visible`)
-        and whose z PSF is right (:func:`shapepipe.utilities.hsc.psf_wrong_at`)
-        is fitted on the epochs and z together, with that row's centre and
-        neighbour mask in both bands.
+    z_obs : list of ngmix.observation.Observation, optional
+        The HSC z stamps, metacalibrated as epochs. A row with an r epoch is
+        fitted on the epochs and every z stamp that shows its centre
+        (:func:`.per_image_detection.visible`) and whose PSF is right there
+        (:func:`shapepipe.utilities.hsc.psf_wrong_at`), with that row's
+        centre and neighbour mask in both bands.
 
     Returns
     -------
@@ -1401,7 +1399,7 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     reconv_fits, orig_fits : list of (dict, float)
         As :func:`metacal_fit`.
     """
-    all_obs = list(gal_obs_list) + ([z_obs] if z_obs is not None else [])
+    all_obs = [*gal_obs_list, *z_obs]
     arrays = obs_arrays(all_obs)
     ims, sigma, nvf = _metacal_epochs(arrays, noise_table=False)
     wts = arrays["weight"] / nvf[:, None, None]
@@ -1409,23 +1407,18 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     shape = ims.shape[2:]
     areas = np.array([obs.jacobian.area for obs in all_obs])
     epochs = stamp_epochs(arrays["jac"], arrays["offset"], shape)
-    z_bmask = defect_masks([z_obs])[0] if z_obs is not None else None
-    z_sigma = sigma[-1] if z_obs is not None else None
-    z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
-    z_psf_offset = arrays["psf_offset"][-1] if z_obs is not None else None
     per_type = [[] for _ in METACAL_TYPES]
     for row in rows:
-        joint, n, masks, origins = prepare_row_for_stamp(
-            row, epochs, names, shape, z_bmask, z_sigma, z_psf_wrong,
-            z_psf_offset=z_psf_offset,
+        n_z, use, masks, origins = prepare_row_for_stamp(
+            row, epochs, names, shape, z_obs, sigma, arrays["psf_offset"],
         )
         vs, us = np.stack([
             _sky_grid_nb(*shape, *origin, *jac.ravel())
-            for origin, jac in zip(origins, arrays["jac"])
+            for origin, jac in zip(origins, arrays["jac"][use])
         ], axis=1)
         res = fit_bands(
-            ims[row["type"], :n], wts[:n] * ~masks, vs, us,
-            areas[:n], psf_T[:n], prior, joint,
+            ims[row["type"], use], wts[use] * ~masks, vs, us,
+            areas[use], psf_T[use], prior, n_z,
         )
         res.update(detection_columns(row))
         per_type[row["type"]].append(res)

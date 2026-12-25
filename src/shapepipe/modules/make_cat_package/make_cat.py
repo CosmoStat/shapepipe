@@ -819,6 +819,7 @@ class SaveCatalogue:
                     f"HSC_Z_{key}": "hsc_z", f"SNR_R_{key}": "s2n_r",
                     f"FLUX_Z_{key}": "flux_z",
                     f"FLUX_ERR_Z_{key}": "flux_err_z",
+                    f"N_Z_{key}": "n_z",
                 }
                 if key == "NOSHEAR":
                     cols.update({
@@ -826,7 +827,7 @@ class SaveCatalogue:
                         if c.endswith(("orig_z", "reconv_z"))
                     })
                 for out, col in cols.items():
-                    values = np.full(n_obj, 0 if col == "hsc_z" else np.nan)
+                    values = np.full(n_obj, 0 if col in ("hsc_z", "n_z") else np.nan)
                     values[found] = data[col][src_idx]
                     self._add2dict(f"NGMIX_{out}", values)
 

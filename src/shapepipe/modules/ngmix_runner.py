@@ -155,6 +155,11 @@ def ngmix_runner(
             ]
             hsc_z_path = next(filter(os.path.exists, paths), paths[0])
             w_log.info(f"HSC z coadd = {hsc_z_path}")
+    hsc_z_visits_dir = None
+    if config.has_option(module_config_sec, "HSC_Z_VISITS_DIR"):
+        hsc_z_visits_dir = config.getexpanded(
+            module_config_sec, "HSC_Z_VISITS_DIR"
+        ).strip() or None
 
     exposures, sed = open_exposures(
         config, module_config_sec, cat_path, f_wcs_path,
@@ -182,6 +187,7 @@ def ngmix_runner(
         weight_source=weight_source,
         backend=backend,
         hsc_z_path=hsc_z_path,
+        hsc_z_visits_dir=hsc_z_visits_dir,
     )
 
     w_log.info("ngmix processing start")
