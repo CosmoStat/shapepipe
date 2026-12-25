@@ -291,7 +291,7 @@ def test_native_columns_through_the_catalogue(tmp_path, monkeypatch):
     assert cat["MASK_NATIVE"][2] == nd.MASK_STAR_HALO | nd.MASK_STAR_BODY
     assert cat["STAR_FLAG"].dtype == bool
     np.testing.assert_array_equal(
-        cat["GAIA_STAR"], [True, True, False, True, True, False, False]
+        cat["GAIA_STAR"], [False, False, True, False, False, False, False]
     )
     np.testing.assert_array_equal(
         cat["STAR_FLAG"], [False, True, False, True, True, True, True]

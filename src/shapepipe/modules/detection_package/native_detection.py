@@ -16,7 +16,7 @@ Gaia alone (:func:`native_columns`):
   ``FLUX_RADIUS`` stellar locus (for Tractor PSF stacking; does not veto on
   star-body or star-halo bits)
 * ``GAIA_STAR`` (bool): Gaia DR4 has a source here that is not a galaxy candidate,
-  or a simulation's list a star
+  or a simulation a star
 """
 
 import os
@@ -486,6 +486,7 @@ def native_columns(
         columns["XWIN_IMAGE"] - 1, columns["YWIN_IMAGE"] - 1, columns["FLAGS"],
         labels, numbers, weight, image=image, saturate=saturate,
     )
+    star_ra = star_dec = ()
     if gaia_path and len(ra):
         star_ra, star_dec, star_g = load_gaia_stars(gaia_path, ra, dec)
         if len(star_ra) == 0 and w_log is not None:
@@ -494,11 +495,10 @@ def native_columns(
                 " no bright star"
             )
         mask |= compute_gaia_star_masks(ra, dec, star_ra, star_dec, star_g)
-    has_gaia = "SP_GAIA_BINARY_CAT" in os.environ
     stars, locus = select_tile_stars(
         columns["MAG_AUTO"], columns["FLUX_RADIUS"], columns["FLAGS"], mask,
         columns["XWIN_IMAGE"], columns["YWIN_IMAGE"],
-        binary=gaia_binary(ra, dec) if has_gaia else None,
+        binary=gaia_binary(ra, dec) if "SP_GAIA_BINARY_CAT" in os.environ else None,
     )
     if w_log is not None:
         w_log.info(
@@ -522,5 +522,5 @@ def native_columns(
         "N_BLEND": n_blend,
         "MASK_NATIVE": mask,
         "STAR_FLAG": stars,
-        "GAIA_STAR": gaia_star(ra, dec) if has_gaia else np.zeros(len(ra), bool),
+        "GAIA_STAR": gaia_star(ra, dec, star_ra, star_dec),
     }

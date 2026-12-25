@@ -394,21 +394,19 @@ def _match_list(cat_ra, cat_dec, ra, dec, cat_path):
     return dist < 1.0
 
 
-def gaia_star(ra, dec):
-    """Whether a star is within 1 arcsec: a source of Gaia DR4 (``$SP_GAIA_BINARY_CAT``,
-    ``.h5``) that is not a galaxy candidate, or a binary or certified single star of a
-    simulation's list."""
-    cat_path = os.environ["SP_GAIA_BINARY_CAT"]
+def gaia_star(ra, dec, star_ra, star_dec):
+    """Whether a star is within 1 arcsec: a source of Gaia DR4 that is not a galaxy
+    candidate, where ``$SP_GAIA_BINARY_CAT`` is its table (``.h5``), and else, as in a
+    simulation, one of the stars at ``star_ra``, ``star_dec``."""
+    cat_path = os.environ.get("SP_GAIA_BINARY_CAT", "")
     out = np.zeros(len(ra), dtype=bool)
     ok, ra, dec = _on_sky(ra, dec)
     if cat_path.endswith((".h5", ".hdf5")) and ok.any():
         src = _gaia_dr4_sources(cat_path, ra, dec)
         dist, i = _nearest(src["ra"], src["dec"], ra, dec)
         out[ok] = (dist < 1.0) & (src["nss_flags"][i] & NSS_GALAXY_CANDIDATE == 0)
-    elif cat_path != "none" and ok.any():
-        lists = [_list_of_binaries(cat_path), _list_of_singles(cat_path) or ([], [])]
-        star_ra, star_dec = np.hstack(lists)
-        out[ok] = _match_list(star_ra, star_dec, ra, dec, cat_path)
+    elif len(star_ra) and ok.any():
+        out[ok] = _nearest(star_ra, star_dec, ra, dec)[0] < 1.0
     return out
 
 

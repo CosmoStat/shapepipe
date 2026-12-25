@@ -232,7 +232,8 @@ hsc_z_dir:
 
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
 # gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its
-# own (.npz with ra, dec, phot_g_mean_mag), or masks none.
+# own (.npz with ra, dec, phot_g_mean_mag), or masks none. List all of them, the brightest
+# too: a saturated object that is not on a simulation's list is fitted as a galaxy.
 gaia_star_cat:
 
 # Tractor's photometry of every detection (tile_photometry_runner, config_tile_Ph.ini), which
