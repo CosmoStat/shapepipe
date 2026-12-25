@@ -1,19 +1,17 @@
 """ShapePipe on UNIONS images, as Snakemake rules: one block of tiles, from its
 images to its catalogues, on the disk of the node the job runs on.
 
-`sp run` (scripts/allocation.py) copies the code and the run config to the node's
-disk and calls Snakemake twice over this file, because which exposures a tile needs
-is written in its image:
+`sp run` (scripts/allocation.py) copies the code and run config to the node's
+disk and calls Snakemake twice over this file, because which exposures a tile
+needs is written in its r coadd header:
 
-    snakemake prepare_all_tiles   # each tile's image, and the list of its exposures
-    snakemake all                 # everything else, planned from those lists
+    snakemake prepare_all_tiles   # Pass 1: link/uncompress tiles and list exposures
+    snakemake all                 # Pass 2: exposures -> tiles -> campaign merges
 
-A run starts from nothing and nothing resumes inside it: a failed one starts again.
-
-A ShapePipe stage is one `shapepipe_run` on one tile or one exposure. Its declared
-output is a manifest, `<unit dir>/manifests/<stage>.json`, that scripts/completeness.py
-writes when the stage's products are all there; the same verdict goes to
-`<unit dir>/logs/<stage>.json` in any case.
+A run starts clean and nothing resumes inside it: a failed shard starts again.
+Each ShapePipe stage writes one manifest (`<unit>/manifests/<stage>.json`) via
+scripts/completeness.py on success and always writes the same verdict to
+`<unit>/logs/<stage>.json`.
 """
 
 import os
@@ -23,48 +21,54 @@ from pathlib import Path
 from snakemake.exceptions import WorkflowError
 from snakemake.logging import logger
 
-# config.yaml with the run config on top, and what follows from both.
-sys.path.insert(0, str(Path(workflow.snakefile).parent / "scripts"))
+SCRIPTS = Path(workflow.snakefile).parent / "scripts"
+sys.path.insert(0, str(SCRIPTS))
+import build_index                                     # noqa: E402
+from completeness import STAGE_DIR                     # noqa: E402
 import run_config                                      # noqa: E402
+import stage_cadc                                      # noqa: E402
+from tile_universe import read_tiles, validate_tiles   # noqa: E402
 
-# `config` holds what the command line sets with --config, which wins.
+
+# --- 1. Configuration and parse-time validation -----------------------------
+
+# Merge config.yaml < input_type < machine < SP_RUN_CONFIG < CLI --config.
 config.update(run_config.load(
     Path(workflow.snakefile).parent / "config.yaml",
     run_config.merge(run_config.read(os.environ["SP_RUN_CONFIG"]), config)))
 
-# input_type picks where the pixels come from (and config/cfis vs
-# config/cfis_image_sims); everything after ingestion is the same chain.
+# Refuse APPTAINERENV_SP_* / SINGULARITYENV_SP_* leaked from the launching
+# shell (they bypass --cleanenv), except the GPU-server sockets set by sp run.
+_from_shell = sorted(
+    name for name in os.environ
+    if name.startswith(("APPTAINERENV_SP_", "SINGULARITYENV_SP_"))
+    and name.split("ENV_", 1)[1] not in ("SP_JAX_SERVER", "SP_NGMIX_SERVER"))
+if _from_shell:
+    raise WorkflowError(
+        f"The launching shell sets {', '.join(_from_shell)}, which every job would "
+        "read and the run config would not show. Unset them; a variable the run "
+        "needs goes in its config: `apptainer_args: --env NAME=VALUE`.")
+
 INPUT_TYPES = {"data", "image_sims"}
 INPUT_TYPE = config["input_type"]
 if INPUT_TYPE not in INPUT_TYPES:
     raise WorkflowError(
-        f"Invalid input_type={INPUT_TYPE!r}; expected one of "
-        f"{sorted(INPUT_TYPES)}.")
+        f"Invalid input_type={INPUT_TYPE!r}; expected one of {sorted(INPUT_TYPES)}.")
 
-_unresolved = run_config.unresolved(config)
-if _unresolved:
+if _unresolved := run_config.unresolved(config):
     raise WorkflowError(
         f"Unset or holding an unexpanded $variable for machine={config.get('machine')!r}, "
         f"input_type={INPUT_TYPE!r}: {', '.join(_unresolved)}. Set them in "
         "your run config.")
 
-try:
-    TRACTOR_BANDS = run_config.photometry_bands(config)
-except ValueError as err:
-    raise WorkflowError(str(err)) from None
-
-# The image, which allocation.py has unpacked on the node.
+# The container image unpacked on the node by allocation.py.
 container: config["container"]
 
-# `fake` is the image-simulation true PSF: no exposure PSF fit; the tile's
-# galaxy_psf comes from `psf_dict` via fake_interp_runner (read by the
-# configs as ${SP_PSF}_interp_runner). `psfex` fits one to the stars' pixels.
 PSF_MODELS = {"psfex", "fake"}
 PSF_MODEL = config.get("psf_model", "psfex")
 if PSF_MODEL not in PSF_MODELS:
     raise WorkflowError(
-        f"Invalid psf_model={PSF_MODEL!r}; expected one of "
-        f"{sorted(PSF_MODELS)}.")
+        f"Invalid psf_model={PSF_MODEL!r}; expected one of {sorted(PSF_MODELS)}.")
 if PSF_MODEL == "fake" and INPUT_TYPE != "image_sims":
     raise WorkflowError(
         "psf_model=fake is the image-simulation true PSF; it needs "
@@ -74,15 +78,22 @@ if PSF_MODEL == "fake" and not PSF_DICT:
     raise WorkflowError("psf_model=fake needs `psf_dict:` (the simulation's "
                         "pickled PSF dictionary) in the run config.")
 
+_WHERE = (f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, "
+          f"psf_model={PSF_MODEL!r}")
+
+
+def note(message, level="info"):
+    """Log what the run does with its settings."""
+    getattr(logger, level)(message)
+
+
 def mask_users(input_type, psf_model):
     """Name the chains that query the UNIONS sky-fixed masks ($SP_INPUT_MASKS).
 
     Data tiles query them per band (MASK_EXT_PATHS in config_tile_Mc.ini; the
-    sims Mc.ini has no mask block). Every exposure chain that selects PSF stars
-    vetoes candidates on the manual mask (MASK_PATHS in config_exp_jax_psf.ini, which the
-    simulations share through a symlink). Only psf_model=fake runs neither.
-    A simulated sky has none of the defects the masks cover, so its PSF-star
-    selection needs them only if the run names them (star_mask).
+    sims Mc.ini has no mask block). Exposure PSF-star selection vetoes
+    candidates on the manual mask (MASK_PATHS in config_exp_jax_psf.ini).
+    Simulated skies have none of these defects, so only data runs require them.
     """
     users = []
     if input_type == "data":
@@ -101,33 +112,21 @@ def refuse_missing_masks(users, masks, where):
 
 
 def star_mask(masks):
-    """The map PSF-star selection vetoes on ($SP_STAR_MASK), or "none"."""
+    """The map PSF-star selection vetoes on ($SP_STAR_MASK), or 'none'."""
     return f"{masks}/mask_ugriz_nside131072_n8.hsp" if masks else "none"
 
 
 MASK_USERS = mask_users(INPUT_TYPE, PSF_MODEL)
-refuse_missing_masks(
-    MASK_USERS, config.get("inputs", {}).get("masks"),
-    f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
+refuse_missing_masks(MASK_USERS, config.get("inputs", {}).get("masks"), _WHERE)
 
-
-# Files every tile reads and no job makes: named here, before any job, when they
-# are not on disk.
-import stage_cadc                                      # noqa: E402
-
+# Check all shared inputs (masks, Gaia tables, dust map, frostz bundle) up front.
 if _missing := stage_cadc.missing_inputs(config):
     raise WorkflowError("\n".join(["This run's inputs are not all on disk.", *_missing]))
 
 
-def note(message, level="info"):
-    """Log what the run does with its settings."""
-    getattr(logger, level)(message)
-
-
 def refuse_missing_gaia_cats(psf_model, cats, where):
-    """Refuse a run that fits its PSF, to the stars star_selection_gaia_single.setools
-    selects with Gaia, when one of ``cats``, the files it reads by config key, is unset
-    or missing on disk."""
+    """Refuse a run that fits its PSF with Gaia star selection when any required
+    catalogue in ``cats`` is unset or missing on disk."""
     if psf_model != "psfex":
         return
     missing = [f"{key} (got {path!r})" for key, path in cats.items()
@@ -145,8 +144,6 @@ GAIA_BINARY_CAT = config.get("gaia_binary_cat") or ""
 GAIA_STAR_CAT = str(config.get("gaia_star_cat") or "")
 _gaia_cats = {"gaia_binary_cat": GAIA_BINARY_CAT}
 if INPUT_TYPE == "image_sims":
-    # Simulated stars are in no archive: the simulation names them for the tile's
-    # star masks too.
     _gaia_cats["gaia_star_cat"] = GAIA_STAR_CAT
 elif GAIA_BINARY_CAT == "none":
     _gaia_cats = {}
@@ -156,36 +153,17 @@ if INPUT_TYPE == "data" and not GAIA_BINARY_CAT.endswith((".h5", ".hdf5")):
     note(f"gaia_binary_cat: {GAIA_BINARY_CAT} lists no single stars, so the PSF is "
          "fitted to every star it does not call a binary; gaia_dr4_unions.h5 tells "
          "which stars are certainly single.", "warning")
-refuse_missing_gaia_cats(
-    PSF_MODEL, _gaia_cats,
-    f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, psf_model={PSF_MODEL!r}")
+refuse_missing_gaia_cats(PSF_MODEL, _gaia_cats, _WHERE)
 
+# Exposure masking, PSF model options, photometry, and shape backend.
+# @sc [decision:masking.pixel_mask_source]
+EXPOSURE_MASKINGS = ("survey", "weightmask")
+EXPOSURE_MASKING = config["exposure_masking"]
+if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
+    raise WorkflowError(
+        f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "
+        f"{list(EXPOSURE_MASKINGS)}.")
 
-# --- paths -----------------------------------------------------------------
-# RUN_DIR holds the work, deleted at the end; PRODUCTS_DIR what is published.
-INPUTS = config["inputs"]
-OUTPUTS = config["outputs"]
-RUN_DIR    = Path(OUTPUTS["run_dir"])
-PRODUCTS_DIR = Path(OUTPUTS["products_dir"])
-INDEX_DB   = PRODUCTS_DIR / "index" / "run_index.sqlite"
-# One campaign name for all merged products and their internal groups.
-# See workflow/CONTRACTS: campaign-name-is-run.
-CAMPAIGN = config["run"]
-SCRIPTS    = Path(workflow.basedir) / "scripts"
-# The ini files of the stages.
-CONFIG_DIR = Path(workflow.basedir) / "config" / {
-    "data": "cfis", "image_sims": "cfis_image_sims"}[INPUT_TYPE]
-# The commit of the code, which the merged catalogues record.
-SNAPSHOT_JSON = Path(workflow.basedir).parent / "snapshot.json"
-
-sys.path.insert(0, str(SCRIPTS))
-import build_index                                     # noqa: E402
-from completeness import STAGE_DIR                     # noqa: E402
-from tile_universe import read_tiles, validate_tiles   # noqa: E402
-
-# Galaxies measured with the PSF fitted without the reserve stars. Needed
-# wherever galaxy shapes are correlated with the reserve stars' residuals: a star
-# that pulls the galaxies' PSF cancels its own signal there.
 PSF_GALAXIES_HELD_OUT = config.get("psf_galaxies_held_out") or False
 if not isinstance(PSF_GALAXIES_HELD_OUT, bool):
     raise WorkflowError(
@@ -195,7 +173,6 @@ if PSF_GALAXIES_HELD_OUT and PSF_MODEL != "psfex":
         f"psf_galaxies_held_out: true has no meaning for psf_model {PSF_MODEL}; "
         "only psfex holds stars out of the galaxies' PSF.")
 
-# The PSF model of the exposures.
 PSFEX_REG_PRIOR, _no_colour_term = run_config.fitted_psf_prior(config)
 if PSFEX_REG_PRIOR not in run_config.PIXEL_PSF_PRIORS:
     raise WorkflowError(
@@ -217,71 +194,64 @@ if INPUT_TYPE == "image_sims" and PSF_MODEL == "psfex":
 # model without one refuses colours, so it is given none.
 CHROMATIC_PSF = (PSF_MODEL == "psfex"
                  and PSFEX_REG_PRIOR in run_config.COLOUR_PSF_PRIORS)
-
-
 GAIA_COLOUR_CAT = str(config.get("gaia_colour_cat") or "") if CHROMATIC_PSF else ""
 if GAIA_COLOUR_CAT == "none":
     GAIA_COLOUR_CAT = ""
     note("gaia_colour_cat: none — every PSF star is taken to have the mean "
          "UNIONS star's colour.", "warning")
-if GAIA_COLOUR_CAT and not Path(GAIA_COLOUR_CAT).exists():
-    raise WorkflowError(f"gaia_colour_cat={GAIA_COLOUR_CAT!r} does not exist on disk.")
 
-if GAIA_STAR_CAT and not Path(GAIA_STAR_CAT).is_file():
-    raise WorkflowError(
-        f"gaia_star_cat={GAIA_STAR_CAT!r} does not exist on disk.")
+try:
+    TRACTOR_BANDS = run_config.photometry_bands(config)
+except ValueError as err:
+    raise WorkflowError(str(err)) from None
 
-# Per-exposure weight map and defect mask source: `weightmask` (default for
-# real data; astroai/weightmask per-CCD masking and inverse-variance weights)
-# or `survey` (delivered survey weight/flag images; default for image_sims,
-# whose images may have no sky level; weightmask reads the noise from the sky).
-# @sc [decision:masking.pixel_mask_source]
-EXPOSURE_MASKINGS = ("survey", "weightmask")
-EXPOSURE_MASKING = config["exposure_masking"]
-if EXPOSURE_MASKING not in EXPOSURE_MASKINGS:
-    raise WorkflowError(
-        f"Invalid exposure_masking={EXPOSURE_MASKING!r}; expected one of "
-        f"{list(EXPOSURE_MASKINGS)}.")
+TRACTOR_CFG = config["tractor"]
+TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
+FROSTZ_BUNDLE = run_config.photoz_bundle(config)
+FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
+APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
+if FROSTZ_PHOTOZ and not TRACTOR_CFG.get("dust_map"):
+    raise WorkflowError("frostz.bundle needs tractor.dust_map: photo-z are fitted to "
+                        "dereddened fluxes.")
+if TRACTOR_PHOTOMETRY:
+    for _bd in TRACTOR_CFG["band_dirs"]:
+        if not Path(_bd).is_dir():
+            raise WorkflowError(
+                f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
+else:
+    logger.info("tractor.bands is unset: shapes and r-band detection "
+                "photometry only, no multi-band photometry.")
 
-# A job takes its SP_* variables from the run config, through its rule's exports,
-# and nothing else: --cleanenv keeps the launching shell's own out of the
-# container. The APPTAINERENV_/SINGULARITYENV_ forms get past it, unseen in the
-# job's command, and would replace the run's PSF or options, so a run refuses
-# them, but for the GPU servers' addresses, which allocation.py and
-# gpu_servers.py set.
-_from_shell = sorted(
-    name for name in os.environ
-    if name.startswith(("APPTAINERENV_SP_", "SINGULARITYENV_SP_"))
-    and name.split("ENV_", 1)[1] not in (
-        "SP_JAX_SERVER", "SP_NGMIX_SERVER"))
-if _from_shell:
-    raise WorkflowError(
-        f"The launching shell sets {', '.join(_from_shell)}, which every job would "
-        "read and the run config would not show. Unset them; a variable the run "
-        "needs goes in its config: `apptainer_args: --env NAME=VALUE`.")
+HSC_Z_DIR = config.get("hsc_z_dir") or ""
+NGMIX_CHUNKS = 16
+NGMIX_BACKEND = config["ngmix_backend"]
+if NGMIX_BACKEND not in ("numba", "jax"):
+    raise WorkflowError(f"Invalid ngmix_backend={NGMIX_BACKEND!r}; expected numba or jax.")
+# Per-pixel inverse-variance weights for ngmix: calibrated exposure weight maps
+# under weightmask, or 1/BACKGROUND_RMS^2 under survey.
+# @sc [decision:shape_measurement.galaxy_pixel_weights]
+NGMIX_WEIGHT_SOURCE = ("exposure_weight" if EXPOSURE_MASKING == "weightmask"
+                       else "bkg_rms")
 
 TILES = read_tiles(config["tile_list"])
 if INPUT_TYPE == "data":
     validate_tiles(TILES)
 
-# ngmix fits a tile in chunks, one job each.
-NGMIX_CHUNKS = 16
 
-# Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
-HSC_Z_DIR = config.get("hsc_z_dir") or ""
-NGMIX_BACKEND = config["ngmix_backend"]
-if NGMIX_BACKEND not in ("numba", "jax"):
-    raise WorkflowError(f"Invalid ngmix_backend={NGMIX_BACKEND!r}; expected numba or jax.")
-# Per-pixel inverse-variance weight source for ngmix: the exposure weight maps
-# that weightmask calibrates, or, where the survey's own weights are read, the
-# background's scatter.
-# @sc [decision:shape_measurement.galaxy_pixel_weights]
-NGMIX_WEIGHT_SOURCE = ("exposure_weight" if EXPOSURE_MASKING == "weightmask"
-                       else "bkg_rms")
+# --- 2. Paths, exposure graph, and stage shell ------------------------------
 
-# --- the tiles' exposures ---------------------------------------------------
-# From the lists that prepare_all_tiles writes, and empty before it. An exposure is
-# named by its number (2605805) everywhere but in the archive (2605805p, EXP_NAME).
+INPUTS = config["inputs"]
+OUTPUTS = config["outputs"]
+RUN_DIR = Path(OUTPUTS["run_dir"])
+PRODUCTS_DIR = Path(OUTPUTS["products_dir"])
+INDEX_DB = PRODUCTS_DIR / "index" / "run_index.sqlite"
+# Single campaign name for all merged products (workflow/CONTRACTS: campaign-name-is-run).
+CAMPAIGN = config["run"]
+CONFIG_DIR = Path(workflow.basedir) / "config" / {
+    "data": "cfis", "image_sims": "cfis_image_sims"}[INPUT_TYPE]
+SNAPSHOT_JSON = Path(workflow.basedir).parent / "snapshot.json"
+
+# Exposure lists written by Pass 1 (`prepare_all_tiles`); empty before Pass 1.
 EXP_NAME, TILE_EXP, EXP_TILES = {}, {}, {}
 for _tile in TILES:
     if (_list := build_index.exp_list_path(RUN_DIR, _tile)).exists():
@@ -290,19 +260,36 @@ for _tile in TILES:
             TILE_EXP.setdefault(_tile, []).append(_exp)
             EXP_TILES.setdefault(_exp, []).append(_tile)
 
+PERSISTS_PSF = PSF_MODEL != "fake"
+PSF_EXPOSURES = sorted(EXP_NAME) if PERSISTS_PSF else []
+JAX_SERVER = bool(os.environ.get("SP_JAX_SERVER"))
+
+FINAL_CAT = f"{PRODUCTS_DIR}/final_cat_{CAMPAIGN}.hdf5"
+STAR_CAT = f"{PRODUCTS_DIR}/full_starcat_{CAMPAIGN}.hdf5"
+EXPOSURE_MAPS = {name: f"{PRODUCTS_DIR}/{name}_{CAMPAIGN}.hsp"
+                 for name in ("npoint", "ntaken", "nexp", "nflagged")}
+
+FINAL_CAT_EXTRA_PARAMS = [
+    CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
+        ("hsc_z", HSC_Z_DIR),
+        ("per_image", True),
+        ("colour", CHROMATIC_PSF),
+        ("tractor", TRACTOR_PHOTOMETRY),
+        ("frostz", FROSTZ_PHOTOZ),
+    ) if on]
+APERTURE_PARAM = CONFIG_DIR / "final_cat_aperture.param"
+
 wildcard_constraints:
     tile  = r"\d{3}\.\d{3}",
     exp   = r"\d{6,7}",
     shard = r"\d{2}",
     chunk = r"\d+",
 
-# --- where a tile and an exposure are ----------------------------------------
-# tiles/<2-char prefix>/<ID>/ and exp/<2-char prefix>/<ID>/, the same in the work
-# and in the products. Rules carry the prefix as a wildcard of its own, `shard`.
 TILE_DIR = str(RUN_DIR / "tiles" / "{shard}" / "{tile}")
-EXP_DIR  = str(RUN_DIR / "exp" / "{shard}" / "{exp}")
+EXP_DIR = str(RUN_DIR / "exp" / "{shard}" / "{exp}")
 PROD_TILE_DIR = str(PRODUCTS_DIR / "tiles" / "{shard}" / "{tile}")
-PROD_EXP_DIR  = str(PRODUCTS_DIR / "exp" / "{shard}" / "{exp}")
+PROD_EXP_DIR = str(PRODUCTS_DIR / "exp" / "{shard}" / "{exp}")
+
 
 def tile_dir(tile):
     return f"{RUN_DIR}/tiles/{tile[:2]}/{tile}"
@@ -323,114 +310,32 @@ def forest_dir(tile):
     return f"{tile_dir(tile)}/exp_forest"
 
 def final_cat(tile):
-    """The tile's catalogue."""
     return f"{PRODUCTS_DIR}/tiles/{tile[:2]}/{tile}/final_cat-{tile}.hdf5"
 
 def unit_num(unit):
-    """$SP_UNIT_NUM: ShapePipe's image-number convention, dot -> dash, leading
-    dash (tile ``210.282`` -> ``-210-282``; exposure ``2605805`` -> ``-2605805``).
-    The rules transform the number; configs interpolate $SP_UNIT_NUM into
-    NUMBER_LIST via set_config_number_list."""
+    """$SP_UNIT_NUM: ShapePipe's dashed number convention (210.282 -> -210-282)."""
     return "-" + unit.replace(".", "-")
 
-# What a run computes from the coadds of its bands (run_config.py).
-TRACTOR_CFG = config["tractor"]
-TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
-FROSTZ_BUNDLE = run_config.photoz_bundle(config)
-FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
-APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
-if FROSTZ_PHOTOZ and not TRACTOR_CFG.get("dust_map"):
-    raise WorkflowError("frostz.bundle needs tractor.dust_map: photo-z are fitted to "
-                        "dereddened fluxes.")
-if TRACTOR_PHOTOMETRY:
-    for _bd in TRACTOR_CFG["band_dirs"]:
-        if not Path(_bd).is_dir():
-            raise WorkflowError(
-                f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
-if not TRACTOR_PHOTOMETRY:
-    logger.info("tractor.bands is unset: shapes and r-band detection "
-                "photometry only, no multi-band photometry.")
-
-# The column lists that optional stages append to final_cat.param, in order.
-FINAL_CAT_EXTRA_PARAMS = [
-    CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
-        ("hsc_z", HSC_Z_DIR),
-        ("per_image", True),
-        ("colour", CHROMATIC_PSF),
-        ("tractor", TRACTOR_PHOTOMETRY),
-        ("frostz", FROSTZ_PHOTOZ),
-    ) if on]
-APERTURE_PARAM = CONFIG_DIR / "final_cat_aperture.param"
-
-
 def tractor_phot(tile):
-    """The tile's photometry in the work."""
-    return (
-        f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
-        f"tractor_phot-{tile.replace('.', '-')}.parquet"
-    )
-
+    return (f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+            f"tractor_phot-{tile.replace('.', '-')}.parquet")
 
 def frostz_sed(tile):
-    """The tile's photo-z and spectral moments in the work, written by tile_tractor."""
-    return (
-        f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
-        f"frostz_sed-{tile.replace('.', '-')}.parquet"
-    )
-
-
-def tractor_targets():
-    """Each tile's published Tractor photometry."""
-    if not TRACTOR_PHOTOMETRY:
-        return []
-    return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/tractor_phot-{t}.parquet"
-            for t in TILES]
-
-
-def frostz_targets():
-    """Each tile's published frostz table, from tile_tractor."""
-    if not FROSTZ_PHOTOZ:
-        return []
-    return [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
-            for t in TILES]
-
+    return (f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+            f"frostz_sed-{tile.replace('.', '-')}.parquet")
 
 def aperture_phot(tile):
-    """A tile's photometry on each image, beside its final catalogue."""
     return f"{PRODUCTS_DIR}/tiles/{tile[:2]}/{tile}/aperture_phot-{tile}.parquet"
-
 
 def aperture_targets():
     return [aperture_phot(t) for t in TILES] if APERTURE_PHOTOMETRY else []
 
-
-# Whether exposures have a fitted PSF to keep and to stack: psf_model fake fits none.
-PERSISTS_PSF = PSF_MODEL != "fake"
-PSF_EXPOSURES = sorted(EXP_NAME) if PERSISTS_PSF else []
-
-
 def persisted(exp):
     return f"{prod_exp_dir(exp)}/manifests/exp_persist.json"
 
-
 def exp_map(exp):
-    """The exposure's footprint and defects, one HealSparse map."""
     return f"{prod_exp_dir(exp)}/maps/maps-{exp}.hsp"
 
-
-# --- the run's catalogues and maps -------------------------------------------
-# The merges find their inputs through the index: the paths would not fit in one
-# shell argument.
-FINAL_CAT = f"{PRODUCTS_DIR}/final_cat_{CAMPAIGN}.hdf5"
-STAR_CAT = f"{PRODUCTS_DIR}/full_starcat_{CAMPAIGN}.hdf5"
-EXPOSURE_MAPS = {name: f"{PRODUCTS_DIR}/{name}_{CAMPAIGN}.hsp"
-                 for name in ("npoint", "ntaken", "nexp", "nflagged")}
-
-# Whether a JAX server runs beside the rules on a GPU (gpu_servers.py). A rule that
-# sends it its work keeps the threads that feed it.
-JAX_SERVER = bool(os.environ.get("SP_JAX_SERVER"))
-
-# --- the shell every rule runs ------------------------------------------------
 
 _THREAD_CAPS = " ".join(
     f"{k}={v}" for k, v in (
@@ -438,15 +343,15 @@ _THREAD_CAPS = " ".join(
         ("MKL_NUM_THREADS", 1), ("NUMEXPR_NUM_THREADS", 1),
         ("MALLOC_ARENA_MAX", 2), ("MALLOC_TRIM_THRESHOLD_", 0)))
 
+THREADS_ENV = (
+    "export SP_THREADS={threads} NUMBA_NUM_THREADS={threads}"
+    " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
+)
+
 
 def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None):
-    """A stage's prologue, as bash: the variables its ini file reads, its directories
-    and the list of image numbers, tiles with a dot for survey file names and a dash
-    for simulated ones, exposures by their name in the archive.
-
-    It is params.pre and not part of the rule's shell, where Snakemake would format
-    its braces; what needs {output} or {threads} belongs in sp_shell.
-    """
+    """Bash prologue for a stage: export SP_* variables, write the unit's number
+    file, clear any prior attempt's directory, and cd into $SP_RUN."""
     level, subdir = STAGE_DIR[stage]
     work = tile_dir(unit) if level == "tile" else exp_dir(unit)
     lines = [
@@ -478,27 +383,13 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None):
         lines += [f'mkdir -p "{fe}"',
                   f"printf '%s\\n' '{exp_name or unit}' > \"{fe}/exp_numbers-000-000.txt\""]
 
-    # A second attempt starts over: ShapePipe does not write into an old directory.
     lines.append(f'rm -rf "$SP_RUN/output/{subdir}"')
     lines.append('cd "$SP_RUN"')
     return "\n".join(lines)
 
 
-THREADS_ENV = (
-    "export SP_THREADS={threads} NUMBA_NUM_THREADS={threads}"
-    " OPENBLAS_NUM_THREADS=1 MKL_NUM_THREADS=1\n"
-)
-
-
 def sp_shell(stage, config_name, *, pre="", post="", batch="{threads}"):
-    """A stage's shell: prologue, one shapepipe_run, one completeness check, which
-    runs and records its verdict whether or not shapepipe_run failed. `post` is bash
-    after the check, with $rc 0 where the stage succeeded.
-
-    -b {threads} is the number of images ShapePipe treats at once; a stage whose
-    module starts processes of its own takes batch="1", and THREADS_ENV sizes
-    the modules' own pools (shapepipe.utilities.threads, numba, BLAS).
-    """
+    """Run one shapepipe_run stage and record its completeness verdict."""
     return (
         THREADS_ENV
         + pre
@@ -512,34 +403,39 @@ def sp_shell(stage, config_name, *, pre="", post="", batch="{threads}"):
     )
 
 
-# Start order. Snakemake's MILP scheduler maximizes sum(priority) across
-# started jobs, so each rule's `priority` is its per-core density times its
-# `threads`: exposures use densities 1..12 (exp_split 1, exp_psf 16 for 2..8
-# threads, exp_weightmask 36 for 4 threads = 9/core, exp_persist/maps/clean 12),
-# and tiles use densities 20..80 (tile_ngmix 20, tile_vignets 240 for 8 threads,
-# tile_tractor 40*threads, tile_detect 240 for 4 threads, setup 60, tile_aperture
-# 70*threads, tile_merge_cats/tile_make_cat/clean_tile 80). A ready tile always
-# outranks exposures per core, multi-core tile stages outrank single-core ngmix
-# chunks so no tile's Tractor is starved into a late tail, and masking outranks
-# PSF fits across every thread override.
-include: "rules/prepare.smk"
-include: "rules/exposure.smk"
-include: "rules/tile.smk"
+# --- 3. Pipeline rules, in execution order ----------------------------------
+#
+# Scheduling priorities (rules/*.smk): Snakemake's MILP scheduler maximizes
+# sum(priority) across started jobs, so each rule's priority is its per-core
+# density times its threads: exposures use 1..12/core (exp_split 1, exp_psf 16,
+# exp_weightmask 36, exp_persist/maps/clean 80) and tiles use 20..80/core
+# (tile_ngmix 20, tile_vignets 240, tile_tractor 40*threads, tile_detect 240,
+# setup 60, tile_aperture 280, tile_merge_cats/tile_make_cat/clean_tile 80).
 
-# --- top-level targets ------------------------------------------------------
-rule all:
-    input:
-        [final_cat(t) for t in TILES],
-        tractor_targets(),
-        frostz_targets(),
-        aperture_targets(),
-        FINAL_CAT,
-        [persisted(e) for e in PSF_EXPOSURES],
-        [STAR_CAT, *EXPOSURE_MAPS.values()] if PSF_EXPOSURES else [],
-        # A run that keeps its work to look at (`clean: false`) deletes nothing.
-        [f"{exp_dir(e)}/cleaned" for e in EXP_NAME] if config["clean"] else [],
-        [f"{tile_dir(t)}/cleaned" for t in TILES] if config["clean"] else [],
+# Pass 1: link/uncompress tiles and discover which exposures each tile needs.
+include: "rules/prepare.smk"
 
 rule prepare_all_tiles:
     input:
         [tile_manifest(t, "tile_find_exposures") for t in TILES]
+
+# Pass 2: process exposures (split, weightmask, PSF fit, persist, maps),
+# then tiles (detect, photometry, PSF interpolation, ngmix, catalogue, aperture),
+# then campaign-level merges and cleanup.
+include: "rules/exposure.smk"
+include: "rules/tile.smk"
+
+rule all:
+    default_target: True
+    input:
+        [final_cat(t) for t in TILES],
+        [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/tractor_phot-{t}.parquet"
+         for t in TILES] if TRACTOR_PHOTOMETRY else [],
+        [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
+         for t in TILES] if FROSTZ_PHOTOZ else [],
+        aperture_targets(),
+        FINAL_CAT,
+        [persisted(e) for e in PSF_EXPOSURES],
+        [STAR_CAT, *EXPOSURE_MAPS.values()] if PSF_EXPOSURES else [],
+        [f"{exp_dir(e)}/cleaned" for e in EXP_NAME] if config["clean"] else [],
+        [f"{tile_dir(t)}/cleaned" for t in TILES] if config["clean"] else [],
