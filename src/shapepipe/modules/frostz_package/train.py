@@ -853,171 +853,6 @@ class FrostzTrainer:
         )
         return out
 
-    def fit_hier_prior(
-        self,
-        flux: np.ndarray,
-        err: np.ndarray,
-        ok: np.ndarray,
-        mag: np.ndarray,
-        weights: np.ndarray,
-        init: dict[str, np.ndarray],
-        learn_w: bool = False,
-        learn_tail: bool = False,
-        epochs: int = 6,
-        batch_size: int = 512,
-        lr: float = 6e-3,
-        clip_ev: float = 100.0,
-        tau_w: float = 2.5,
-        seed: int = 0,
-    ) -> dict[str, np.ndarray]:
-        """Fit the magnitude-dependent prior on unlabelled photometry.
-
-        Maximises the shear-weighted marginal log-likelihood over ``(z, k)``
-        with the template likelihood frozen.
-        """
-        f_s, e_s, ok_b = prep_photometry(flux, err, ok)
-        good = (
-            (ok_b.sum(1) >= 3)
-            & np.isfinite(mag)
-            & np.isfinite(weights)
-            & (weights > 0)
-        )
-        f_s, e_s, ok_b = f_s[good], e_s[good], ok_b[good]
-        mag_f = mag[good].astype(np.float32)
-        w_f = (weights[good] / np.mean(weights[good])).astype(np.float32)
-        n_obj = len(mag_f)
-
-        use_a0 = bool(np.any(init["a0"] != 0))
-        use_ag = bool(np.any(init["ag"] != 0))
-        use_ak = bool(np.any(init["ak"] != 0))
-        params = {
-            k: jnp.asarray(v, dtype=jnp.float32) for k, v in init.items()
-        }
-
-        key_lr = {k: 1.0 for k in ("pc", "pd", "pal", "pz0", "pzk")}
-        if learn_tail:
-            key_lr["pdb"] = 1.0
-        if learn_w:
-            key_lr["lnw"] = 1.0
-
-        phi = self._phi(params, use_a0, use_ag, use_ak)
-        flux_t = phi.reshape(-1, len(BANDS)).T
-        flux2_t = (phi * phi).reshape(-1, len(BANDS)).T
-        err_scale = jnp.exp(jnp.clip(params["lnalpha"], -0.5, 1.5))
-        err_floor = jnp.exp(jnp.clip(params["lnsig"], -5.5, -0.8))
-
-        @jax.jit
-        def _step_hier(p, m_opt, v_opt, step_i, lr_now, fb, eb, okb, mb, wb):
-            var = jnp.where(
-                okb,
-                jnp.maximum(
-                    (eb * err_scale[None, :]) ** 2
-                    + (jnp.maximum(fb, 0.0) * err_floor[None, :]) ** 2,
-                    1e-12,
-                ),
-                1.0,
-            )
-            ivar = jnp.where(okb, 1.0 / var, 0.0)
-            wf = jnp.where(okb, fb, 0.0) * ivar
-            c0 = jnp.sum(wf * jnp.where(okb, fb, 0.0), axis=1)
-            num = (wf @ flux_t).reshape(-1, self.nz, self.n_template)
-            den = jnp.maximum(
-                (ivar @ flux2_t).reshape(-1, self.nz, self.n_template), 1e-30
-            )
-            sa = jax.lax.rsqrt(den)
-            am = jnp.maximum(num * sa * sa, sa)
-            c2 = c0[:, None, None] - 2.0 * am * num + (am * am) * den
-            lzk_b = jax.lax.stop_gradient(
-                -0.5 * c2
-                + jnp.log(jnp.clip(sa / jnp.maximum(am, 1e-30), 1e-5, 1.0))
-            )
-
-            def loss_fn(p_):
-                lp = self._ln_prior(p_, mb, "learnt")
-                ev = jax.scipy.special.logsumexp(
-                    lzk_b + lp + self.lntw_j[None, :, None], axis=(1, 2)
-                )
-                ev = jnp.maximum(ev, -clip_ev)
-                reg = (
-                    0.5 * jnp.sum((p_["lnw"] / tau_w) ** 2)
-                    + 0.5 * jnp.sum((p_["pc"] / 2.5) ** 2)
-                    + 0.5 * jnp.sum((p_["pd"] / 1.0) ** 2)
-                    + 0.5 * jnp.sum(((p_["pal"] - 0.5) / 1.2) ** 2)
-                    + 0.5 * jnp.sum((p_["pz0"] / 1.5) ** 2)
-                    + 0.5 * jnp.sum(((p_["pzk"] - 0.25) / 0.8) ** 2)
-                    + 0.5 * jnp.sum((p_["pdb"] / 0.5) ** 2)
-                ) / jnp.float32(max(n_obj, 1))
-                return -jnp.mean(wb * ev) + reg
-
-            loss, grads = jax.value_and_grad(loss_fn)(p)
-            b1, b2, eps = (
-                jnp.float32(0.9),
-                jnp.float32(0.999),
-                jnp.float32(1e-8),
-            )
-            st = (step_i + 1).astype(jnp.float32)
-            bc1 = jnp.float32(1.0) - b1**st
-            bc2 = jnp.float32(1.0) - b2**st
-            ok_step = jnp.isfinite(loss)
-            new_p, new_m, new_v = dict(p), dict(m_opt), dict(v_opt)
-            for k, mult in key_lr.items():
-                g = jnp.where(
-                    jnp.isfinite(grads[k]),
-                    jnp.clip(grads[k], -10.0, 10.0),
-                    jnp.float32(0.0),
-                ).astype(jnp.float32)
-                mk = (b1 * m_opt[k] + (jnp.float32(1.0) - b1) * g).astype(
-                    jnp.float32
-                )
-                vk = (
-                    b2 * v_opt[k] + (jnp.float32(1.0) - b2) * (g * g)
-                ).astype(jnp.float32)
-                upd = (
-                    p[k]
-                    - (lr_now * jnp.float32(mult))
-                    * (mk / bc1)
-                    / (jnp.sqrt(vk / bc2) + eps)
-                ).astype(jnp.float32)
-                new_m[k] = jnp.where(ok_step, mk, m_opt[k]).astype(jnp.float32)
-                new_v[k] = jnp.where(ok_step, vk, v_opt[k]).astype(jnp.float32)
-                new_p[k] = jnp.where(ok_step, upd, p[k]).astype(jnp.float32)
-            return new_p, new_m, new_v, loss
-
-        rng = np.random.default_rng(seed)
-        bs = min(batch_size, n_obj)
-        n_steps = max(1, epochs * max(1, n_obj // bs))
-        m_opt = {k: jnp.zeros_like(params[k]) for k in key_lr}
-        v_opt = {k: jnp.zeros_like(params[k]) for k in key_lr}
-        step_i = 0
-        for _ in range(epochs):
-            perm = rng.permutation(n_obj)
-            for s in range(0, max(1, n_obj - bs + 1), bs):
-                idx = perm[s : s + bs]
-                warm = min(1.0, (step_i + 1) / max(10, min(100, n_steps // 4)))
-                lr_now = float(
-                    lr
-                    * warm
-                    * 0.5
-                    * (1.0 + np.cos(np.pi * min(step_i, n_steps) / n_steps))
-                )
-                params, m_opt, v_opt, _ = _step_hier(
-                    params,
-                    m_opt,
-                    v_opt,
-                    jnp.int32(step_i),
-                    jnp.float32(lr_now),
-                    jnp.asarray(f_s[idx]),
-                    jnp.asarray(e_s[idx]),
-                    jnp.asarray(ok_b[idx]),
-                    jnp.asarray(mag_f[idx]),
-                    jnp.asarray(w_f[idx]),
-                )
-                step_i += 1
-        return {
-            k: np.array(v, dtype=np.float32, copy=True)
-            for k, v in params.items()
-        }
-
     def write_bundle(
         self,
         out_path: Path,
@@ -1119,7 +954,6 @@ def train_from_table(
     prior_mix: float = 0.5,
     corrected_moments: bool = True,
     unlabeled_path: Path | None = None,
-    hier_prior: bool = False,
     joint_fluxes: bool = False,
     seed: int = 0,
 ) -> tuple[int, str]:
@@ -1127,8 +961,7 @@ def train_from_table(
 
     When ``unlabeled_path`` is supplied, the likelihood is weighted to match
     the shear-sample r-magnitude distribution while the two-bank redshift
-    prior remains purely spectroscopic (50% deep fields, 50% all spectra)
-    unless ``hier_prior`` is enabled.
+    prior remains purely spectroscopic (50% deep fields, 50% all spectra).
     """
     import pyarrow.parquet as pq
 
@@ -1148,7 +981,7 @@ def train_from_table(
     trainer = FrostzTrainer(templates_path)
     if unlabeled_path is not None:
         udf = pq.read_table(unlabeled_path).to_pandas()
-        fu, eu, oku, magu = _extract_columns(
+        _, _, _, magu = _extract_columns(
             udf, flux_prefix, err_prefix, flux_suffix
         )
         wu = (
@@ -1157,14 +990,9 @@ def train_from_table(
             else np.ones(len(udf), dtype=np.float64)
         )
         w_lik = lensing_r_weights(zs, mag, magu, wu, flatten_z=True)
-        w_spec_prior = (
-            lensing_r_weights(zs, mag, magu, wu, flatten_z=False)
-            if hier_prior
-            else np.ones(len(zs), dtype=np.float32)
-        )
     else:
         w_lik = training_weights(zs, mag, flatten_z=True, flatten_r=True)
-        w_spec_prior = np.ones(len(zs), dtype=np.float32)
+    w_spec_prior = np.ones(len(zs), dtype=np.float32)
 
     if joint_fluxes and "FLUX_SW_r" in df.columns:
         f_sw, e_sw, ok_sw, mag_sw = _extract_columns(
@@ -1279,32 +1107,15 @@ def train_from_table(
         lr=8e-3,
         seed=seed + 20,
     )
-    if hier_prior and unlabeled_path is not None:
-        p0 = trainer.fit_hier_prior(
-            fu,
-            eu,
-            oku,
-            magu,
-            wu,
-            init=p_deep,
-            epochs=6,
-            batch_size=512,
-            lr=6e-3,
-            seed=seed + 30,
-        )
-        banks = (f"own_{mode}_hier", f"own_{mode}_spec_lr")
-    else:
-        p0 = p_deep
-        banks = (f"own_{mode}_deep", f"own_{mode}_all")
     return trainer.write_bundle(
         out_path,
         lik,
-        p0,
+        p_deep,
         p1,
         prior_mix=prior_mix,
         mode=mode,
         corrected_moments=corrected_moments,
-        bank_names=banks,
+        bank_names=(f"own_{mode}_deep", f"own_{mode}_all"),
     )
 
 
@@ -1329,7 +1140,6 @@ def main(argv: list[str] | None = None) -> None:
     p_tr.add_argument("--spectra", type=Path, required=True)
     p_tr.add_argument("--out", type=Path, required=True)
     p_tr.add_argument("--unlabeled", type=Path, default=None)
-    p_tr.add_argument("--hier-prior", action="store_true")
     p_tr.add_argument("--joint-fluxes", action="store_true")
     p_tr.add_argument("--flux-prefix", default="FLUX_AP")
     p_tr.add_argument("--err-prefix", default="FLUXERR_AP")
@@ -1365,7 +1175,6 @@ def main(argv: list[str] | None = None) -> None:
             prior_mix=args.prior_mix,
             corrected_moments=not args.raw_moments,
             unlabeled_path=args.unlabeled,
-            hier_prior=args.hier_prior,
             joint_fluxes=args.joint_fluxes,
             seed=args.seed,
         )

@@ -468,19 +468,8 @@ def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path
     assert np.median(np.abs(res["Z_PHOT"] - zs)) < 0.03
     assert res["CHROM_VALID"].all()
 
-    # Unlabelled hierarchical prior and lensing-r weights work end-to-end
+    # Lensing-r likelihood weights work end-to-end
     from shapepipe.modules.frostz_package.train import lensing_r_weights
 
     w_lr = lensing_r_weights(zs, mag, mag, np.ones_like(mag), flatten_z=True)
     assert np.isfinite(w_lr).all() and (w_lr > 0).all()
-    p_hier = trainer.fit_hier_prior(
-        flux_obs, err_obs, ok, mag, np.ones_like(mag), init=prior0,
-        epochs=4, batch_size=64, lr=5e-3, seed=4,
-    )
-    out_h = tmp_path / "trained_hier.npz"
-    trainer.write_bundle(
-        out_h, lik, p_hier, prior1, prior_mix=0.5, mode="ag",
-        corrected_moments=True,
-    )
-    res_h = FrostzBundle(out_h).fit(flux_obs, err_obs, ok, mag)
-    assert np.isfinite(res_h["Z_PHOT"]).all() and res_h["CHROM_VALID"].all()
