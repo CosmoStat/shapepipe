@@ -709,13 +709,15 @@ def test_make_cat_runner_keeps_every_per_image_row(tmp_path):
         npt.assert_array_equal(cat["NGMIX_DETECTED_1P"][()], [1, 0, 0, 1])
         npt.assert_allclose(cat["NGMIX_G1_NOSHEAR"][()], [0.1, 0.11, -10.0, 0.3])
         npt.assert_allclose(cat["NGMIX_DET_NU_NOSHEAR"][()], [10.0, 11.0, np.nan, 30.0])
-        # Every column the merge asks for is there.
+        # Every column the merge asks for is there; tile_detect made those of the tile object.
         param = Path(__file__).parents[2] / "workflow/config/cfis/final_cat_per_image.param"
         asked = {
             line for line in param.read_text().split("\n")
             if line and not line.startswith("#")
         }
-        assert asked == {
+        assert asked - {
+            "OBJECT_ID", "PSF_DET", "BLEND_ID", "N_BLEND", "MASK_NATIVE", "STAR_FLAG",
+        } == {
             name for name in cat
             if name in ("NGMIX_SLOT", "RA", "DEC", "TILE_OBJECT_DIST")
             or name.startswith(("NGMIX_DET", "NGMIX_RA_", "NGMIX_DEC_"))

@@ -16,6 +16,7 @@ from shapepipe.modules.ngmix_package.exposures import (
     Exposures,
     GivenPsfs,
     PsfexModels,
+    patch_range,
 )
 from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_FILL,
@@ -23,7 +24,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_NOISE,
     METACAL_PSF,
     NGMIX_BACKEND,
-    SEED_BOX_RANK,
     WEIGHT_SOURCE,
     WEIGHT_SOURCES,
     ExposureWCSLog,
@@ -207,12 +207,17 @@ def ngmix_runner(
         # No batch saving
         save_batch = -1
 
-    # First and last catalogue row (1-based) to process. Read via
-    # ``getexpanded`` so an orchestrator can drive the chunk bounds from
-    # environment variables (``$NGMIX_ROW_MIN`` and friends); ``getexpanded``
-    # is the only accessor in ShapePipe's config that expands ``$VAR``.
-    id_obj_min = int(config.getexpanded(module_config_sec, "ID_OBJ_MIN"))
-    id_obj_max = int(config.getexpanded(module_config_sec, "ID_OBJ_MAX"))
+    # The part of the tile to process: with per-image detection the CHUNK-th of
+    # N_CHUNKS equal runs of its patches, otherwise its catalogue's rows
+    # ID_OBJ_MIN to ID_OBJ_MAX. ``getexpanded`` expands environment variables.
+    if per_image_detection:
+        id_obj_min, id_obj_max = patch_range(*(
+            int(config.getexpanded(module_config_sec, key))
+            for key in ("CHUNK", "N_CHUNKS")
+        ))
+    else:
+        id_obj_min = int(config.getexpanded(module_config_sec, "ID_OBJ_MIN"))
+        id_obj_max = int(config.getexpanded(module_config_sec, "ID_OBJ_MAX"))
 
     # Centroid source for the galaxy Jacobian origin: "wcs" (default -- the
     # coadd-centroid offset the stamp extractor propagates on the vignette)
@@ -360,14 +365,6 @@ def ngmix_runner(
         )
     w_log.info(f"NGMIX_BACKEND = {backend}")
 
-    # SEED_BOX_RANK (optional, environment-expanded boolean): objects sharing
-    # a position-seed box get their own random streams. Absent takes
-    # SEED_BOX_RANK; the workflow sets it from `ngmix_seed_box_rank`.
-    seed_box_rank = config.getexpandedboolean(
-        module_config_sec, "SEED_BOX_RANK", fallback=SEED_BOX_RANK
-    )
-    w_log.info(f"SEED_BOX_RANK = {seed_box_rank}")
-
     # Initialise class instance
     ngmix_inst = Ngmix(
         input_file_list,
@@ -389,7 +386,6 @@ def ngmix_runner(
         defect_fill=defect_fill,
         weight_source=weight_source,
         backend=backend,
-        seed_box_rank=seed_box_rank,
         hsc_z_path=hsc_z_path,
         exposures=exposures,
         sed=sed,

@@ -3,6 +3,7 @@
 import importlib
 import json
 from pathlib import Path
+import pickle
 import shutil
 import sqlite3
 import subprocess
@@ -15,7 +16,6 @@ import pytest
 from sqlitedict import SqliteDict
 
 from shapepipe.modules.merge_headers_package.merge_headers import merge_headers
-from shapepipe.modules.vignetmaker_package.vignetmaker import VignetMaker
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
 from shapepipe.modules.ngmix_runner import ngmix_runner
 from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import MergeSep
@@ -25,18 +25,18 @@ from shapepipe.pipeline.config import CustomParser
 from tests.module.test_sextractor_post_process import (
     _make_ccd_wcs, _write_exposure_headers,
 )
-from tests.module.test_ngmix_empty_tile import _RecordingLogger, _runner_config
+from tests.module.test_ngmix_empty_tile import _RecordingLogger
 
 
 @pytest.mark.parametrize("epoch_slots", [None, 12])
 def test_zero_object_tile_modules_and_publication(
-        tmp_path, monkeypatch, epoch_slots, *, tile="177.257", n_chunks=2,
-        products_dir=None, exposure="2360341"):
+        tmp_path, monkeypatch, epoch_slots):
+    tile, n_chunks, exp = "177.257", 2, "2360341"
     scripts = Path(__file__).resolve().parents[2] / "workflow/scripts"
     monkeypatch.syspath_prepend(str(scripts))
     complete = importlib.import_module("completeness")
     number = "-" + tile.replace(".", "-")
-    products_dir = products_dir or tmp_path / "products"
+    products_dir = tmp_path / "products"
     run = tmp_path / tile
     log = _RecordingLogger()
 
@@ -55,7 +55,6 @@ def test_zero_object_tile_modules_and_publication(
         return record
 
     # Fir 177.257's one exposure, on an image without objects.
-    exp = exposure
     npy = tmp_path / f"headers-{exp}.npy"
     _write_exposure_headers(npy)
     merge_headers([[str(npy)]], str(tmp_path), tile_number=number)
@@ -77,52 +76,43 @@ def test_zero_object_tile_modules_and_publication(
         "TILE_DETECTION_RUNNER", log,
     )
     cat = detected / f"sexcat{number}.fits"
-    seg = detected / f"segmentation{number}.fits"
     manifest("tile_detect")
     with fits.open(cat) as hdus:
         assert len(hdus["EPOCH_0"].data) == 0
         assert len(hdus["LDAC_OBJECTS"].data) == 0
-        assert hdus["LDAC_OBJECTS"].data["SEG_VIGNET"].shape == (0, 51, 51)
-        assert hdus["LDAC_OBJECTS"].data["SEG_VIGNET"].dtype.kind == "i"
 
-    # Real PSF interpolation and all four multi-epoch vignette stores.
+    # Real PSF interpolation.
     psfout = output("run_sp_tile_PiViVi", "psfex_interp_runner")
     psf = PSFExInterpolator(None, str(cat), str(psfout), number, log,
                             pos_params=["XWIN_WORLD", "YWIN_WORLD"])
     psf.process_me([str(tmp_path)], "psf", headers)
-    viout = output("run_sp_tile_PiViVi", "vignetmaker_runner")
-    vi = VignetMaker(str(cat), "SPHE", ["XWIN_WORLD", "YWIN_WORLD"],
-                     str(viout), number, log)
-    vi.process_me([[str(tmp_path)]], ["image", "weight", "flag"], headers, 1,
-                  str(seg))
-    bgout = viout
-    vi = VignetMaker(str(cat), "SPHE", ["XWIN_WORLD", "YWIN_WORLD"],
-                     str(bgout), number, log)
-    vi.process_me([[str(tmp_path)]], ["exp_background", "exp_background_rms"],
-                  headers, 1, str(seg))
-    stores = [viout / f"{name}_vignet{number}.sqlite"
-              for name in ["image", "weight", "flag"]]
     psfpath = psfout / f"galaxy_psf{number}.sqlite"
-    bgpath = bgout / f"exp_background_vignet{number}.sqlite"
-    for path in [*stores, psfpath, bgpath]:
-        with SqliteDict(str(path)) as db:
-            assert len(db) == 0
+    with SqliteDict(str(psfpath)) as db:
+        assert len(db) == 0
     monkeypatch.setenv("SP_PSF", "psfex")
     manifest("tile_vignets")
 
-    # Run both chunks, merge their five empty shear HDUs, assemble HDF5.
+    # Run both chunks as the workflow does, on an exposure without a PSF; merge their
+    # five empty shear HDUs, assemble HDF5.
+    exposures, psf_dict = tmp_path / "exp", tmp_path / "psf.pickle"
+    psf_dict.write_bytes(pickle.dumps({}))
+    for runner in ("split_exp_runner", "detection_runner"):
+        (exposures / exp[:2] / exp / "output/run_sp_x" / runner / "output").mkdir(parents=True)
+    exp_numbers = tmp_path / "exp_numbers.txt"
+    exp_numbers.write_text(f"{exp}\n")
+    for name, value in dict(
+            SP_PSF="fake", PSF_DICT=str(psf_dict), SP_EXP=str(exposures),
+            NGMIX_N_CHUNKS=str(n_chunks), SP_NGMIX_WEIGHT_SOURCE="exposure_weight").items():
+        monkeypatch.setenv(name, value)
     for k in range(1, n_chunks + 1):
         monkeypatch.setenv("SP_NGMIX_CHUNK", str(k))
         ngout = output(f"run_sp_tile_ngmix_Ng{k}u", "ngmix_runner")
         log.messages.clear()
-        config = _runner_config()
-        config.set("NGMIX_RUNNER", "BLEND_HANDLING", "uberseg")
-        config.set("NGMIX_RUNNER", "ID_OBJ_MIN", str(k))
-        config.set("NGMIX_RUNNER", "ID_OBJ_MAX", str(k))
+        config = CustomParser()
+        config.read(scripts.parent / "config/cfis/config_tile_Ng.ini")
         assert ngmix_runner(
-            [str(cat), str(stores[0]), str(bgpath), str(psfpath),
-             str(stores[1]), str(stores[2]), headers],
-            {"output": str(ngout)}, number, config, "NGMIX_RUNNER", log,
+            [str(cat), headers, str(exp_numbers)], {"output": str(ngout)}, number, config,
+            "NGMIX_RUNNER", log,
         ) == (None, None)
         logs = ngout.parent / "logs"
         logs.mkdir()
@@ -151,7 +141,6 @@ def test_zero_object_tile_modules_and_publication(
         assert "TILE_ID" in h5 and "NGMIX_MCAL_FLAGS" in h5
         assert len(h5) > 50
         assert all(d.shape[0] == 0 for d in h5.values())
-    monkeypatch.setenv("NGMIX_N_CHUNKS", str(n_chunks))
     made = manifest("tile_make_cat")
     assert made["epoch_cuts"]["totals"] == dict(
         considered=0, masked_fraction=0, footprint_defect=0, failed=0, objects_emptied=0)

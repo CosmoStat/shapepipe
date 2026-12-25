@@ -205,8 +205,9 @@ def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     cat.write_bytes(b"x")
     (local / "sp.log").write_text("log\n")
     dest.mkdir()
-    status = {"exit_code": 0, "partial": False, "n_tiles": 1}
+    status = {"exit_code": 0, "partial": False, "n_tiles": 1, "job": "42"}
     assert allocation.publish(local, dest, status)
+    assert not (dest / "logs/sp-42.log").exists()
     assert not (dest / "products/exp").exists()
     headers = json.loads((dest / "psf_headers.json").read_text())
     assert headers == {"2104569-12": {k: v for k, v in header.items() if k != "OTHER"}}
@@ -217,6 +218,7 @@ def test_publish_reads_psf_headers_and_marks_complete(tmp_path):
     (dest / "COMPLETE.json").unlink()
     assert not allocation.publish(local, dest, dict(status, partial=True, exit_code=143))
     assert not (dest / "COMPLETE.json").exists()
+    assert (dest / "logs/sp-42.log").read_text() == "log\n"
 
 
 def test_a_job_on_a_full_node_requeues_without_it(monkeypatch):

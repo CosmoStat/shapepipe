@@ -4,7 +4,7 @@ Verifies that:
 - Setting `exposure_masking: survey` expands every exposure and tile config
   identically to `split_exp_runner`.
 - `exposure_masking: weightmask` (data default) switches
-  `DETECTION_RUNNER.INPUT_DIR`, `VIGNETMAKER_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
+  `DETECTION_RUNNER.INPUT_DIR`, `NGMIX_RUNNER.ME_IMAGE_EXP_RUNNERS`, and
   `exp_maps.py --flag-dir` without breaking any committed config or
   completeness invariant.
 """
@@ -107,13 +107,13 @@ def test_file_handler_resolves_weight_and_flag_from_weightmask_first(
     assert resolved["flag"] == str(wm_dir)
 
 
-def test_tile_vignets_config_switches_mask_runner(monkeypatch):
+def test_tile_ngmix_config_switches_mask_runner(monkeypatch):
     """ME_IMAGE_EXP_RUNNERS pairs flag and weight with SP_EXP_MASK_RUNNER."""
     monkeypatch.delenv("SP_EXP_MASK_RUNNER", raising=False)
 
     parser = CustomParser()
-    parser.read(CONFIG_DIR / "config_tile_PiViVi_psfex.ini")
-    assert parser.getlist("VIGNETMAKER_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
+    parser.read(CONFIG_DIR / "config_tile_Ng.ini")
+    assert parser.getlist("NGMIX_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
         "split_exp_runner",
         "split_exp_runner",
         "split_exp_runner",
@@ -122,7 +122,7 @@ def test_tile_vignets_config_switches_mask_runner(monkeypatch):
     ]
 
     monkeypatch.setenv("SP_EXP_MASK_RUNNER", "weightmask_runner")
-    assert parser.getlist("VIGNETMAKER_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
+    assert parser.getlist("NGMIX_RUNNER", "ME_IMAGE_EXP_RUNNERS") == [
         "weightmask_runner",
         "split_exp_runner",
         "weightmask_runner",
@@ -174,14 +174,14 @@ def test_exp_maps_source_ccds_honors_flag_dir(tmp_path):
 def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(
     tmp_path, monkeypatch
 ):
-    """config_tile_Ng_template.ini expands SP_NGMIX_WEIGHT_SOURCE and
+    """config_tile_Ng.ini expands SP_NGMIX_WEIGHT_SOURCE and
     ngmix_runner skips opening BKG_RMS_VIGNET_PATH under exposure_weight."""
     from types import SimpleNamespace
     from sqlitedict import SqliteDict
     import shapepipe.modules.ngmix_runner as ngmix_runner_mod
 
     parser = CustomParser()
-    parser.read(CONFIG_DIR / "config_tile_Ng_template.ini")
+    parser.read(CONFIG_DIR / "config_tile_Ng.ini")
     monkeypatch.setenv("SP_NGMIX_WEIGHT_SOURCE", "exposure_weight")
     assert (
         parser.getexpanded("NGMIX_RUNNER", "WEIGHT_SOURCE")

@@ -29,13 +29,13 @@ meanings are fixed:**
 
 Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
 the bands measured, and `PHOTOMETRY_PSF_STARS`, the stars Tractor's PSFs were
-made from: a tile with none has no photometry. The columns describe the tile detection. With per-image detection a detection has one
+made from: a tile with none has no photometry. The columns describe the tile detection. A detection has one
 row per `NGMIX_SLOT`, which repeats them, so `OBJECT_ID` alone is not unique:
 `NGMIX_SLOT == 0` keeps each detection once, and (`OBJECT_ID`, `NGMIX_SLOT`)
 names a row.
 
-Per-image detection (`per_image_detection: true`) finds galaxies on the whole
-sky of the tile, whatever the tile detection found, and adds
+Galaxies are detected again on each metacalibrated image, on the whole
+sky of the tile, whatever the tile detection found, which adds
 (`<TYPE>` is `NOSHEAR`, `1P`, `1M`, `2P` or `2M`; the full list is
 `config/cfis/final_cat_per_image.param`):
 
@@ -136,7 +136,7 @@ reads them.
 ## Publishing the survey, pixel by pixel
 
 `workflow/scripts/publish_pixel.py` builds one order-5 pixel's galaxy and star catalogues, per-pixel exposure metadata slice, and four maps, uploads each file, and rebuilds the catalogue partition lists from VOSpace.
-Every galaxy row is keyed by `OBJECT_ID` (int64) and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and the row's position alone (`RA`, `DEC` under `per_image_detection`, else `XWIN_WORLD`, `YWIN_WORLD`): true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
+Every galaxy row is keyed by `OBJECT_ID` (int64) and carries a boolean `PRIMARY` column computed by `tile_universe.primary_mask` from the tile ID and the row's position alone (`RA`, `DEC`): true when the object falls inside the tile's half-open declination band `[dec0 - 0.25°, dec0 + 0.25°)` (`dec0 = y/2 - 90`) and the circularly wrapped RA midpoint interval between grid neighbours `x - 1` and `x + 1` (pairing `x = 0` across RA 0°/360° with the row's last included tile `x_max = ceil(720 cos(dec0)) - 1`).
 Every star row matches within 0.5" on the unit sphere against pre-slice `PRIMARY == True` tile detections for the pixel to carry the same nullable `int64` `OBJECT_ID` across exposures and tile overlaps (Parquet `NULL` when unmatched), while keeping `(EXP_ID, CCD_NB, SOURCE_ORDINAL)` as its per-row key.
 `persist_exp.py` captures FITS header telemetry (`MJD_OBS`, `AIRMASS`, `EXPTIME`, `QRUNID`, `CRUNID`, `RUNID`, `PHOTZP`, `SPOZPMED`, weather telemetry) under `exposure_header` in `exp_persist.json` ; exposures without that key carry null header columns.
 `build_hats_pixel.py` combines `exposure_header` with sky-coordinate validation-star HSM seeing (`FWHM_STAR_MEDIAN`/`P16`/`P84`/`IQR` and `FWHM_PSF_MEDIAN` in arcsec, `T_STAR_MEDIAN`/`T_PSF_MEDIAN` in arcsec², ratio-of-sums `DT_FRAC`, reduced-shear `G1_STAR_MEDIAN`/`G2_STAR_MEDIAN`/`DG1_MEAN`/`DG2_MEAN`, `N_STARS_CLEAN`, `N_CCDS_VALID`) into a write-once per-pixel slice `exposures/by_pixel/Npix=<p>.parquet`.

@@ -350,9 +350,8 @@ decisions:
       and ngmix receive native-pixel effective-PSF stamps whatever the model's sampling. With
       STAMP_PHASE = True, each stamp is drawn at the sub-pixel phase
       of the stamp it is compared with: the star's VIGNET (cut around the rounded
-      X_IMAGE pixel) in validation, and each epoch's galaxy stamp (the vignetmaker OFFSET) on
-      the multi-epoch path. psfex_interp stores the per-epoch PSF OFFSET alongside the stamp,
-      and ngmix moves the PSF Jacobian origin by +OFFSET and the galaxy Jacobian origin by -OFFSET
+      X_IMAGE pixel) in validation, and each epoch's galaxy stamp on
+      the multi-epoch path, where ngmix evaluates the models itself. ngmix moves the PSF Jacobian origin by +OFFSET and the galaxy Jacobian origin by -OFFSET
       so multi-epoch metacal deconvolution stays registered across epochs. Values:
       config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True;
       config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True.

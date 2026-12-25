@@ -29,8 +29,7 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
         campaign.apply_example(example)
     rules, ngmix, merge = _plan(campaign, resolve_dag)
     assert "tile_tractor" not in rules
-    assert "config_tile_Ng_per_image.ini" in ngmix
-    assert "final_cat_native.param" in merge
+    assert "config_tile_Ng.ini" in ngmix
     assert "final_cat_per_image.param" in merge
 
 
@@ -69,7 +68,7 @@ def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag)
     assert f"export SP_HSC_Z_DIR='{tiles}'" in ngmix
     assert "export SP_PSFEX_REG_PRIOR='stack5'" in psf
     assert f"export SP_GAIA_COLOUR_CAT='{campaign.root}/inputs/aux/gaia_dr3_unions.h5'" in psf
-    for name in ("hsc_z", "native", "per_image", "colour", "tractor", "frostz"):
+    for name in ("hsc_z", "per_image", "colour", "tractor", "frostz"):
         assert f"final_cat_{name}.param" in merge
     assert "--aperture-param" in merge
 

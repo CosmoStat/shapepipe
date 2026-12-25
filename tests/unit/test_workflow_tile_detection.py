@@ -47,14 +47,5 @@ def _stage_dir(tmp_path, runner, n):
 
 def test_stage_counts(tmp_path):
     ok, details = completeness.check_counts(
-        "tile_detect", _stage_dir(tmp_path, "tile_detection_runner", 2))
-    assert ok and details == [("tile_detection_runner", 2, 2, False)]
-
-
-def test_per_image_detection_makes_no_vignettes(tmp_path, monkeypatch):
-    """Without the galaxy stamps tile_vignets is complete only where ngmix
-    cuts its own."""
-    run_dir = _stage_dir(tmp_path, "psfex_interp_runner", 1)
-    assert not completeness.check_counts("tile_vignets", run_dir)[0]
-    monkeypatch.setenv("SP_PER_IMAGE_DETECTION", "True")
-    assert completeness.check_counts("tile_vignets", run_dir)[0]
+        "tile_detect", _stage_dir(tmp_path, "tile_detection_runner", 1))
+    assert ok and details == [("tile_detection_runner", 1, 1, False)]

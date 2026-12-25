@@ -117,7 +117,6 @@ remain, and a run config that sets any other stops.
 | `psfex_reg_prior` | the PSF's focal-plane prior is being compared |
 | `clean`, `persist_exp` | what a run deletes and keeps |
 | `psf_galaxies_held_out` | τ₂, galaxy shapes against the residuals of the held-out stars, needs a PSF fitted without them |
-| `per_image_detection` | detecting again on each metacalibrated image, or once on the tile |
 | `ngmix_backend` | shapes on the CPU or a GPU |
 
 `config.yaml` describes each beside its default. `tractor: {bands: }` measures shapes in r
@@ -200,4 +199,5 @@ Check out its commit; that checkout's own README and examples say how to run it.
 - **Exposures and tiles are deleted when nothing needs them** (`clean`), after
   their products are in `products_dir`.
 - `logs/sp.log` ends with what failed and why, and `products/index/run_report.json` has all
-  of it. `CONTRACTS` holds the rules that `workflow/` must keep.
+  of it. When a block runs again, the failed attempt's log stays as `logs/sp-<job>.log`.
+- `CONTRACTS` holds the rules that `workflow/` must keep.

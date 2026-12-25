@@ -21,6 +21,7 @@ describes the catalogues column by column. The design record is
 
 ## Neighbour masks on the exposure grid
 
-ngmix fits each galaxy on single-exposure stamps, but its neighbour, footprint and off-tile masks come from detection on the tile.
-The multi-epoch vignetmaker therefore takes tile detection's `segmentation` image as a fourth input (after `sexcat`, `log_exp_headers` and `exp_numbers`) and stores, with every image epoch, the segmentation sampled at that exposure stamp's own pixel centres through both WCSs: `SEG_VIGNET` (int32 labels), `NEIGHBOUR` and `OFF_TILE` (bool).
+The workflow detects galaxies on each metacalibrated image, and their neighbour masks come from there.
+A configuration of your own can instead have ngmix fit the tile catalogue's objects on single-exposure stamps, whose neighbour, footprint and off-tile masks come from detection on the tile.
+The multi-epoch vignetmaker then takes tile detection's `segmentation` image as a fourth input (after `sexcat`, `log_exp_headers` and `exp_numbers`) and stores, with every image epoch, the segmentation sampled at that exposure stamp's own pixel centres through both WCSs: `SEG_VIGNET` (int32 labels), `NEIGHBOUR` and `OFF_TILE` (bool).
 Its labels are the catalogue's `NUMBER`, and -1 for light that is no object's own.
