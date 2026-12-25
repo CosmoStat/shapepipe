@@ -279,7 +279,6 @@ def _sersic_amp_and_grad(kx, ky, logre, n, g1, g2, point, tbl):
     u_raw = mxx * kx2 + mxy * two_kx_ky + myy * ky2
     u_pos = jnp.maximum(u_raw, 0.0)
     u_safe = u_pos + 1e-30
-    # Not log10(exp(logre) * ...), whose rounding the whole image would share.
     logq = logre * _INV_LN10 + np.float32(0.5) * jnp.log10(u_safe)
 
     # The index is one number a source: its spline is summed once, over whole
