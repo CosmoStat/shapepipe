@@ -680,3 +680,48 @@ def test_judge_reserve_excludes_gaia_binaries(tmp_path):
         header = fits.getheader(dotpsf, 1)
         assert header["RSV_N"] == n_clean
         assert header["RSV_OK"] is True
+
+
+def test_judge_reserve_prefers_certain_single_stars_when_five_available(tmp_path):
+    """When a CCD has >= 5 valid GAIA_BINARY == 0 reserve stars, judge on those
+    alone so unconfirmed GAIA_BINARY == 2 stars cannot falsely fail the CCD;
+    below 5, fall back to GAIA_BINARY != 1."""
+    dotpsf = tmp_path / "model.psf"
+    _write_dotpsf(dotpsf, np.zeros((6, 11, 11)), 1.0)
+    cat_path = tmp_path / "stars.fits"
+    _write_galaxy_catalogue(cat_path, X_IMAGE=[1.5], Y_IMAGE=[3.5])
+    interp = PSFExInterpolator(
+        dotpsf_path=str(dotpsf),
+        galcat_path=str(cat_path),
+        output_path=str(tmp_path),
+        img_number="-2086537-0",
+        w_log=SimpleNamespace(info=lambda message: None),
+        reserve_gate={"max_dg": 0.04, "max_dT": 0.08},
+    )
+
+    # 6 clean certain single stars + 8 noisy GAIA_BINARY == 2 stars:
+    # judging on all != 1 would fail, whereas >= 5 certain single stars passes.
+    n0, n2 = 6, 8
+    psf = np.zeros((n0 + n2, 7), dtype=float)
+    psf[:, 2] = 2.0
+    star = psf.copy()
+    star[n0:, 0] = 0.25
+    star[n0:, 2] = 2.6
+    interp.psf_shapes = psf
+    interp.star_shapes = star
+    gb = np.array([0] * n0 + [2] * n2, dtype=np.int16)
+    assert interp._judge_reserve(gb)
+    header = fits.getheader(dotpsf, 1)
+    assert header["RSV_N"] == n0
+    assert header["RSV_OK"] is True
+
+    # Below 5 certain single stars (4 clean gb==0 + 5 clean gb==2), fall back to != 1.
+    psf_fb = np.zeros((9, 7), dtype=float)
+    psf_fb[:, 2] = 2.0
+    interp.psf_shapes = psf_fb
+    interp.star_shapes = psf_fb.copy()
+    gb_fb = np.array([0] * 4 + [2] * 5, dtype=np.int16)
+    assert interp._judge_reserve(gb_fb)
+    header = fits.getheader(dotpsf, 1)
+    assert header["RSV_N"] == 9
+    assert header["RSV_OK"] is True
