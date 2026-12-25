@@ -104,7 +104,7 @@ def _mean_half(chips):
             continue
         np.subtract(image, np.float32(sky[chip]), out=buf, casting="unsafe")
         buf /= np.float32(n)
-        buf[np.abs(buf) >= np.float32(5.0)] = np.float32(0.0)
+        buf[~(np.abs(buf) < np.float32(5.0))] = np.float32(0.0)
         mean += buf
     mean = gaussian_filter1d(mean, SMOOTH, axis=0)
     mean = np.abs(mean - median_filter(mean, (1, 9)))

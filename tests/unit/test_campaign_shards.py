@@ -304,6 +304,7 @@ def test_gpu_servers_share_campaign_jax_cache(tmp_path):
     args = seen.read_text().splitlines()
     assert f"JAX_COMPILATION_CACHE_DIR={expected}" in args
     assert f"SP_JAX_CACHE_DIR={expected}" in args
+    assert any("os.replace" in a for a in args)
 
 
 @pytest.mark.parametrize("psf_model, bands, starts", [

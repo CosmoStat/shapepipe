@@ -106,60 +106,83 @@ class SplitExposures(object):
         """
         header_file = np.zeros(self._n_hdu, dtype="O")
 
-        # Read the MEF sequentially into memory rather than memory-mapping it
-        # over a network filesystem, which stalls under concurrent splitting.
-        raw = Path(exp_path).read_bytes()
-        with fits.open(io.BytesIO(raw), memmap=False) as hdu_list:
+        def _read_hdu_data(hdu, idx):
+            try:
+                data = hdu.data
+            except TypeError as e:
+                msg = (
+                    f"Error retrieving data of HDU #{idx} of image {exp_path}."
+                    + f" Check if image file is complete."
+                )
+                print(msg, e)
+                raise
+            # Evict Astropy's per-HDU cached array to keep peak RSS bounded.
+            hdu.__dict__.pop("data", None)
+            return data
+
+        def _write_ccd(idx, d, h):
+            if transf_int:
+                d = d.astype(np.int16)
+            file_name = (
+                f"{self._output_dir}/{output_suffix}"
+                + f"{self._file_number_string}-{str(idx-1)}.fits"
+            )
+            new_file = file_io.FITSCatalogue(
+                file_name, open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite
+            )
+            new_file.save_as_fits(data=d, image=True, image_header=h)
+            if save_header:
+                try:
+                    w = WCS(h)
+                except Exception:
+                    print(f"WCS error for file {exp_path}")
+                    raise
+                header_file[idx - 1] = {"WCS": w, "header": h.tostring()}
+
+        # Read uncompressed/Rice MEFs sequentially into memory rather than
+        # memory-mapping over a network filesystem, which stalls under
+        # concurrent splitting. Stream-compressed FITS (.gz/.bz2) open directly.
+        raw = (
+            None
+            if str(exp_path).endswith((".gz", ".bz2"))
+            else Path(exp_path).read_bytes()
+        )
+        source = exp_path if raw is None else io.BytesIO(raw)
+        chips = None
+        headers = None
+        with fits.open(source, memmap=False) as hdu_list:
             if len(hdu_list) != self._n_hdu + 1:
                 raise ValueError(
                     f"Image {exp_path} has {len(hdu_list)} + 1 HDUs,"
                     + f" expected were {self._n_hdu} + 1"
                 )
 
-            # Only a whole MegaCam exposure shows the pattern its chips share.
-            chips = None
             if save_header and self._n_hdu == 40:
-                chips = [hdu.data for hdu in hdu_list[1:]]
-                peaks = subtract_pickup(chips)
-                print(
-                    f"{exp_path}: readout pickup peaks at"
-                    + f" {peaks[0]:.1f} and {peaks[1]:.1f} sigma"
-                )
-
-            for idx in range(1, self._n_hdu + 1):
-
-                h = hdu_list[idx].header
-
-                try:
-                    d = chips[idx - 1] if chips is not None else hdu_list[idx].data
-                except TypeError as e:
-                    msg = (
-                        f"Error retrieving data of HDU #{idx} of image {exp_path}."
-                        + f" Check if image file is complete."
+                # Only a whole MegaCam exposure shows the pattern its chips share.
+                headers = [hdu.header for hdu in hdu_list[1:]]
+                chips = [
+                    _read_hdu_data(hdu_list[idx], idx)
+                    for idx in range(1, self._n_hdu + 1)
+                ]
+            else:
+                for idx in range(1, self._n_hdu + 1):
+                    _write_ccd(
+                        idx,
+                        _read_hdu_data(hdu_list[idx], idx),
+                        hdu_list[idx].header,
                     )
-                    print(msg, e)
-                    raise
 
-                if transf_int:
-                    d = d.astype(np.int16)
-
-                file_name = (
-                    f"{self._output_dir}/{output_suffix}"
-                    + f"{self._file_number_string}-{str(idx-1)}.fits"
-                )
-
-                new_file = file_io.FITSCatalogue(
-                    file_name, open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite
-                )
-                new_file.save_as_fits(data=d, image=True, image_header=h)
-
-                if save_header:
-                    try:
-                        w = WCS(h)
-                    except Exception:
-                        print(f"WCS error for file {exp_path}")
-                        raise
-                    header_file[idx - 1] = {"WCS": w, "header": h.tostring()}
+        del raw, source
+        if chips is not None:
+            peaks = subtract_pickup(chips)
+            print(
+                f"{exp_path}: readout pickup peaks at"
+                + f" {peaks[0]:.1f} and {peaks[1]:.1f} sigma"
+            )
+            for idx in range(1, self._n_hdu + 1):
+                d = chips[idx - 1]
+                chips[idx - 1] = None
+                _write_ccd(idx, d, headers[idx - 1])
 
         if save_header:
             file_name = (

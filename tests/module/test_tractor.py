@@ -2348,3 +2348,30 @@ print(f"FLUX={out['flux'][0, 0]:.6f}")
         fluxes.append(line)
     assert len(set(fluxes)) == 1
     assert any(p.name.endswith("-cache") for p in cache_dir.iterdir())
+
+
+def test_atomic_lru_cache_put_and_compile_lock_exception(tmp_path, monkeypatch):
+    """Atomic LRUCache.put leaves no temp files and _compile_lock does not
+    cache a failed compile key."""
+    from jax._src.lru_cache import LRUCache
+
+    jax_backend._install_atomic_jax_cache()
+    cache = LRUCache(str(tmp_path), max_size=-1)
+    cache.put("k1", b"payload-1")
+    assert cache.get("k1") == b"payload-1"
+    assert not [p for p in tmp_path.iterdir() if p.name.endswith(".tmp")]
+    # Subsequent put for an existing key is a no-op.
+    cache.put("k1", b"different")
+    assert cache.get("k1") == b"payload-1"
+
+    monkeypatch.setenv("SP_JAX_CACHE_DIR", str(tmp_path))
+    tag = (str(tmp_path), "failing_key")
+    jax_backend._COMPILED_CACHE_KEYS.discard(tag)
+    with pytest.raises(RuntimeError, match="boom"):
+        with jax_backend._compile_lock("failing_key"):
+            raise RuntimeError("boom")
+    assert tag not in jax_backend._COMPILED_CACHE_KEYS
+    with jax_backend._compile_lock("failing_key"):
+        pass
+    assert tag in jax_backend._COMPILED_CACHE_KEYS
+    jax_backend._COMPILED_CACHE_KEYS.discard(tag)

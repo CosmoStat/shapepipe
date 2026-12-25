@@ -127,3 +127,43 @@ def test_mean_half_matches_numpy_reference():
     ref /= 1.4826 * np.median(ref[::3, rp.MARGIN : -rp.MARGIN : 3])
     ref[:, : rp.MARGIN] = ref[:, -rp.MARGIN :] = 0
     npt.assert_allclose(got, ref, rtol=1e-5, atol=1e-5)
+
+
+def test_mean_half_ignores_nan_pixels():
+    """Float chips containing NaNs zero those pixels just like np.where(< 5)."""
+    from shapepipe.modules.split_exp_package import readout_pickup as rp
+
+    rng = np.random.default_rng(17)
+    chips = [rng.normal(300.0, 10.0, size=(120, 200)).astype(np.float32) for _ in range(4)]
+    chips[0][13, 41] = np.nan
+    chips[1][60, 150] = np.nan
+    got = rp._mean_half(chips)
+    assert np.all(np.isfinite(got))
+    assert float(got.max()) > 0.0
+
+
+def test_split_exp_supports_gzip_fits(tmp_path):
+    """Stream-compressed .fits.gz MEFs split cleanly without BytesIO errors."""
+    import gzip
+
+    from astropy.io import fits
+    from shapepipe.modules.split_exp_package.split_exp import SplitExposures
+
+    raw = tmp_path / "exp.fits"
+    arr = np.arange(16, dtype=np.int16).reshape(4, 4)
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(arr)]).writeto(raw)
+    gz = tmp_path / "exp.fits.gz"
+    with raw.open("rb") as src, gzip.open(gz, "wb") as dst:
+        dst.write(src.read())
+
+    out_dir = tmp_path / "out"
+    out_dir.mkdir()
+    SplitExposures(
+        input_file_list=[str(gz)],
+        output_dir=str(out_dir),
+        file_number_string="-1",
+        output_suffix=["weight"],
+        n_hdu=1,
+    ).process()
+    with fits.open(out_dir / "weight-1-0.fits") as hdul:
+        npt.assert_array_equal(hdul[0].data, arr)

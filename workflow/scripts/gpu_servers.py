@@ -24,6 +24,39 @@ import container  # noqa: E402
 
 
 
+# Run inside each GPU server container before importing the server module so
+# every JAX server (jax-psf, Tractor, frostz, ngmix) publishes persistent cache
+# entries atomically via temp file + os.replace across GPUs, shards, and nodes.
+_ATOMIC_CACHE_BOOTSTRAP = (
+    "import os, runpy, sys, uuid\n"
+    "try:\n"
+    "    from jax._src.lru_cache import LRUCache, _CACHE_SUFFIX\n"
+    "    if not getattr(LRUCache.put, '_sp_atomic', False):\n"
+    "        _orig = LRUCache.put\n"
+    "        def _put(self, key, value):\n"
+    "            if self.eviction_enabled:\n"
+    "                return _orig(self, key, value)\n"
+    "            if not key:\n"
+    "                raise ValueError('key cannot be empty')\n"
+    "            p = self.path / f'{key}{_CACHE_SUFFIX}'\n"
+    "            if p.exists():\n"
+    "                return\n"
+    "            t = self.path / f'.{key}.{os.getpid()}.{uuid.uuid4().hex}{_CACHE_SUFFIX}.tmp'\n"
+    "            try:\n"
+    "                t.write_bytes(value)\n"
+    "                os.replace(t, p)\n"
+    "            finally:\n"
+    "                t.unlink(missing_ok=True)\n"
+    "        _put._sp_atomic = True\n"
+    "        LRUCache.put = _put\n"
+    "except ImportError:\n"
+    "    pass\n"
+    "mod = sys.argv[1]\n"
+    "sys.argv = sys.argv[1:]\n"
+    "runpy.run_module(mod, run_name='__main__')\n"
+)
+
+
 def gpus():
     """The GPU ids Slurm gave this allocation."""
     return [g for g in os.environ.get("CUDA_VISIBLE_DEVICES", "").split(",") if g]
@@ -60,7 +93,7 @@ def _launch(cfg, logs, name, module):
         # /dev/shm is the node's own, and every container Apptainer starts sees it.
         sock = f"/dev/shm/sp-{name}-{job}-{os.getpid()}-{i}.sock"
         cmd = ["apptainer", "exec", "--env", f"CUDA_VISIBLE_DEVICES={gpu}", *args, image,
-               "python", "-m", module, sock,
+               "python", "-c", _ATOMIC_CACHE_BOOTSTRAP, module, sock,
                str(logs / f"{name}-server-{job}-{i}.json")]
         with open(logs / f"{name}-server-{job}-{i}.log", "w") as log:
             proc = subprocess.Popen(cmd, stdout=log, stderr=subprocess.STDOUT,
