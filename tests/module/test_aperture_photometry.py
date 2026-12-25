@@ -221,3 +221,164 @@ def test_parallel_bands_match_serial(tmp_path, monkeypatch):
     assert set(out_serial) == set(out_par)
     for k in out_serial:
         np.testing.assert_array_equal(out_serial[k], out_par[k])
+
+
+def test_sky_level_returns_nan_without_warning_when_no_empty_sky_is_covered():
+    """A narrow covered strip with no clean sky grid point yields NaN cleanly."""
+    import warnings
+
+    side = 400
+    image = np.zeros((side, side), dtype=np.float32)
+    ivar = np.zeros((side, side), dtype=np.float32)
+    ivar[:, :30] = 1.0  # narrower than the 64-px aperture at the x=50 grid
+    stamp = np.exp(-0.5 * (np.arange(-20, 21) ** 2) / 2**2)
+    psf_k = np.repeat(
+        apertures.psf_transforms(np.outer(stamp, stamp)[None]),
+        PSF_CELLS**2,
+        axis=0,
+    )
+    with warnings.catch_warnings(record=True) as caught:
+        warnings.simplefilter("always")
+        sky = sky_level(image, ivar, np.array([200.0]), np.array([200.0]), psf_k)
+    assert np.isnan(sky)
+    assert not [w for w in caught if issubclass(w.category, RuntimeWarning)]
+
+
+@pytest.mark.parametrize("reason", ["no_stars", "no_empty_sky"])
+def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others(
+    tmp_path, monkeypatch, caplog, reason
+):
+    """When a partial coadd band has no clean PSF stars or no empty sky grid
+    point, its coadd fluxes stay NaN, any joint HSC-z rows survive, and
+    photo-z uses the remaining bands."""
+    import h5py
+    from astropy.wcs import WCS
+    from shapepipe.modules.aperture_photometry_package import (
+        aperture_photometry as ap_mod,
+    )
+    from shapepipe.modules.frostz_package.frostz import BANDS as FZ_BANDS
+    from shapepipe.modules.ngmix_package.batches import TYPES
+
+    side = 300
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [side / 2.0, side / 2.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-PIXEL / 3600.0, 0.0], [0.0, PIXEL / 3600.0]])
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    hdr = wcs.to_header()
+
+    # Place one bright star at (60, 60) and four galaxies elsewhere; in
+    # "no_empty_sky", the covered corner covers the star (so PSF succeeds)
+    # while a galaxy sits right on the only covered 100-px sky grid point (50, 50).
+    xs = np.array([60.0, 50.0, 180.0, 200.0, 220.0])
+    ys = np.array([60.0, 50.0, 180.0, 200.0, 160.0])
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+    n = len(xs)
+
+    cat_path = tmp_path / "final_cat.hdf5"
+    with h5py.File(cat_path, "w") as f:
+        f["OBJECT_ID"] = np.arange(1, n + 1, dtype=np.int64)
+        f["NGMIX_SLOT"] = np.zeros(n, dtype=np.int32)
+        f["XWIN_WORLD"] = ra
+        f["YWIN_WORLD"] = dec
+        f["MAG_AUTO"] = np.array([19.0, 21.0, 21.5, 22.0, 21.2])
+        f["FLAGS"] = np.zeros(n, dtype=np.int32)
+        for t in TYPES:
+            u = t.upper()
+            f[f"NGMIX_T_{u}"] = np.array([0.0, 0.3, 0.4, 0.35, 0.45])
+            f[f"NGMIX_G1_{u}"] = np.zeros(n)
+            f[f"NGMIX_G2_{u}"] = np.zeros(n)
+            f[f"NGMIX_FLUX_{u}"] = np.array([4000.0, 400.0, 300.0, 250.0, 350.0])
+            f[f"NGMIX_SNR_{u}"] = np.array([150.0, 25.0, 20.0, 18.0, 22.0])
+            f[f"NGMIX_FLAGS_{u}"] = np.zeros(n, dtype=np.int32)
+            f[f"NGMIX_DETECTED_{u}"] = np.ones(n, dtype=np.int32)
+            f[f"NGMIX_RA_{u}"] = ra
+            f[f"NGMIX_DEC_{u}"] = dec
+            # Row 1 has a joint HSC-z shape fit that must survive empty coadd z.
+            f[f"NGMIX_HSC_Z_{u}"] = np.array([0, 1, 0, 0, 0], dtype=np.int32)
+            f[f"NGMIX_SNR_R_{u}"] = np.array([150.0, 20.0, 20.0, 18.0, 22.0])
+            f[f"NGMIX_FLUX_Z_{u}"] = np.array([0.0, 500.0, 0.0, 0.0, 0.0])
+
+    rng = np.random.default_rng(11)
+    yy, xx = np.mgrid[:side, :side]
+    img_full = rng.normal(0.0, 0.05, (side, side)).astype(np.float32)
+    for x0, y0, flx in zip(xs, ys, [4000.0, 400.0, 300.0, 250.0, 350.0]):
+        img_full += (
+            flx / (2 * np.pi * 2.0**2) * np.exp(-0.5 * ((xx - x0) ** 2 + (yy - y0) ** 2) / 4.0)
+        ).astype(np.float32)
+    iv_full = np.full((side, side), 400.0, dtype=np.float32)
+
+    iv_z = np.zeros_like(iv_full)
+    if reason == "no_stars":
+        iv_z[:, :15] = 400.0
+    else:
+        iv_z[:120, :120] = 400.0
+    img_z = np.where(iv_z > 0, img_full, 0.0).astype(np.float32)
+
+    coadds = {
+        "r": (img_full, iv_full, hdr),
+        "z2": (img_full, iv_full, hdr),
+        "z": (img_z, iv_z, hdr),
+    }
+    monkeypatch.setattr(
+        ap_mod.AperturePhotometry, "load_coadd", lambda self, b: (
+            coadds[b][0].copy(), coadds[b][1].copy(), coadds[b][2]
+        )
+    )
+    monkeypatch.setattr(
+        ap_mod.tile, "lookup_ebv", lambda ra_in, dec_in, _p: np.zeros(len(ra_in))
+    )
+
+    z_grid = np.linspace(0.05, 1.5, 30).astype(np.float32)
+    lam = np.array([0.37, 0.48, 0.64, 0.75, 0.89, 0.87])
+    slope = np.linspace(-1.0, 2.0, 6)
+    f_grid = (lam / 0.64) ** slope[:, None] * (1.0 + 0.1 * z_grid[:, None, None])
+    prior = dict(
+        lnw=np.zeros(6), pc=np.zeros(2), pd=np.zeros(2),
+        pal=np.full(2, np.log(2.0)), pz0=np.full(2, 0.5),
+        pzk=np.full(2, 0.1), pdb=np.zeros(2),
+    )
+    bundle = tmp_path / "bundle.npz"
+    np.savez(
+        bundle, bands=np.array(FZ_BANDS), prior_mix=0.5, z_grid=z_grid,
+        group=np.arange(6) * 2 // 6, flux=f_grid.astype(np.float32),
+        b_ln=np.zeros((len(z_grid), 6), dtype=np.float32),
+        v_dcr=np.full((len(z_grid), 6), 0.005, dtype=np.float32),
+        err_scale=np.ones(6), err_floor=np.full(6, 0.01),
+        **{f"prior{i}_{k}": v for i in (0, 1) for k, v in prior.items()},
+    )
+
+    with caplog.at_level("WARNING"):
+        out = ap_mod.AperturePhotometry(
+            cat_path, "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
+            str(bundle), tmp_path / "ap.parquet", bands=("r", "z", "z2"), n_workers=1,
+        ).process()
+
+    expected_msg = "no clean PSF stars" if reason == "no_stars" else "no clear sky"
+    assert any(
+        "band z" in r.getMessage() and expected_msg in r.getMessage()
+        for r in caplog.records
+    )
+
+    for t in TYPES:
+        u = t.upper()
+        # Coadd-only rows have NaN z flux and error; joint HSC-z row 1 keeps its own.
+        assert np.all(np.isnan(out[f"FLUX_AP_z_{u}"][[0, 2, 3, 4]]))
+        assert np.all(np.isnan(out[f"FLUXERR_AP_z_{u}"][[0, 2, 3, 4]]))
+        assert np.isfinite(out[f"FLUX_AP_z_{u}"][1])
+        assert np.isfinite(out[f"FLUXERR_AP_z_{u}"][1])
+        # Remaining bands and photo-z succeed for every row.
+        assert np.all(np.isfinite(out[f"FLUX_AP_r_{u}"]))
+        assert np.all(np.isfinite(out[f"FLUX_AP_z2_{u}"]))
+        assert np.all(np.isfinite(out[f"Z_PHOT_{u}"]))
+
+    # An unrelated ValueError outside nearest_star_psfs still stops the tile.
+    if reason == "no_empty_sky":
+        monkeypatch.setattr(
+            ap_mod, "sky_level", lambda *a, **k: (_ for _ in ()).throw(ValueError("boom"))
+        )
+        with pytest.raises(ValueError, match="boom"):
+            ap_mod.AperturePhotometry(
+                cat_path, "123.456", [str(tmp_path)], str(tmp_path / "ebv"),
+                str(bundle), tmp_path / "ap2.parquet", bands=("r", "z", "z2"), n_workers=1,
+            ).process()

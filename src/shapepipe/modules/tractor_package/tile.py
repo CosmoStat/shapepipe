@@ -960,6 +960,10 @@ def typical_stars(stamps: np.ndarray) -> np.ndarray:
     return dev < dev_med + 3.0 * max(dev_mad, 1e-6)
 
 
+class NoCleanStars(ValueError):
+    """No clean star lies on a band's covered pixels to measure its PSF."""
+
+
 def nearest_star_psfs(
     img: np.ndarray,
     ivar: np.ndarray,
@@ -992,7 +996,7 @@ def nearest_star_psfs(
         img, ivar, x_star, y_star, return_clipped=True
     )
     if len(stamps) == 0:
-        raise ValueError("No clean stars available to construct empirical PSF")
+        raise NoCleanStars("No clean stars available to construct empirical PSF")
     bright = snr >= min(PSF_SNR, *np.sort(snr)[-PSF_STARS:])
     stamps, x, y, snr, clipped = (
         stamps[bright],

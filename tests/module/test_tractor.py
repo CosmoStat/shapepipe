@@ -1700,3 +1700,153 @@ def test_shredded_faint_knots_keep_fixed_shapes():
     assert free_map[1] is False  # faint knot within 2.5 * re
     assert free_map[2] is True   # comparable bright companion stays free
     assert free_map[3] is True   # faint neighbour outside 2.5 * re stays free
+
+
+def test_partial_band_without_clean_psf_stars_counts_as_absent(
+    tmp_path: Path, monkeypatch
+):
+    """A partial coadd band with zero clean PSF stars is dropped so the
+    remaining bands (z2 included) and photo-z fit as if it were not there."""
+    pytest.importorskip("pyarrow")
+    monkeypatch.setenv("SP_THREADS", "1")
+    rng = np.random.default_rng(77)
+    tile_dir = tmp_path / "tiles"
+    tile_dir.mkdir()
+
+    size = 256
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [size / 2.0, size / 2.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array(
+        [[-PIX_SCALE / 3600.0, 0.0], [0.0, PIX_SCALE / 3600.0]]
+    )
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    hdr = wcs.to_header()
+
+    n_star, n_gal = 16, 4
+    n_tot = n_star + n_gal
+    xs = rng.uniform(45.0, size - 45.0, size=n_tot)
+    ys = rng.uniform(45.0, size - 45.0, size=n_tot)
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+    is_star = np.arange(n_tot) < n_star
+    mag_auto = np.where(is_star, rng.uniform(18.5, 20.2, size=n_tot), 21.0)
+    flux_rad = np.where(is_star, 2.0, 3.2)
+
+    for b, fname, sig in (
+        ("r", "CFIS.123.456.r.fits", 1.8),
+        ("z2", "PSS.DR4gold.123.456.z.fits", 2.3),
+    ):
+        img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+        psf = _gaussian_psf(21, sig)
+        for idx in range(n_tot):
+            amp = 10.0 ** (-0.4 * (mag_auto[idx] - BAND_ZP[b]))
+            ix, iy = int(round(xs[idx])), int(round(ys[idx]))
+            stamp = (
+                psf * amp
+                if is_star[idx]
+                else _gaussian_psf(21, sig * 1.3) * amp
+            )
+            img[iy - 10 : iy + 11, ix - 10 : ix + 11] += stamp
+        fits.PrimaryHDU(data=img, header=hdr).writeto(tile_dir / fname)
+        fits.PrimaryHDU(data=np.ones_like(img), header=hdr).writeto(
+            tile_dir / fname.replace(".fits", ".weight.fits")
+        )
+
+    # Subaru z covers only a 10-pixel border strip: zero clean stars fit inside.
+    z_img = np.zeros((size, size), dtype=np.float32)
+    z_img[:, :10] = rng.normal(0.0, 1.0, size=(size, 10)).astype(np.float32)
+    z_mask = np.zeros((size, size), dtype=np.int32)
+    z_mask[:, 10:] = 1
+    z_var = np.full((size, size), np.nan, dtype=np.float32)
+    z_var[:, :10] = 1.0
+    mhdr = hdr.copy()
+    mhdr["MP_NO_DATA"] = 0
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.ImageHDU(data=z_img, header=hdr),
+            fits.ImageHDU(data=z_mask, header=mhdr),
+            fits.ImageHDU(data=z_var, header=hdr),
+        ]
+    ).writeto(tile_dir / "WISHES.123.456.z.fits")
+
+    det_path = tmp_path / "det.npz"
+    np.savez(
+        det_path,
+        NUMBER=np.arange(1, n_tot + 1, dtype=np.int64),
+        XWIN_WORLD=ra,
+        YWIN_WORLD=dec,
+        MAG_AUTO=mag_auto,
+        FLUX_RADIUS=flux_rad,
+        FLAGS=np.zeros(n_tot, dtype=np.int32),
+        STAR_FLAG=is_star,
+    )
+
+    # Minimal frostz bundle to verify photo-z uses r and z2 when z is absent.
+    from shapepipe.modules.frostz_package.frostz import BANDS as FZ_BANDS
+
+    z_grid = np.linspace(0.05, 1.5, 30).astype(np.float32)
+    lam = np.array([0.37, 0.48, 0.64, 0.75, 0.89, 0.87])
+    slope = np.linspace(-1.0, 2.0, 6)
+    f_grid = (lam / 0.64) ** slope[:, None] * (1.0 + 0.1 * z_grid[:, None, None])
+    prior = dict(
+        lnw=np.zeros(6),
+        pc=np.zeros(2),
+        pd=np.zeros(2),
+        pal=np.full(2, np.log(2.0)),
+        pz0=np.full(2, 0.5),
+        pzk=np.full(2, 0.1),
+        pdb=np.zeros(2),
+    )
+    bundle = tmp_path / "bundle.npz"
+    np.savez(
+        bundle,
+        bands=np.array(FZ_BANDS),
+        prior_mix=0.5,
+        z_grid=z_grid,
+        group=np.arange(6) * 2 // 6,
+        flux=f_grid.astype(np.float32),
+        b_ln=np.zeros((len(z_grid), 6), dtype=np.float32),
+        v_dcr=np.full((len(z_grid), 6), 0.005, dtype=np.float32),
+        err_scale=np.ones(6),
+        err_floor=np.full(6, 0.01),
+        **{f"prior{i}_{k}": v for i in (0, 1) for k, v in prior.items()},
+    )
+
+    out_with_z = tmp_path / "with_z.parquet"
+    fz_with_z = tmp_path / "fz_with_z.parquet"
+    meta_with_z = TractorPhotometry(
+        det_path, "123.456", [tile_dir], out_with_z,
+        bands=("r", "z", "z2"), backend="cpu",
+        frostz_bundle_path=bundle, frostz_output_path=fz_with_z,
+    ).process()
+
+    out_no_z = tmp_path / "no_z.parquet"
+    fz_no_z = tmp_path / "fz_no_z.parquet"
+    TractorPhotometry(
+        det_path, "123.456", [tile_dir], out_no_z,
+        bands=("r", "z2"), backend="cpu",
+        frostz_bundle_path=bundle, frostz_output_path=fz_no_z,
+    ).process()
+
+    assert meta_with_z["bands_present"] == ["r", "z2"]
+    assert meta_with_z["band_info"]["z"]["psf_source"] == "none"
+
+    cols_with, _ = calibration.read_tractor_parquet(out_with_z)
+    cols_no, _ = calibration.read_tractor_parquet(out_no_z)
+    assert not cols_with["OK_z"].any()
+    assert np.all(np.isnan(cols_with["FLUX_z"]))
+    assert np.all(np.isnan(cols_with["FLUX_SW_z"]))
+    assert cols_with["OK_r"].all() and cols_with["OK_z2"].all()
+    for col in ("FLUX_r", "FLUX_z2", "FLUX_SW_r", "FLUX_SW_z2", "TRACTOR_RE"):
+        np.testing.assert_allclose(cols_with[col], cols_no[col], rtol=1e-6)
+
+    import pyarrow.parquet as pq
+
+    sed_with = pq.read_table(fz_with_z)
+    sed_no = pq.read_table(fz_no_z)
+    assert np.all(sed_with["NBAND"].to_numpy() == 2)
+    assert np.all(np.isfinite(sed_with["Z_PHOT"].to_numpy()))
+    np.testing.assert_allclose(
+        sed_with["Z_PHOT"].to_numpy(), sed_no["Z_PHOT"].to_numpy(), rtol=1e-6
+    )

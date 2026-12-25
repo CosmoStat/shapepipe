@@ -724,9 +724,15 @@ class TractorPhotometry:
                 fw = np.array([np.nan])
                 inf["psf_source"] = "none"
             else:
-                psf_b, x_used, _, scatter = tile.nearest_star_psfs(
-                    img_c, iv_c, x_pix[stars], y_pix[stars]
-                )
+                try:
+                    psf_b, x_used, _, scatter = tile.nearest_star_psfs(
+                        img_c, iv_c, x_pix[stars], y_pix[stars]
+                    )
+                except tile.NoCleanStars:
+                    inf["psf_source"] = "none"
+                    inf["psf_fwhm_med"] = float("nan")
+                    inf["coverage"] = float((iv_c > 0.0).mean())
+                    return None
                 fw = np.array(
                     [tile.psf_fwhm_pix(p) * PIX_SCALE for p in psf_b]
                 )
@@ -809,6 +815,30 @@ class TractorPhotometry:
         else:
             psfs = [_psf_slot(slot) for slot in range(n_avail)]
 
+        keep = [slot for slot, p in enumerate(psfs) if p is not None]
+        if len(keep) < len(bands_loaded):
+            dropped = [
+                bands_loaded[s]
+                for s in range(len(bands_loaded))
+                if psfs[s] is None
+            ]
+            self.w_log.warning(
+                "tractor: tile %s has no clean PSF stars in %s; dropping %s",
+                tile.tile_name_dot(self.tile_id),
+                ",".join(dropped),
+                "them" if len(dropped) > 1 else "it",
+            )
+            if keep:
+                bands_loaded = [bands_loaded[s] for s in keep]
+                img_stack = img_stack[keep]
+                ivar_stack = ivar_stack[keep]
+                psfs = [psfs[s] for s in keep]
+            else:
+                psfs = [
+                    np.zeros((tile.PSF_CELLS**2, NPSF, NPSF), np.float32)
+                    for _ in bands_loaded
+                ]
+
         psf_stack = np.stack(psfs, axis=1)
         del psfs
         load_sec = time.perf_counter() - t_all
@@ -840,7 +870,7 @@ class TractorPhotometry:
             & (y_pix < height - 5.0)
             & np.isfinite(cat["MAG_AUTO"])
         )
-        if psf_override is None and not np.any(stars):
+        if psf_override is None and (not np.any(stars) or not keep):
             # No star gives the tile a PSF: its objects stay unfitted.
             inside[:] = False
         targets = np.flatnonzero(inside)

@@ -15,6 +15,7 @@ shapes.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import logging
 from pathlib import Path
 
 import h5py
@@ -33,6 +34,8 @@ from shapepipe.modules.tractor_package.constants import (
 )
 
 from . import apertures
+
+LOGGER = logging.getLogger(__name__)
 
 # Width [arcsec] of the aperture.
 SIGMA = 0.65
@@ -116,7 +119,8 @@ def sky_level(image, ivar, x, y, psf_k):
         tile.cell_index(px, py, image.shape), psf_k,
         apertures.weight_transforms(psf_k, (SIGMA / PIX_SCALE) ** 2 * np.eye(2)),
     )
-    return np.median(flux[missing < 0.01])
+    good = missing < 0.01
+    return float(np.median(flux[good])) if np.any(good) else float("nan")
 
 
 class AperturePhotometry:
@@ -142,7 +146,7 @@ class AperturePhotometry:
 
     def __init__(
         self, cat_path, tile_id, band_dirs, dust_map_path, bundle_path,
-        output_path, bands=BANDS, n_workers=1,
+        output_path, bands=BANDS, n_workers=1, w_log=None,
     ):
         self.cat_path = cat_path
         self.tile_id = tile_id
@@ -152,6 +156,7 @@ class AperturePhotometry:
         self.output_path = Path(output_path)
         self.bands = tuple(bands)
         self.n_workers = n_workers
+        self.w_log = LOGGER if w_log is None else w_log
         self.sky = {}  # what each coadd's zero was moved by [counts]
 
     def process(self):
@@ -239,21 +244,36 @@ class AperturePhotometry:
         """Yield each image's fluxes and variances [counts] on one coadd.
 
         Light that r lacks (``r_light``, from :func:`.tile.smooth_light`) is
-        left out.
+        left out. A band without clean stars for its PSF or empty sky for its
+        zero yields NaN so the photo-z use the remaining bands.
         """
         image, ivar, header = self.load_coadd(band)
         if r_light is not None and band in tile.LONE_BANDS:
             tile.mask_lone_light(ivar, tile.smooth_light(image, ivar), r_light)
         stars = is_star(cat)
-        psf, x, y, _ = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(
-            header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
-        ))
-        wings = tile.psf_wing_correction(image, ivar, x, y)
-        psf_k = apertures.psf_transforms(psf)
-        found = cat["NGMIX_DETECTED_NOSHEAR"] == 1
-        sky = sky_level(image, ivar, *tile.pixel_xy(
-            header, cat["NGMIX_RA_NOSHEAR"][found], cat["NGMIX_DEC_NOSHEAR"][found]
-        ), psf_k)
+        try:
+            psf, x, y, _ = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(
+                header, cat["XWIN_WORLD"][stars], cat["YWIN_WORLD"][stars]
+            ))
+        except tile.NoCleanStars:
+            reason = "no clean PSF stars"
+        else:
+            wings = tile.psf_wing_correction(image, ivar, x, y)
+            psf_k = apertures.psf_transforms(psf)
+            found = cat["NGMIX_DETECTED_NOSHEAR"] == 1
+            sky = sky_level(image, ivar, *tile.pixel_xy(
+                header, cat["NGMIX_RA_NOSHEAR"][found], cat["NGMIX_DEC_NOSHEAR"][found]
+            ), psf_k)
+            reason = None if np.isfinite(sky) else "no clear sky"
+        if reason is not None:
+            self.w_log.warning(
+                "aperture_photometry: tile %s band %s has %s; leaving it empty",
+                self.tile_id, band, reason,
+            )
+            self.sky[band] = float("nan")
+            for _ in TYPES:
+                yield np.full(len(stars), np.nan), np.full(len(stars), np.nan)
+            return
         self.sky[band] = sky * wings
         image -= sky / (2 * np.pi * (SIGMA / PIX_SCALE) ** 2)
 

@@ -51,6 +51,7 @@ def aperture_photometry_runner(
             if config.has_option(module_config_sec, "N_WORKERS")
             else 1
         ),
+        w_log=w_log,
     )
     out = stage.process()
     w_log.info(
