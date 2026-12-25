@@ -104,6 +104,8 @@ def _exp_psf_env():
 _EXP_PSF_CONFIG = (
     "config_exp_jax_psf.ini" if PSF_MODEL == "fitted" else "config_exp_fake.ini"
 )
+# Four threads feed the JAX server on GPU; two on CPU.
+_EXP_PSF_THREADS = 4 if JAX_SERVER and PSF_MODEL == "fitted" else 2
 
 
 rule exp_psf:
@@ -117,9 +119,11 @@ rule exp_psf:
         f"{EXP_DIR}/logs/exp_psf.json"
     params:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env())
-    priority: 16
-    # Four threads feed the JAX server.
-    threads: 4 if JAX_SERVER and PSF_MODEL == "fitted" else 2
+    # 12/core (> exp_weightmask 9/core, < tile_ngmix 20/core) so each masked
+    # exposure finishes PSF fitting right away and feeds tiles to Tractor/GPU
+    # while remaining exposures mask concurrently.
+    priority: 12 * _EXP_PSF_THREADS
+    threads: _EXP_PSF_THREADS
     retries: 2
     resources:
         mem_mb = lambda wc, attempt: (6000 if PSF_MODEL == "fitted" else 4000) * attempt,

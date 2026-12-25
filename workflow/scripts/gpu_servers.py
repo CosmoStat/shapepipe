@@ -36,10 +36,24 @@ def _launch(cfg, logs, name, module):
     start their servers, and a server unlinks its socket when it starts and
     when it stops. Returns (processes, sockets joined by colons)."""
     image = cfg["container"]
-    args = [*container.apptainer_args(cfg), "--nv",
-            "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false", "--env", "SP_NGMIX_SERVER="]
-    logs = Path(logs)
+    logs = Path(logs).resolve()
     logs.mkdir(parents=True, exist_ok=True)
+    # Persist compiled XLA GPU kernels across shards of one campaign (or one
+    # standalone run) so neither jax-psf nor ngmix recompiles on every job.
+    cache_root = (
+        logs.parent.parent
+        if logs.name == "logs" and logs.parent.name.startswith("shard_")
+        else logs.parent
+    )
+    jax_cache = cache_root / ".jax-gpu-cache"
+    jax_cache.mkdir(parents=True, exist_ok=True)
+    args = [*container.apptainer_args(cfg), "--nv",
+            "--bind", str(jax_cache),
+            "--env", "XLA_PYTHON_CLIENT_PREALLOCATE=false",
+            "--env", "SP_NGMIX_SERVER=",
+            "--env", f"JAX_COMPILATION_CACHE_DIR={jax_cache}",
+            "--env", f"SP_JAX_CACHE_DIR={jax_cache}",
+            "--env", "JAX_PERSISTENT_CACHE_MIN_COMPILE_TIME_SECS=1.0"]
     job = os.environ.get("SLURM_JOB_ID", "local")
     procs, socks = [], []
     for i, gpu in enumerate(gpus()):

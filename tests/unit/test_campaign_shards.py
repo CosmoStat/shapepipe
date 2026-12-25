@@ -217,6 +217,37 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
     assert len(set(socks)) == 4
 
 
+def test_gpu_servers_share_campaign_jax_cache(tmp_path):
+    """Shards of one campaign share <campaign>/.jax-gpu-cache across GPU servers."""
+    seen = tmp_path / "args.txt"
+    stub = tmp_path / "bin" / "apptainer"
+    stub.parent.mkdir()
+    stub.write_text(
+        f'#!/bin/bash\nprintf "%s\\n" "$@" >> "{seen}"\n'
+        'for a in "$@"; do [[ $a == *.sock ]] && : > "$a"; done\n'
+    )
+    stub.chmod(0o755)
+    shard_logs = tmp_path / "campaign" / "shard_000" / "logs"
+    code = (
+        "import sys; sys.path.insert(0, sys.argv[1]); import gpu_servers, run_config;"
+        "cfg = run_config.load(sys.argv[3], {'machine': 'fir', 'container': '/image'});"
+        "print(gpu_servers.start(cfg, sys.argv[2])[1])"
+    )
+    env = dict(os.environ, PATH=f"{stub.parent}:{os.environ['PATH']}",
+               SLURM_JOB_ID="78", CUDA_VISIBLE_DEVICES="0")
+    out = subprocess.run(
+        [sys.executable, "-c", code, str(SCRIPTS), str(shard_logs),
+         str(REPO_ROOT / "workflow" / "config.yaml")],
+        env=env, capture_output=True, text=True, check=True,
+    ).stdout.strip()
+    Path(out).unlink()
+    expected = tmp_path / "campaign" / ".jax-gpu-cache"
+    assert expected.is_dir()
+    args = seen.read_text().splitlines()
+    assert f"JAX_COMPILATION_CACHE_DIR={expected}" in args
+    assert f"SP_JAX_CACHE_DIR={expected}" in args
+
+
 @pytest.mark.parametrize("psf_model, bands, starts", [
     ("fake", None, False), ("fitted", None, True), ("fake", "u,r", True)])
 def test_a_jax_server_starts_only_for_the_stages_that_call_it(psf_model, bands, starts):

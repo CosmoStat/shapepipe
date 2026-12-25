@@ -295,7 +295,7 @@ def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
     assert min(tile.values()) > max(exposure.values())
     assert exposure["exp_split"] > 0
     if "exp_weightmask" in exposure:
-        assert exposure["exp_weightmask"] > exposure["exp_split"]
+        assert exposure["exp_psf"] > exposure["exp_weightmask"] > exposure["exp_split"]
     assert density["tile_vignets"] > density["tile_ngmix"]
     for rule_name in ("exp_persist", "exp_maps", "clean_exposure", "clean_tile"):
         if rule_name in density:
