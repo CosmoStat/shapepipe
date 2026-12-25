@@ -1336,6 +1336,27 @@ def star_stamps(
     return tuple(out_res)
 
 
+def without_own_motion(stamps: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.ndarray:
+    """Shift each star of :func:`star_stamps` to where its neighbours lie.
+
+    A star moves between the exposures of r, which give its position, and those
+    of another band; stacked at their r positions, stars make the PSF too wide.
+    The median offset of the ``PSF_STARS`` stars nearest to it stays in the PSF.
+    """
+    model = np.median(stamps, axis=0)
+    grad_y, grad_x = np.gradient(model)
+    basis = np.stack([model, -grad_x, -grad_y]).reshape(3, -1).T
+    flux, *slope = np.linalg.lstsq(
+        basis, stamps.reshape(len(stamps), -1).T, rcond=None
+    )[0]
+    offset = np.stack(slope, axis=1) / flux[:, None]
+    at = np.column_stack([x, y])
+    _, near = cKDTree(at).query(at, np.arange(1, min(PSF_STARS, len(x)) + 1))
+    return _fourier_shift_stamps(
+        stamps, *(np.median(offset[near], axis=1) - offset).T
+    )
+
+
 def stack_stars(stamps: np.ndarray) -> np.ndarray:
     """Clipped mean of :func:`star_stamps`, of unit sum within the stamp."""
     size = stamps.shape[-1]
@@ -1401,6 +1422,7 @@ def nearest_star_psfs(
         snr[bright],
         clipped[bright],
     )
+    stamps = without_own_motion(stamps, x, y)
     row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
     middles = np.column_stack([col, row]) * img.shape[::-1] / PSF_CELLS
     k_pool = (

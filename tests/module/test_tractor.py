@@ -1249,6 +1249,25 @@ def test_nearest_star_psfs_stays_on_local_side_of_seeing_edge():
     assert abs(tile.psf_fwhm_pix(psf[-1]) - 4.5) < 0.3
 
 
+def test_nearest_star_psfs_leaves_out_the_stars_own_motion():
+    """Stars that moved since r, each its own way, do not widen the PSF; the
+    offset that all share stays in it."""
+    size = 900
+    img = np.zeros((size, size), dtype=np.float32)
+    xs, ys = (g.ravel() for g in np.meshgrid(*2 * [np.linspace(60.0, 840.0, 8)]))
+    motion = np.random.default_rng(3).normal(0.0, 0.4, (2, len(xs)))
+    motion -= np.median(motion, axis=1, keepdims=True)
+    for x, y in zip(xs + motion[0] + 0.3, ys + motion[1] - 0.2):
+        _add_gaussian_star(img, x, y, fwhm=3.5)
+    psf, _, _, _ = tile.nearest_star_psfs(img, np.ones_like(img), xs, ys)
+    yy, xx = np.mgrid[-20:21, -20:21]
+    x0, y0 = ((psf * g).sum(axis=(1, 2)) for g in (xx, yy))
+    var = (psf * (xx**2 + yy**2)).sum(axis=(1, 2)) / 2 - (x0**2 + y0**2) / 2
+    # Stars stacked at their r positions are wider by up to 6% in area.
+    np.testing.assert_allclose(var, (3.5 / 2.354820045) ** 2, rtol=0.02)
+    assert abs(np.median(x0) - 0.3) < 0.1 and abs(np.median(y0) + 0.2) < 0.1
+
+
 def test_star_stamps_drops_cr_clipped_cores_and_resists_crowding():
     """Sky-weight coadds drop CR-clipped star cores (ivar drop at center) and
     ignore bright neighbor stars in the 32-40 px sky ring, while Poisson-weight
