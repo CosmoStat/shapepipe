@@ -516,7 +516,7 @@ class HscZBand:
         self._coadd = HscCoadd(path)
         self.offset = galaxy_astrometric_offset(self._coadd, *galaxies)
         if visits_dir is not None:
-            self.visits = HscVisits(self._coadd.psf, visits_dir, ra, dec)
+            self.visits = HscVisits(self._coadd, visits_dir, ra, dec)
             return
         self.visits = None
         self._coadd.crop(ra, dec, PATCH_SIZE // 2)

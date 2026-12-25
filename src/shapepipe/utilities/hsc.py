@@ -17,7 +17,7 @@ import galsim
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
-from scipy.ndimage import map_coordinates
+from scipy.ndimage import distance_transform_edt, map_coordinates
 from scipy.spatial import cKDTree
 from sqlitedict import SqliteDict
 
@@ -46,6 +46,11 @@ COSMIC_RAY = 4
 # Distance [pixels] within which a pixel of the z coadd that lost a visit costs a
 # galaxy its z band: the CoaddPsf is wrong there, by 6% in size on average.
 PSF_WRONG_REACH = 1.5
+
+# Side [pixels] of the cells in which a visit's sky is matched to its coadd's, and the
+# least share of a cell's pixels that must be blank for it to count.
+SKY_CELL = 128
+SKY_CELL_BLANK = 0.1
 
 
 def psf_wrong_at(psf_wrong, row, col):
@@ -1503,12 +1508,14 @@ class HscVisits:
 
     The coadd's tables give every visit's WCS, PSF, valid polygon and flux
     calibration, which are later than the CCD images' own; the pixels are those of the archive's calibrated CCD images,
-    ``CORR-<visit>-<ccd>.fits``. Only the part of a CCD around the positions
-    is kept in memory.
+    ``CORR-<visit>-<ccd>.fits``. Each CCD takes the coadd's sky level
+    (:func:`_match_sky`), and its noise is the scatter of its blank pixels.
+    Only the part of a CCD around the positions is kept in memory.
 
     Parameters
     ----------
-    coadd_psf : HscCoaddPsf
+    coadd : HscCoadd
+        With its whole image and mask, not cropped.
     directory : str
         Folder of the calibrated CCD images. A CCD that is not there is left
         out and listed in ``missing``.
@@ -1518,10 +1525,10 @@ class HscVisits:
         Pixels kept around the box they span.
     """
 
-    def __init__(self, coadd_psf, directory, ra, dec, reach=150):
+    def __init__(self, coadd, directory, ra, dec, reach=150):
         self.ccds, self.missing = [], []
-        x, y = coadd_psf.wcs.all_world2pix(ra, dec, 0)
-        for entry in coadd_psf.entries:
+        x, y = coadd.wcs.all_world2pix(ra, dec, 0)
+        for entry in coadd.psf.entries:
             x0, x1, y0, y1 = entry.coadd_bbox
             if (x0 > x.max() + reach or x1 < x.min() - reach
                     or y0 > y.max() + reach or y1 < y.min() - reach):
@@ -1530,12 +1537,12 @@ class HscVisits:
             if not os.path.exists(path):
                 self.missing.append((entry.visit, entry.ccd_id))
                 continue
-            ccd = self._read(entry, path, ra, dec, reach)
+            ccd = self._read(coadd, entry, path, ra, dec, reach)
             if ccd is not None:
                 self.ccds.append(ccd)
 
     @staticmethod
-    def _read(entry, path, ra, dec, reach):
+    def _read(coadd, entry, path, ra, dec, reach):
         """``(entry, name, corner, planes)`` of one CCD, or ``None`` away from the box."""
         x, y = entry.wcs.sky_to_pixel(
             *np.meshgrid([np.min(ra), np.max(ra)], [np.min(dec), np.max(dec)])
@@ -1548,24 +1555,26 @@ class HscVisits:
         )
         if r1 <= r0 or c1 <= c0:
             return None
-        part = np.s_[r0:r1, c0:c1]
-        pixels, mask, variance = (
-            p[part].copy() for p in (image.image, image.mask, image.variance)
-        )
+        pixels, mask, variance = image.image, image.mask, image.variance
         ray = mask & image.bad_bitmask(("CR",)) != 0
         good = (
             (mask & image.bad_bitmask((*DEFAULT_BAD_MASK_PLANES, "INTRP")) == 0)
             & ~ray & np.isfinite(pixels) & np.isfinite(variance) & (variance > 0)
         )
+        detected = mask & image.bad_bitmask(("DETECTED",)) != 0
+        gal = np.where(np.isfinite(pixels), pixels, 0) * entry.flux_scale
+        sky, noise = _match_sky(coadd, entry, gal, variance, good & ~detected)
         weight = np.divide(
-            entry.flux_scale ** -2, variance, out=np.zeros_like(variance), where=good
+            (entry.flux_scale * noise) ** -2, variance,
+            out=np.zeros_like(variance), where=good,
         )
         planes = dict(
-            gal=np.where(np.isfinite(pixels), pixels, 0) * entry.flux_scale,
+            gal=gal - sky,
             weight=weight,
             flag=np.where(ray, COSMIC_RAY, ~good).astype(np.uint8),
-            detected=mask & image.bad_bitmask(("DETECTED",)) != 0,
+            detected=detected,
         )
+        planes = {k: p[r0:r1, c0:c1].copy() for k, p in planes.items()}
         return entry, f"{entry.visit}-{entry.ccd_id}", (r0, c0), planes
 
     def stamps(self, ra, dec, stamp_size, noise=None):
@@ -1617,6 +1626,81 @@ class HscVisits:
                     psf_wrong=np.zeros(psf.shape, dtype=bool),
                 ))
         return out
+
+
+def _match_sky(coadd, entry, gal, variance, blank):
+    """The sky a CCD has above its coadd's, and its noise over the variance plane's.
+
+    The sky of a single visit was measured with only the objects it detects
+    masked, so it holds the light of fainter ones and comes out too high. Its
+    difference from the coadd's is the median of CCD minus coadd in cells of
+    ``SKY_CELL`` pixels, over pixels blank in both, linear between the cells'
+    centres.
+
+    Parameters
+    ----------
+    coadd : HscCoadd
+    entry : _CcdPsfEntry
+    gal, variance : ndarray
+        The CCD's image times ``entry.flux_scale``, and its variance plane.
+    blank : ndarray of bool
+        The CCD's good pixels outside its own detections.
+
+    Returns
+    -------
+    sky : ndarray
+        To subtract from ``gal``.
+    noise : float
+        Scatter of the blank pixels over the variance plane's.
+    """
+    ny, nx = gal.shape
+    step = 32
+    gx, gy = np.meshgrid(np.arange(0, nx + step, step), np.arange(0, ny + step, step))
+    x, y = coadd.wcs.all_world2pix(*entry.wcs.pixel_to_sky(gx, gy), 0)
+    field = (
+        entry.flux_field(gx.ravel(), gy.ravel()).reshape(gx.shape)
+        if entry.flux_field else np.ones(gx.shape)
+    )
+    rows, cols = np.arange(ny) / step, np.arange(nx) / step
+    x, y, field = (_bilinear(p, rows, cols) for p in (x, y, field))
+    x, y = np.rint(x).astype(int), np.rint(y).astype(int)
+    on = (x >= 0) & (y >= 0) & (x < coadd.shape[1]) & (y < coadd.shape[0])
+    x[~on] = y[~on] = 0
+    bad = coadd.bad_bitmask(("DETECTED", *DEFAULT_BAD_MASK_PLANES))
+    blank = blank & on & (coadd.mask[y, x] & bad == 0)
+    excess = gal - coadd.image[y, x] / field
+
+    cells = np.full((-(-ny // SKY_CELL), -(-nx // SKY_CELL)), np.nan)
+    for i, j in np.ndindex(cells.shape):
+        cell = np.s_[i * SKY_CELL:(i + 1) * SKY_CELL, j * SKY_CELL:(j + 1) * SKY_CELL]
+        k = blank[cell]
+        if k.sum() < SKY_CELL_BLANK * SKY_CELL**2:
+            continue
+        cells[i, j] = np.median(excess[cell][k])
+    empty = np.isnan(cells)
+    if empty.all():
+        return 0.0, 1.0
+    nearest = distance_transform_edt(empty, return_distances=False, return_indices=True)
+    sky = _bilinear(
+        cells[tuple(nearest)],
+        (np.arange(ny) + 0.5) / SKY_CELL - 0.5, (np.arange(nx) + 0.5) / SKY_CELL - 0.5,
+    )
+    z = (gal[blank] - sky[blank]) / np.sqrt(variance[blank])
+    noise = 1.4826 * float(np.median(np.abs(z - np.median(z)))) / entry.flux_scale
+    return sky.astype(gal.dtype), noise
+
+
+def _bilinear(grid, rows, cols):
+    """``grid`` at the product of fractional ``rows`` and ``cols``, constant past its edge."""
+    def weights(at, n):
+        at = np.clip(at, 0, n - 1)
+        low = np.minimum(at.astype(int), max(n - 2, 0))
+        w = np.zeros((len(at), n))
+        w[np.arange(len(at)), low] = 1 - (at - low)
+        w[np.arange(len(at)), np.minimum(low + 1, n - 1)] += at - low
+        return w
+
+    return weights(rows, grid.shape[0]) @ grid @ weights(cols, grid.shape[1]).T
 
 
 def _sky_jacobian(wcs, x, y):

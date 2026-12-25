@@ -207,6 +207,7 @@ def _write_synthetic_hsc_coadd(
     mask_hdr["MP_BAD"] = 0
     mask_hdr["MP_SAT"] = 1
     mask_hdr["MP_EDGE"] = 4
+    mask_hdr["HIERARCH MP_DETECTED"] = 5
     mask_hdr["HIERARCH MP_NO_DATA"] = 8
     mask_hdr["HIERARCH MP_SUSPECT"] = 7
     mask_hdr["HIERARCH MP_UNMASKEDNAN"] = 12
@@ -896,30 +897,39 @@ def test_a_calibration_field_is_its_chebyshev_magnitudes_over_the_mean():
 
 
 def test_visit_stamps_are_the_ccds_pixels_in_the_coadds_flux(tmp_path):
-    """A star on a rotated CCD: where it lands, its flux, weight and defects."""
+    """A star on a rotated CCD: where it lands, its flux, sky, weight and defects."""
     basis = _gaussian_stamp_grid(81, 2.2, e1=0.1, pixstep=0.5)[None]
     spec = {
         "detector": 7, "weight": 10.0, "rot_deg": 30.0, "cx": 200.0, "cy": 200.0,
         "polygon": [[20, 20], [380, 20], [380, 380], [20, 380]], "basis": basis,
     }
-    _write_synthetic_hsc_coadd(tmp_path / "coadd.fits", [spec])
-    psf = hsc.HscCoaddPsf(tmp_path / "coadd.fits")
-    entry = psf.entries[0]
+    _write_synthetic_hsc_coadd(
+        tmp_path / "coadd.fits", [spec], shape=(512, 512),
+        image=np.full((512, 512), 0.03, np.float32),
+    )
+    coadd = hsc.HscCoadd(tmp_path / "coadd.fits")
+    entry = coadd.psf.entries[0]
     entry.flux_scale, entry.flux_field = 0.5, lambda x, y: 1.0 + x / 1000
 
     star = (210.3, 180.6)
     gx, gy = np.meshgrid(np.arange(400.0) - star[0], np.arange(400.0) - star[1])
-    image = 1000 * entry.render(*star, gx, gy).astype(np.float32)
+    # The CCD's sky slopes, the coadd's is 0.03, and the noise is 1.2 times that of
+    # the variance plane.
+    noise = np.random.default_rng(3).normal(0, 1.2 * 0.02, gx.shape)
+    image = (
+        1000 * entry.render(*star, gx, gy) + 2.0 + 5e-5 * np.arange(400.0) + noise
+    ).astype(np.float32)
     mask = np.zeros(image.shape, dtype=np.int32)
+    mask[np.hypot(gx, gy) < 25] = 1 << 5
     mask[181, 220] = 1 << 1
     _write_synthetic_hsc_coadd(
         tmp_path / "CORR-0000000-007.fits", [spec], shape=image.shape,
-        image=image, mask=mask, variance=np.full(image.shape, 0.04, np.float32),
+        image=image, mask=mask, variance=np.full(image.shape, 0.02**2, np.float32),
     )
     ra, dec = (np.append(p, q) for p, q in zip(
         entry.wcs.pixel_to_sky(*star), entry.wcs.pixel_to_sky(5.0, 200.0)
     ))
-    visits = hsc.HscVisits(psf, tmp_path, ra, dec)
+    visits = hsc.HscVisits(coadd, tmp_path, ra, dec)
     (z,), off_polygon = visits.stamps(ra, dec, 33)
     assert off_polygon == [] and visits.missing == []
 
@@ -928,9 +938,10 @@ def test_visit_stamps_are_the_ccds_pixels_in_the_coadds_flux(tmp_path):
     good = z["flag"] == 0
     np.testing.assert_allclose(z["offset"], [-0.4, 0.3], atol=1e-6)
     np.testing.assert_allclose(
-        z["gal"][good], 1000 * scale * norm * z["psf"][good], rtol=1e-4, atol=1e-3
+        z["gal"][good], (1000 * scale * norm * z["psf"] + 0.03)[good],
+        atol=5 * 0.024 * scale,
     )
-    np.testing.assert_allclose(z["weight"][good], 1 / (0.04 * scale**2), rtol=1e-5)
+    np.testing.assert_allclose(z["weight"][good], (0.024 * scale) ** -2, rtol=0.03)
     assert not good[16, 26] and (~good).sum() == 1 and z["weight"][16, 26] == 0
     # u is west, v north, and the CCD is rotated by 30 degrees.
     jac = np.array([[z["wcs"].dudx, z["wcs"].dudy], [z["wcs"].dvdx, z["wcs"].dvdy]])
