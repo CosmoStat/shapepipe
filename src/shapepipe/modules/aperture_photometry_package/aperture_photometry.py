@@ -55,12 +55,15 @@ def fitted_flux(cat, name, band="r"):
     """Flux and variance [counts] of each fitted Gaussian in the aperture, in r
     or in the z of a joint fit; NaN for a source without a fit.
 
-    The error is that of the fit's matched filter in that band.
+    The error is that of the fit's matched filter in that band, falling back
+    to ``NGMIX_FLUX_ERR_Z_<TYPE>`` in a joint fit when z adds no net S/N
+    (``NGMIX_SNR <= NGMIX_SNR_R`` or zero z flux).
     """
     flux, snr = cat[f"NGMIX_FLUX_{name}"], cat[f"NGMIX_SNR_{name}"]
     snr_r = cat.get(f"NGMIX_SNR_R_{name}", snr)
     if band == "z":
-        flux, snr = cat[f"NGMIX_FLUX_Z_{name}"], np.sqrt(snr**2 - snr_r**2)
+        flux = cat[f"NGMIX_FLUX_Z_{name}"]
+        snr = np.sqrt(np.maximum(snr**2 - snr_r**2, 0.0))
     else:
         snr = snr_r
     size = np.maximum(cat[f"NGMIX_T_{name}"], 0)
@@ -69,9 +72,13 @@ def fitted_flux(cat, name, band="r"):
     with np.errstate(invalid="ignore", divide="ignore"):
         # the determinant of the aperture's covariance plus the Gaussian's
         det = SIGMA**4 + SIGMA**2 * size + (size / 2 * round_part) ** 2
-        flux = flux * SIGMA**2 / np.sqrt(det)
+        scale = SIGMA**2 / np.sqrt(det)
+        flux = flux * scale
         err = np.abs(flux) / snr
-    fitted = (cat[f"NGMIX_FLAGS_{name}"] == 0) & (err > 0)
+        if band == "z" and f"NGMIX_FLUX_ERR_Z_{name}" in cat:
+            fallback = cat[f"NGMIX_FLUX_ERR_Z_{name}"] * scale
+            err = np.where((snr > 0) & np.isfinite(err) & (err > 0), err, fallback)
+    fitted = (cat[f"NGMIX_FLAGS_{name}"] == 0) & np.isfinite(err) & (err > 0)
     return np.where(fitted, flux, np.nan), np.where(fitted, err**2, np.nan)
 
 
@@ -173,6 +180,8 @@ class AperturePhotometry:
                     f"NGMIX_{k}_{t.upper()}"
                     for k in ("HSC_Z", "SNR_R", "FLUX_Z") for t in TYPES
                 ]
+                if "NGMIX_FLUX_ERR_Z_NOSHEAR" in f:
+                    names += [f"NGMIX_FLUX_ERR_Z_{t.upper()}" for t in TYPES]
             cat = {name: f[name][()] for name in names}
         ebv = tile.lookup_ebv(
             cat["XWIN_WORLD"], cat["YWIN_WORLD"], self.dust_map_path

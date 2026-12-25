@@ -165,6 +165,28 @@ def test_fitted_flux_is_each_bands_own():
     assert f[0] / np.sqrt(v[0]) == pytest.approx(13.0)
 
 
+def test_fitted_flux_z_falls_back_when_snr_not_above_snr_r():
+    """Valid joint r+z fits with snr <= snr_r or zero z flux use NGMIX_FLUX_ERR_Z
+    rather than turning FLUX_AP_z to NaN."""
+    cat = {
+        "NGMIX_FLUX_NOSHEAR": np.array([100.0, 5000.0, 50.0]),
+        "NGMIX_FLUX_Z_NOSHEAR": np.array([0.0066, 391.5, 0.0]),
+        "NGMIX_FLUX_ERR_Z_NOSHEAR": np.array([0.5, 1.2, 0.4]),
+        "NGMIX_SNR_NOSHEAR": np.array([5.88132455, 1286.78, 10.0]),
+        "NGMIX_SNR_R_NOSHEAR": np.array([5.88132460, 1293.53, 9.0]),
+        "NGMIX_T_NOSHEAR": np.array([0.13, 0.0, 0.25]),
+        "NGMIX_G1_NOSHEAR": np.array([0.0, 0.2, -0.1]),
+        "NGMIX_G2_NOSHEAR": np.array([0.0, -0.1, 0.1]),
+        "NGMIX_FLAGS_NOSHEAR": np.zeros(3, dtype=int),
+    }
+    f, v = fitted_flux(cat, "NOSHEAR", "z")
+    assert np.all(np.isfinite(f))
+    assert np.all(np.isfinite(v) & (v > 0))
+    # Row 1 has T = 0 so scale = 1.0 and aperture flux/err equal fitted z values.
+    assert f[1] == pytest.approx(391.5, rel=1e-6)
+    assert np.sqrt(v[1]) == pytest.approx(1.2, rel=1e-6)
+
+
 def test_parallel_bands_match_serial(tmp_path, monkeypatch):
     """Measuring coadd bands across threads matches serial execution bit for bit."""
     import h5py
