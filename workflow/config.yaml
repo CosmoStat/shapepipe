@@ -164,16 +164,16 @@ machines:
   trillium:
     # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
     # disk, so each shard holds tmp_reserve_gb of memory back for it. A shard of
-    # 8 tiles takes 30 minutes, 210 GB of that disk and 330 GB of memory with it;
-    # each tile more adds 19 and 30. Jobs write only to /scratch.
+    # 24 Subaru-z tiles takes ~40 minutes (~148 threads busy on average), ~264 GiB
+    # of that disk and ~460 GiB of memory with it. Jobs write only to /scratch.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch
     shards:
-      tiles: 12
+      tiles: 24
       cpus: 192
       mem_gb:
-      tmp_reserve_gb: 320
-      walltime: "3:00:00"
+      tmp_reserve_gb: 280
+      walltime: "2:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
 

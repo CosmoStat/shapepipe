@@ -97,9 +97,17 @@ rule tile_detect:
     threads: 4
     retries: 1
     resources:
-        mem_mb = lambda wc, attempt: 9000 * attempt,
+        mem_mb = lambda wc, attempt: 8000 * attempt,
     shell:
-        sp_shell("tile_detect", "config_tile_Sx.ini")
+        sp_shell(
+            "tile_detect", "config_tile_Sx.ini",
+            post=(
+                'if [ $rc -eq 0 ]; then\n'
+                '  rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"\n'
+                'fi\n'
+                if config["clean"] else ""
+            ),
+        )
 
 
 if TRACTOR_PHOTOMETRY:
@@ -138,8 +146,8 @@ if TRACTOR_PHOTOMETRY:
         priority: 40 * TRACTOR_THREADS
         threads: TRACTOR_THREADS
         resources:
-            # 23 to 26 GB with eight processes.
-            mem_mb = lambda wc, attempt: 28000 * attempt,
+            # 12 to 13 GB with eight processes.
+            mem_mb = lambda wc, attempt: 15000 * attempt,
         shell:
             sp_shell("tile_tractor", "config_tile_Tr.ini",
                      pre="export SP_TRACTOR_N_WORKERS={threads}\n", batch="1",
@@ -222,9 +230,9 @@ rule tile_ngmix:
     threads: 1
     retries: 2
     resources:
-        # Peaks: numba 1.3 GB, 2.5 with z, whose coadd each chunk reads.
+        # Peaks: numba 1.3 GB, 2.3 GB with z, whose coadd each chunk reads.
         mem_mb = lambda wc, attempt: attempt * (
-            {"numba": 2000, "jax": 4000}[NGMIX_BACKEND] + (1500 if HSC_Z_DIR else 0))
+            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND] + (1000 if HSC_Z_DIR else 0))
     shell:
         sp_shell("tile_ngmix", "config_tile_Ng.ini")
 
@@ -291,7 +299,13 @@ rule tile_make_cat:
                       '/output/final_cat*.hdf5 | head -1)" {output.final_cat}\n'
                       '  cp -f {output.manifest} {output.stats}.tmp\n'
                       '  mv -f {output.stats}.tmp {output.stats}\n'
-                      "fi\n")
+                      + (
+                          '  rm -rf "$SP_RUN/output/run_sp_tile_PiViVi"'
+                          ' "$SP_RUN/output/run_sp_tile_Ms"'
+                          ' "$SP_RUN/output/run_sp_tile_Mc"\n'
+                          if config["clean"] else ""
+                      )
+                      + "fi\n")
 
 
 # --- photometry of each image -------------------------------------------------
@@ -318,7 +332,7 @@ if APERTURE_PHOTOMETRY:
         priority: 280
         threads: 4
         resources:
-            mem_mb = lambda wc, attempt: 12000 * attempt,
+            mem_mb = lambda wc, attempt: 7500 * attempt,
         shell:
             THREADS_ENV
             + "{params.pre}\n"

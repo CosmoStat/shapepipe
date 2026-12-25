@@ -12,7 +12,7 @@ rule tile_get_images:
         pre = lambda wc: unit_pre("tile_get_images", wc.tile)
     threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 4000 * attempt
+        mem_mb = lambda wc, attempt: 1000 * attempt
     shell:
         sp_shell("tile_get_images", "config_tile_Git.ini")
 
@@ -42,6 +42,6 @@ rule tile_find_exposures:
         pre = lambda wc: unit_pre("tile_find_exposures", wc.tile)
     threads: 1
     resources:
-        mem_mb = lambda wc, attempt: 2000 * attempt
+        mem_mb = lambda wc, attempt: 1000 * attempt
     shell:
         sp_shell("tile_find_exposures", "config_tile_Fe.ini")

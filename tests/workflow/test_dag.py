@@ -262,16 +262,20 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
 
 def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
     """Per-core priority density (priority / threads) puts every tile stage
-    ahead of exposures, masks ahead of splits, and multi-core tile stages
-    ahead of single-core ngmix chunks under Snakemake's MILP objective."""
+    ahead of new exposures, masks ahead of splits, multi-core tile stages
+    ahead of single-core ngmix chunks, and exposure persistence/cleanup at
+    tile_make_cat priority so finished exposures free disk immediately."""
     density = {job.rule.name: job.rule.priority / job.threads for job in dag.jobs}
-    exposure = {r: d for r, d in density.items() if r.startswith("exp_")}
+    exposure = {r: d for r, d in density.items()
+                if r.startswith("exp_") and r not in ("exp_get_images", "exp_persist", "exp_maps")}
     tile = {r: d for r, d in density.items() if r.startswith("tile_")
             and r not in ("tile_get_images", "tile_uncompress", "tile_find_exposures")}
-    exposure.pop("exp_get_images")
     assert min(tile.values()) > max(exposure.values())
     assert exposure["exp_split"] > 0
     if "exp_weightmask" in exposure:
         assert exposure["exp_weightmask"] > exposure["exp_split"]
     assert density["tile_vignets"] > density["tile_ngmix"]
+    for rule_name in ("exp_persist", "exp_maps", "clean_exposure", "clean_tile"):
+        if rule_name in density:
+            assert density[rule_name] == density["tile_make_cat"]
     assert density["tile_make_cat"] == max(density.values())

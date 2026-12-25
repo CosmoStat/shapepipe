@@ -23,7 +23,7 @@ rule exp_get_images:
     threads: 1
     retries: 2
     resources:
-        mem_mb = lambda wc, attempt: 4000 * attempt,
+        mem_mb = lambda wc, attempt: 1000 * attempt,
     shell:
         sp_shell("exp_get_images", "config_exp_Gie.ini")
 
@@ -69,7 +69,16 @@ if EXPOSURE_MASKING == "weightmask":
         resources:
             mem_mb = lambda wc, attempt: 6000 * attempt,
         shell:
-            sp_shell("exp_weightmask", "config_exp_Wm.ini", post=RELEASE_RESERVED)
+            sp_shell(
+                "exp_weightmask", "config_exp_Wm.ini",
+                post=RELEASE_RESERVED + (
+                    'if [ $rc -eq 0 ]; then\n'
+                    '  rm -f "$SP_RUN/output/run_sp_exp_Sp/split_exp_runner/output"/weight-*.fits'
+                    ' "$SP_RUN/output/run_sp_exp_Sp/split_exp_runner/output"/flag-*.fits\n'
+                    'fi\n'
+                    if config["clean"] else ""
+                ),
+            )
 
 
 # detection -> mask_query -> setools, per CCD, then one PSF fit to
@@ -113,9 +122,18 @@ rule exp_psf:
     threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" else 2
     retries: 2
     resources:
-        mem_mb = lambda wc, attempt: (12000 if PSF_MODEL == "psfex" else 8000) * attempt,
+        mem_mb = lambda wc, attempt: (6000 if PSF_MODEL == "psfex" else 4000) * attempt,
     shell:
-        sp_shell("exp_psf", _EXP_PSF_CONFIG, post=RELEASE_RESERVED)
+        sp_shell(
+            "exp_psf", _EXP_PSF_CONFIG,
+            post=RELEASE_RESERVED + (
+                'if [ $rc -eq 0 ]; then\n'
+                '  rm -f "$SP_RUN/output/run_sp_exp_SxSePsf/detection_runner/output"/sexcat-*.fits'
+                ' "$SP_RUN/output/run_sp_exp_SxSePsf/mask_query_runner/output"/sexcat_ext-*.fits\n'
+                'fi\n'
+                if config["clean"] else ""
+            ),
+        )
 
 
 # --- what is kept ------------------------------------------------------------
@@ -130,7 +148,7 @@ rule exp_persist:
         patterns    = " ".join(f"--pattern '{p}'" for p in PERSIST_EXP),
         exp_dir     = lambda wc: exp_dir(wc.exp),
         dest        = lambda wc: f"{prod_exp_dir(wc.exp)}/psf"
-    priority: 12
+    priority: 80
     threads: 1
     retries: 2
     resources:
@@ -140,7 +158,12 @@ rule exp_persist:
         f"python {SCRIPTS}/persist_exp.py"
         " --exp-dir '{params.exp_dir}' --exp {wildcards.exp}"
         " --dest '{params.dest}' --manifest {output.manifest}"
-        " {params.patterns}"
+        " {params.patterns}\n"
+        + (
+            "rm -rf '{params.exp_dir}/output/run_sp_exp_SxSePsf/setools_runner/output'"
+            " '{params.exp_dir}/output/run_sp_exp_SxSePsf/psfex_interp_runner/output'\n"
+            if config["clean"] else ""
+        )
 
 
 # --- the exposure's footprint and defects -----------------------------------
@@ -164,7 +187,7 @@ rule exp_maps:
         fragment = f"{PROD_EXP_DIR}/maps/maps-{{exp}}.hsp"
     params:
         exp_dir     = lambda wc: exp_dir(wc.exp)
-    priority: 12
+    priority: 80
     threads: 1
     retries: 2
     resources:
@@ -188,7 +211,7 @@ rule clean_exposure:
         touch(f"{EXP_DIR}/cleaned")
     params:
         exp_dir = lambda wc: exp_dir(wc.exp)
-    priority: 12
+    priority: 80
     threads: 1
     shell:
         "rm -rf '{params.exp_dir}/output'"
