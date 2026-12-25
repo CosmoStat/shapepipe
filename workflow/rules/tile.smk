@@ -177,6 +177,8 @@ def _exposure_reader_env(tile):
         env["SP_CHROMATIC_PSF"] = "True"
         if FROSTZ_PHOTOZ:
             env["SP_FROSTZ_SED"] = frostz_sed(tile)
+        if TRACTOR_CFG.get("dust_map"):
+            env["SP_DUST_MAP"] = str(TRACTOR_CFG["dust_map"])
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     return env

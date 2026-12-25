@@ -105,10 +105,16 @@ FAINT_STAR_MAG_VDCR = np.interp(FAINT_STAR_MAG_KNOTS, _FAINT_VDCR_MAG_KNOTS, _FA
 
 # Mean UNIONS shear-sample r-band spectral moments on LAM_REF_NM=644.20 nm,
 # measured on 240 five-band tiles (4.87M shear galaxies, inverse-variance
-# weighted) as a function of SExtractor MAG_AUTO. Used for galaxies without
+# weighted) as a function of dereddened r magnitude. Used for galaxies without
 # their own frostz colour, including r-alone tiles.
 MEAN_GALAXY_BLN_644: float = 0.004386
 MEAN_GALAXY_VDCR: float = 0.0047894
+# Milky Way dust reddening shift of r-band spectral moments per unit SFD E(B-V)
+# (Fitzpatrick 1999 R_V=3.1 with the 0.86 Schlafly & Finkbeiner 2011 factor
+# across the MegaCam r transmission): dust reddens the observed spectrum,
+# lowering b_ln and V_DCR relative to the dereddened galaxy moments.
+MW_DUST_DBLN_PER_EBV: float = -0.01299
+MW_DUST_DVDCR_PER_EBV: float = -1.15e-4
 GALAXY_MAG_KNOTS = np.array(
     [19.2632, 20.5745, 21.5671, 22.2669, 22.7677, 23.2667, 23.7618, 24.2508, 24.7199, 25.1690],
     dtype=np.float64,

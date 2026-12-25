@@ -10,8 +10,9 @@ Z_SIGMA
 ODDS
 CHI2_MIN
 
-# r-band spectral moments that set the galaxy's chromatic PSF, and whether they
-# were measured
+# Intrinsic (above-Milky-Way, dereddened) r-band spectral moments from the
+# photo-z posterior, and whether they were measured. The chromatic PSF
+# reddens them by the line-of-sight Milky Way E(B-V) at evaluation time.
 B_LN
 V_DCR
 CHROM_VALID

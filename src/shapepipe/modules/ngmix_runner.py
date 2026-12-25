@@ -82,6 +82,11 @@ def open_exposures(
     exposures = Exposures(ExposureWCSLog(f_wcs_path), image_dirs, psfs, w_log)
     if given:
         return exposures, None
+    dust_map = (
+        config.getexpanded(section, "DUST_MAP_PATH").strip()
+        if config.has_option(section, "DUST_MAP_PATH")
+        else ""
+    ) or None
     sed = load_tile_sed(
         fits.getdata(cat_path, 2),
         tile,
@@ -90,6 +95,7 @@ def open_exposures(
         chromatic=config.getexpandedboolean(
             section, "CHROMATIC_PSF", fallback=False
         ),
+        dust_map=dust_map,
     )
     return exposures, sed
 

@@ -1164,7 +1164,8 @@ def lookup_ebv(
 
     Uses ``hpgeom`` (with ``healpy`` fallback) and bilinear interpolation,
     transforming ICRS to Galactic coordinates automatically when the FITS
-    header declares ``COORDSYS = 'G'``.
+    header declares ``COORDSYS = 'G'``. Memory-maps the FITS file and reads
+    only the queried pixels before converting to ``float64``.
 
     Parameters
     ----------
@@ -1182,7 +1183,12 @@ def lookup_ebv(
         ``scale * E(B-V)`` array (float32) aligned with ``ra_deg``.
 
     """
-    with fits.open(dust_map_path, memmap=False) as hdul:
+    ra = np.asarray(ra_deg, dtype=np.float64)
+    dec = np.asarray(dec_deg, dtype=np.float64)
+    if ra.size == 0:
+        return np.empty(ra.shape, dtype=np.float32)
+
+    with fits.open(dust_map_path, memmap=True) as hdul:
         hdu = hdul[1] if hdul[0].data is None else hdul[0]
         hdr = hdu.header
         nside = int(hdr["NSIDE"])
@@ -1193,38 +1199,54 @@ def lookup_ebv(
             .startswith("NEST")
         )
         coordsys = str(hdr.get("COORDSYS") or "G").strip().upper()
-        if hdu.data.dtype.names:
-            values = np.asarray(
-                hdu.data[hdu.data.dtype.names[0]],
-                dtype=np.float64,
-            ).ravel()
+        if coordsys.startswith("G"):
+            coord = SkyCoord(ra=ra, dec=dec, unit="deg", frame="icrs")
+            lon = coord.galactic.l.deg
+            lat = coord.galactic.b.deg
         else:
-            values = np.asarray(hdu.data, dtype=np.float64).ravel()
+            lon, lat = ra, dec
 
-    ra = np.asarray(ra_deg, dtype=np.float64)
-    dec = np.asarray(dec_deg, dtype=np.float64)
-    if coordsys.startswith("G"):
-        coord = SkyCoord(ra=ra, dec=dec, unit="deg", frame="icrs")
-        lon = coord.galactic.l.deg
-        lat = coord.galactic.b.deg
-    else:
-        lon, lat = ra, dec
+        try:
+            import hpgeom
 
-    try:
-        import hpgeom
+            pix, weights = hpgeom.get_interpolation_weights(
+                nside,
+                lon,
+                lat,
+                nest=nest,
+                lonlat=True,
+            )
+            if hdu.data.dtype.names:
+                col_name = hdu.data.dtype.names[0]
+                col = hdu.columns[0]
+                if col.bscale is None and col.bzero is None and col.null is None:
+                    raw = np.ndarray.view(hdu.data, np.ndarray)[col_name]
+                else:
+                    raw = hdu.data[col_name]
+            else:
+                raw = hdu.data
+            if raw.ndim == 2:
+                row_len = raw.shape[1]
+                vals = np.asarray(
+                    raw[pix // row_len, pix % row_len],
+                    dtype=np.float64,
+                )
+            elif raw.ndim == 1:
+                vals = np.asarray(raw[pix], dtype=np.float64)
+            else:
+                vals = np.asarray(raw.ravel()[pix], dtype=np.float64)
+            ebv = np.sum(vals * weights, axis=-1)
+        except ImportError:
+            import healpy as hp
 
-        pix, weights = hpgeom.get_interpolation_weights(
-            nside,
-            lon,
-            lat,
-            nest=nest,
-            lonlat=True,
-        )
-        ebv = np.sum(values[pix] * weights, axis=-1)
-    except ImportError:
-        import healpy as hp
-
-        ebv = hp.get_interp_val(values, lon, lat, nest=nest, lonlat=True)
+            if hdu.data.dtype.names:
+                values = np.asarray(
+                    hdu.data[hdu.data.dtype.names[0]],
+                    dtype=np.float64,
+                ).ravel()
+            else:
+                values = np.asarray(hdu.data, dtype=np.float64).ravel()
+            ebv = hp.get_interp_val(values, lon, lat, nest=nest, lonlat=True)
 
     return (scale * ebv).astype(np.float32)
 

@@ -528,3 +528,94 @@ def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
         star_colour_table="gaia2d_desi",
     )
     assert m_gaia["star_colour_table"] == "gaia2d_desi"
+
+
+def _write_constant_healpix_bintable(path, value, nside=8, row_len=16):
+    """Write a HEALPix 2D BINTABLE FITS dust map matching sfd_ebv.fits layout."""
+    npix = 12 * nside * nside
+    data = np.full((npix // row_len, row_len), value, dtype=">f4")
+    col = fits.Column(name="TEMPERATURE", format=f"{row_len}E", array=data)
+    hdu = fits.BinTableHDU.from_columns([col])
+    hdu.header["NSIDE"] = nside
+    hdu.header["ORDERING"] = "RING"
+    hdu.header["COORDSYS"] = "G"
+    fits.HDUList([fits.PrimaryHDU(), hdu]).writeto(path, overwrite=True)
+
+
+def test_load_tile_sed_applies_milky_way_dust_and_dereddens_fallback_mag(tmp_path):
+    """Galactic dust reddens both own frostz colours and r-magnitude fallback
+    colours, reads the magnitude table at MAG_AUTO - A_r, and leaves empty
+    dust_map unreddened."""
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        MW_DUST_DBLN_PER_EBV,
+        MW_DUST_DVDCR_PER_EBV,
+    )
+    from shapepipe.modules.tractor_package.constants import EXT_COEFF
+    from shapepipe.modules.tractor_package.tile import lookup_ebv
+
+    ebv_val = 0.1
+    dust_path = tmp_path / "sfd_test.fits"
+    _write_constant_healpix_bintable(dust_path, ebv_val)
+
+    # Memmapped 2D BINTABLE lookup matches constant value and handles empty input
+    ra = np.array([150.0, 210.0, 250.0])
+    dec = np.array([35.0, 42.0, 50.0])
+    np.testing.assert_allclose(lookup_ebv(ra, dec, dust_path), ebv_val, atol=1e-6)
+    assert lookup_ebv(np.array([]), np.array([]), dust_path).shape == (0,)
+
+    cat = np.array(
+        [
+            (1, 22.0, 150.0, 35.0),
+            (2, 23.0 + EXT_COEFF["r"] * ebv_val, 210.0, 42.0),
+            (3, 99.0, 250.0, 50.0),
+        ],
+        dtype=[
+            ("NUMBER", "i8"),
+            ("MAG_AUTO", "f4"),
+            ("XWIN_WORLD", "f8"),
+            ("YWIN_WORLD", "f8"),
+        ],
+    )
+    sed_path = tmp_path / "frostz_sed-144-300.parquet"
+    pq.write_table(
+        pa.table({
+            "OBJECT_ID": [1_144_300_000_001, 1_144_300_000_002, 1_144_300_000_003],
+            "B_LN": np.array([0.006, np.nan, np.nan], dtype=np.float32),
+            "V_DCR": np.array([0.00485, np.nan, np.nan], dtype=np.float32),
+            "CHROM_VALID": [True, False, False],
+        }),
+        sed_path,
+    )
+    log = logging.getLogger("test_dust")
+
+    # No dust_map (or empty string) -> unreddened
+    plain = load_tile_sed(cat, "-144-300", str(sed_path), log, chromatic=True, dust_map="")
+    assert "ebv" not in plain
+
+    # With dust_map: own colour shifts by MW_DUST_* * ebv; fallback row 2 reads
+    # the table at dereddened MAG_AUTO - A_r = 23.0 before reddening; sentinel
+    # row 3 keeps the sample mean before reddening.
+    dusted = load_tile_sed(
+        cat, "-144-300", str(sed_path), log, chromatic=True, dust_map=str(dust_path)
+    )
+    fb_at_23, fv_at_23 = galaxy_fallback_spectral_moments(np.array([23.0]))
+    expected_b = np.array([
+        0.006 + MW_DUST_DBLN_PER_EBV * ebv_val,
+        float(fb_at_23[0]) + MW_DUST_DBLN_PER_EBV * ebv_val,
+        MEAN_GALAXY_BLN_644 + MW_DUST_DBLN_PER_EBV * ebv_val,
+    ])
+    expected_v = np.array([
+        0.00485 + MW_DUST_DVDCR_PER_EBV * ebv_val,
+        float(fv_at_23[0]) + MW_DUST_DVDCR_PER_EBV * ebv_val,
+        MEAN_GALAXY_VDCR + MW_DUST_DVDCR_PER_EBV * ebv_val,
+    ])
+    np.testing.assert_allclose(dusted["b_ln"], expected_b, atol=1e-6)
+    np.testing.assert_allclose(dusted["v_dcr_45"], expected_v, atol=1e-7)
+    np.testing.assert_allclose(dusted["ebv"], ebv_val, atol=1e-6)
+
+    # r-alone (no frostz_sed) gets the same dereddened-mag lookup + reddening
+    r_alone = load_tile_sed(
+        cat, "-144-300", None, log, chromatic=True, dust_map=str(dust_path)
+    )
+    np.testing.assert_allclose(r_alone["b_ln"][1:], expected_b[1:], atol=1e-6)
+    np.testing.assert_allclose(r_alone["v_dcr_45"][1:], expected_v[1:], atol=1e-7)

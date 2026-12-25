@@ -2342,14 +2342,20 @@ class Ngmix(object):
                 from shapepipe.modules.jax_psf_package.colour_term import (
                     MEAN_GALAXY_BLN_644,
                     MEAN_GALAXY_VDCR,
+                    MW_DUST_DBLN_PER_EBV,
+                    MW_DUST_DVDCR_PER_EBV,
                 )
                 matched = dist <= 1.0
+                fb_b = MEAN_GALAXY_BLN_644
+                fb_v = MEAN_GALAXY_VDCR
+                if "ebv" in self._sed:
+                    ebv_near = self._sed["ebv"][nearest]
+                    fb_b = fb_b + MW_DUST_DBLN_PER_EBV * ebv_near
+                    fb_v = fb_v + MW_DUST_DVDCR_PER_EBV * ebv_near
                 sed = {
-                    "b_ln": np.where(
-                        matched, self._sed["b_ln"][nearest], MEAN_GALAXY_BLN_644
-                    ),
+                    "b_ln": np.where(matched, self._sed["b_ln"][nearest], fb_b),
                     "v_dcr_45": np.where(
-                        matched, self._sed["v_dcr_45"][nearest], MEAN_GALAXY_VDCR
+                        matched, self._sed["v_dcr_45"][nearest], fb_v
                     ),
                     "valid": np.where(matched, self._sed["valid"][nearest], True),
                 }

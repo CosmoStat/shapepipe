@@ -118,6 +118,8 @@ def test_r_alone_on_data_keeps_the_psf_colour_term(plan, photometry, colours, ba
     assert exports["exp_psf"]["SP_GAIA_COLOUR_CAT"] == colours
     for rule in ("tile_vignets", "tile_ngmix", "tile_make_cat"):
         assert exports[rule]["SP_CHROMATIC_PSF"] == "True"
+    for rule in ("tile_vignets", "tile_ngmix"):
+        assert exports[rule]["SP_DUST_MAP"].endswith("sfd_ebv.fits") or exports[rule]["SP_DUST_MAP"] == photometry["tractor"]["dust_map"]
     assert ("SP_FROSTZ_SED" in exports["tile_vignets"]) is (bands == "r")
     assert "final_cat_colour.param" in jobs["final_cat_merge"].shellcmd
     assert "colour" not in log

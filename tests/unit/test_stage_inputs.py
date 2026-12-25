@@ -317,8 +317,9 @@ def _data_config(tmp_path, **config):
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "masks", "aux")}
     return run_config.load(SCRIPTS.parent / "config.yaml", {
         "run": "r", "machine": "candide", "inputs": inputs,
-        "tractor": {"bands": None}, "gaia_binary_cat": "none",
-        "gaia_star_cat": str(stars), "gaia_colour_cat": "none", **config})
+        "tractor": {"bands": None}, "psfex_reg_prior": "rung2_nonaffine",
+        "gaia_binary_cat": "none", "gaia_star_cat": str(stars),
+        "gaia_colour_cat": "none", **config})
 
 
 @pytest.fixture
@@ -399,6 +400,15 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
         cfg = _data_config(tmp_path, tractor=tractor, frostz={"bundle": ""})
         assert len(stage_cadc.shared_files(cfg)) == len(small_masks)
     assert "/my/map.fits does not exist" in stage_cadc.missing_inputs(cfg)[-1]
+
+    # A chromatic r-alone data run also fetches the dust map to redden galaxy PSFs.
+    cfg_chrom = _data_config(tmp_path, psfex_reg_prior="stack5", tractor={"bands": None})
+    assert [f.dest.name for f in stage_cadc.shared_files(cfg_chrom)
+            if f.dest.name == "sfd_ebv.fits"] == ["sfd_ebv.fits"]
+    cfg_no_dust = _data_config(
+        tmp_path, psfex_reg_prior="stack5", tractor={"bands": None, "dust_map": ""}
+    )
+    assert len(stage_cadc.shared_files(cfg_no_dust)) == len(small_masks)
 
 
 def test_photoz_gets_the_pinned_weights(

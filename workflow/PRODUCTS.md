@@ -26,6 +26,7 @@ meanings are fixed:**
 | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction: pixel noise, and the scatter that the tile's PSF leaves in its own stars' fluxes |
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
 | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
+| `B_LN`, `V_DCR` | intrinsic r-band spectral moments of the galaxy above the Milky Way (dereddened), from frostz's posterior; the chromatic PSF reddens them by line-of-sight `E(B-V)` when evaluating the galaxy's PSF |
 
 Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
 the bands measured, and `PHOTOMETRY_PSF_STARS`, the stars Tractor's PSFs were

@@ -590,3 +590,29 @@ def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path
     np.testing.assert_allclose(sed["b_ln"][far_mask], MEAN_GALAXY_BLN_644)
     np.testing.assert_allclose(sed["v_dcr_45"][far_mask], MEAN_GALAXY_VDCR)
     assert np.all(sed["valid"])
+
+    # When sed carries Galactic E(B-V), distant fallback detections are reddened too.
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        MW_DUST_DBLN_PER_EBV,
+        MW_DUST_DVDCR_PER_EBV,
+    )
+
+    seen_sed.clear()
+    out2 = tmp_path / "run_dust"
+    out2.mkdir()
+    ebv = 0.08
+    module2 = sp.Ngmix(
+        [str(cat)], str(out2), TILE, 30.0, str(field / "wcs.sqlite"), LOG,
+        bkg_sub=False, id_obj_min=MID + 1, id_obj_max=MID + 1, backend="numba",
+        metacal_noise="fusion", exposures=exp,
+        sed={
+            "b_ln": np.array([0.045]),
+            "v_dcr_45": np.array([0.009]),
+            "valid": np.array([True]),
+            "ebv": np.array([ebv]),
+        },
+    )
+    module2.process()
+    _, _, sed2 = seen_sed[0]
+    np.testing.assert_allclose(sed2["b_ln"][far_mask], MEAN_GALAXY_BLN_644 + MW_DUST_DBLN_PER_EBV * ebv)
+    np.testing.assert_allclose(sed2["v_dcr_45"][far_mask], MEAN_GALAXY_VDCR + MW_DUST_DVDCR_PER_EBV * ebv)

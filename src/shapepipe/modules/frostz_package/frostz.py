@@ -5,7 +5,8 @@ PSF, from the Tractor's six-band fluxes.
 
 Each template has one free amplitude, marginalised analytically. The prior
 depends on the r magnitude. All outputs are summaries of the joint posterior
-in redshift and template; ``B_LN`` and ``V_DCR`` are its means.
+in redshift and template; ``B_LN`` and ``V_DCR`` are its means for the
+dereddened galaxy above the Milky Way.
 
 Supports adaptive execution across ``backend`` in
 ``{'auto', 'gpu', 'cpu', 'jax', 'numba', 'numpy'}``:

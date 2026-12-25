@@ -49,6 +49,11 @@ def psfex_interp_runner(
     chromatic_psf = config.getexpandedboolean(
         module_config_sec, "CHROMATIC_PSF", fallback=False
     )
+    dust_map = (
+        config.getexpanded(module_config_sec, "DUST_MAP_PATH").strip()
+        if config.has_option(module_config_sec, "DUST_MAP_PATH")
+        else ""
+    ) or None
     gaia_cat = (
         config.getexpanded(module_config_sec, "GAIA_COLOUR_CAT").strip()
         if config.has_option(module_config_sec, "GAIA_COLOUR_CAT")
@@ -129,6 +134,7 @@ def psfex_interp_runner(
             frostz_sed=frostz_sed,
             galaxies_held_out=galaxies_held_out,
             chromatic_psf=chromatic_psf,
+            dust_map=dust_map,
         )
 
         # Process inputs multi-epoch

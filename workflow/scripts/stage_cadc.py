@@ -142,8 +142,15 @@ def shared_files(cfg):
 
 
 def _dust_map(cfg):
-    """The dust map the run's photometry reads, or None."""
-    return cfg["tractor"].get("bands") and cfg["tractor"].get("dust_map")
+    """The dust map the run's photometry or chromatic PSF reads, or None."""
+    needs_dust = bool(
+        cfg["tractor"].get("bands")
+        or (
+            cfg.get("psf_model") == "psfex"
+            and run_config.fitted_psf_prior(cfg)[0] in run_config.COLOUR_PSF_PRIORS
+        )
+    )
+    return cfg["tractor"].get("dust_map") if needs_dust else None
 
 
 def missing_by_hand(cfg):
