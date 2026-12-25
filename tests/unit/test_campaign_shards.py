@@ -175,7 +175,7 @@ def test_a_run_measures_the_first_bands_its_tiles_all_have(tmp_path):
     for tile, bands in zip(tiles, (("r", "z", "z2"), ("r", "z2"))):
         for path in allocation.stage_cadc.tile_files(tile, cfg["inputs"], bands):
             path.touch()
-    assert allocation.choose_bands(cfg, tiles[:1])["tractor"]["bands"] == "r,z"
+    assert allocation.choose_bands(cfg, tiles[:1])["tractor"]["bands"] == "r,z,z2"
     assert allocation.choose_bands(cfg, tiles)["tractor"]["bands"] == "r,z2"
     with pytest.raises(SystemExit, match="in none of these bands"):
         allocation.choose_bands(cfg, ["204.273"])
@@ -397,16 +397,16 @@ def test_a_job_compresses_what_was_fetched_and_not_what_is_linked(tmp_path, monk
     assert allocation.compress_images(cfg, ["254.289"], {}, tmp_path / "log") is None
 
 
-def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
+def test_each_tile_is_measured_in_every_z_image_the_archive_has(
         tmp_path, monkeypatch):
-    """A block's config names its bands, and a tile with none of them is left out."""
+    """A block's config names its bands, and a tile without z is left out."""
     def absent(files, cert):
         return [p for p in files if p.name in (
             "WISHES.202.273.z.fits", "WISHES.203.273.z.fits",
-            "PSS.DR4gold.203.273.z.fits")]
+            "PSS.DR4gold.203.273.z.fits", "PSS.DR4gold.204.273.z.fits")]
     monkeypatch.setattr(shards.stage_cadc, "check_certificate", lambda cert: None)
     monkeypatch.setattr(shards.stage_cadc, "absent_from_archive", absent)
-    (tmp_path / "tiles.txt").write_text("201.273\n202.273\n203.273\n")
+    (tmp_path / "tiles.txt").write_text("201.273\n202.273\n203.273\n204.273\n")
     run = tmp_path / "run.yaml"
     run.write_text(yaml.safe_dump({
         "run": "s", "machine": "fir", "tile_list": str(tmp_path / "tiles.txt"),
@@ -414,8 +414,9 @@ def test_each_tile_is_measured_in_the_first_bands_the_archive_has(
         "outputs": {"products_dir": str(tmp_path / "out")}}))
     c = shards.Campaign(run, streaming=True)
     assert c.left_out == ["203.273"]
-    for shard, tile, bands in (("shard_000", "201.273", "u,r,z"),
-                               ("shard_001", "202.273", "u,r,z2")):
+    for shard, tile, bands in (("shard_000", "201.273", "u,r,z,z2"),
+                               ("shard_001", "202.273", "u,r,z2"),
+                               ("shard_002", "204.273", "u,r,z")):
         assert c.shards[shard] == [tile]
         cfg = yaml.safe_load(c.write_shard(shard).read_text())
         assert cfg["tractor"]["bands"] == bands
