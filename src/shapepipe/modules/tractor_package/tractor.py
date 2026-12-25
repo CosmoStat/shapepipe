@@ -722,6 +722,7 @@ class TractorPhotometry:
         preloaded: dict[str, tuple[np.ndarray, np.ndarray | None, fits.Header]] | None = None,
         prepared: dict[str, str | Path] | None = None,
         unfitted_map: str | Path | None = None,
+        gaia_cat: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -743,6 +744,7 @@ class TractorPhotometry:
         self.preloaded = dict(preloaded) if preloaded else {}
         self.prepared = prepared or {}
         self.unfitted_map = unfitted_map
+        self.gaia_cat = None if not gaia_cat else str(gaia_cat)
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -835,9 +837,30 @@ class TractorPhotometry:
                 grid.update(x=x, y=y, clear=tile.clear_of_objects(
                     img_b.shape, x, y, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
                 ))
+                if self.gaia_cat and len(ra):
+                    from shapepipe.modules.detection_package.native_detection import (
+                        load_gaia_stars,
+                    )
+
+                    sra, sdec, sg = load_gaia_stars(self.gaia_cat, ra, dec)
+                    keep_s = np.isfinite(sg) & (sg <= tile.STAR_SKY_GMAX)
+                    sx, sy = tile.pixel_xy(hdr_b, sra[keep_s], sdec[keep_s])
+                    grid.update(
+                        sx=sx,
+                        sy=sy,
+                        sg=sg[keep_s],
+                        clear_gal=tile.clear_of_galaxies(
+                            img_b.shape, x, y, cat["MAG_AUTO"], cat["FLUX_RADIUS"], sx, sy
+                        ),
+                    )
             img_c, iv_c, inf = tile.calibrate_band(
                 img_b, iv_b, good_b, inplace=True, clear=grid["clear"]
             )
+            if "sx" in grid:
+                img_c = tile.subtract_star_radial_sky(
+                    img_c, good_b, grid["clear_gal"], grid["sx"], grid["sy"], grid["sg"],
+                    inplace=True,
+                )
             del good_b
             return band_name, img_c, iv_c, hdr_b, inf
 
