@@ -1572,11 +1572,8 @@ class HscVisits:
         """Each position's list of z stamp dicts, one per visit that covers it.
 
         Every pixel's inverse variance is the stamp's median over clean sky.
-        A visit whose PSF has no adaptive moments, or which has no clean
-        pixel, is left out.
+        A visit with no clean pixel is left out.
         """
-        from shapepipe.modules.ngmix_package.numba_metacal import psf_sigma
-
         ra, dec = np.asarray(ra, dtype=float), np.asarray(dec, dtype=float)
         rad = stamp_size // 2
         gx, gy = np.meshgrid(*2 * [np.arange(stamp_size, dtype=float) - rad])
@@ -1601,8 +1598,6 @@ class HscVisits:
                 psf /= psf.sum()
                 jac = _sky_jacobian(entry.wcs, x[k], y[k])
                 scale = entry.flux_field(x[k], y[k]) if entry.flux_field else 1.0
-                if not psf_sigma(psf, jac)[1]:
-                    continue
                 sky = ~defect & ~cuts["detected"][0][i]
                 out[k].append(dict(
                     gal=cuts["gal"][0][i].astype(np.float64) * scale,

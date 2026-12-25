@@ -172,7 +172,7 @@ class _Log:
 def test_a_z_coadd_without_galaxies_to_align_it_is_left_out(tmp_path, monkeypatch):
     from shapepipe.utilities.hsc import TooFewMatches
 
-    def too_few(*args):
+    def too_few(*args, **kwargs):
         raise TooFewMatches("Need at least 10 finite positions.")
 
     monkeypatch.setattr(sp_ngmix, "HscZBand", too_few)

@@ -646,14 +646,15 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
 
             class ZBand:
                 offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
+                visits = None
 
-                def __init__(self, path, cat_path, ra, dec):
+                def __init__(self, path, cat_path, ra, dec, visits_dir=None):
                     pass
 
                 def stamps(self, ra, dec, noise):
                     for a, d, (x, y) in zip(ra, dec, per_image_cases.GRID.plane(ra, dec)):
                         if y > per_image_cases.CELL / 2 + 5:
-                            yield None
+                            yield []
                             continue
                         pix = wcs.all_world2pix([[a, d]], 0)[0]
                         offset = (pix - np.round(pix))[::-1]
@@ -667,15 +668,15 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
                                 galsim.Convolve(gal, z_psf).drawImage(
                                     image, add_to_image=True, **draw
                                 )
-                        units = noise(*np.round(pix).astype(int)[::-1])
-                        yield dict(
+                        units = noise("z", *np.round(pix).astype(int)[::-1])
+                        yield [dict(
                             gal=image.array, weight=np.ones((51, 51)),
                             flag=np.zeros((51, 51), dtype=np.int32),
                             psf=z_psf.drawImage(nx=51, ny=51, **draw).array,
                             wcs=local, offset=offset, psf_offset=offset,
                             unit_noise=units,
                             psf_wrong=np.zeros((51, 51), dtype=bool),
-                        )
+                        )]
 
             patch.setattr(per_image_cases.sp, "HscZBand", ZBand)
             z_path = str(field / "wcs.sqlite")

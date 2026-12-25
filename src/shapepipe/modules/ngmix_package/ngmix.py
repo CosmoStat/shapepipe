@@ -527,9 +527,15 @@ class HscZBand:
         if self.visits is not None:
             from shapepipe.utilities.hsc import apply_astrometric_offset
 
-            yield from self.visits.stamps(
+            for stamps in self.visits.stamps(
                 *apply_astrometric_offset(ra, dec, self.offset), STAMP_SIZE, noise
-            )
+            ):
+                yield [
+                    z for z in stamps
+                    if numba_metacal.psf_sigma(z["psf"], np.array(
+                        [[z["wcs"].dudx, z["wcs"].dudy], [z["wcs"].dvdx, z["wcs"].dvdy]]
+                    ))[1]
+                ]
             return
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,

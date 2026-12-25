@@ -438,22 +438,25 @@ def test_a_patch_that_fails_leaves_the_others(field, monkeypatch, caplog, backen
     assert len(y) and np.all(y > CELL / 2 - 1)
 
 
-def test_z_joins_every_row_where_it_is(field, monkeypatch):
+@pytest.mark.parametrize("n_z", [1, 2])
+def test_z_joins_every_row_where_it_is(field, monkeypatch, n_z):
     """z stamps cut where the module asks for them hold each row's galaxy at
     the row's centre: the rows stay, their centres and shapes too, and their z
-    fluxes are twice their r fluxes. Beyond the z coadd the fit is r's."""
+    fluxes are twice their r fluxes, from one z image or from several.
+    Beyond the z coadd the fit is r's."""
     wcs, z_psf = _wcs(1), galsim.Moffat(beta=3.0, fwhm=0.55).shear(g1=-0.05, g2=0.0)
 
     class ZBand:
         offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
+        visits = None
 
-        def __init__(self, path, cat_path, ra, dec):
+        def __init__(self, path, cat_path, ra, dec, visits_dir=None):
             pass
 
         def stamps(self, ra, dec, noise):
             for a, d, (x, y) in zip(ra, dec, GRID.plane(ra, dec)):
                 if y > CELL / 2 + 5:
-                    yield None
+                    yield []
                     continue
                 pix = wcs.all_world2pix([[a, d]], 0)[0]
                 offset = (pix - np.round(pix))[::-1]
@@ -465,14 +468,14 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
                         gal = galsim.Exponential(half_light_radius=hlr, flux=2 * flux)
                         gal = gal.shear(g1=g1, g2=g2).shift(gx - x, gy - y)
                         galsim.Convolve(gal, z_psf).drawImage(image, add_to_image=True, **draw)
-                units = noise(*np.round(pix).astype(int)[::-1])
-                yield dict(
+                yield [dict(
                     gal=image.array, weight=np.ones((51, 51)),
                     flag=np.zeros((51, 51), dtype=np.int32),
                     psf=z_psf.drawImage(nx=51, ny=51, **draw).array, wcs=local,
-                    offset=offset, psf_offset=offset, unit_noise=units,
+                    offset=offset, psf_offset=offset,
+                    unit_noise=noise(f"z{k}", *np.round(pix).astype(int)[::-1]),
                     psf_wrong=np.zeros((51, 51), dtype=bool),
-                )
+                ) for k in range(n_z)]
 
     monkeypatch.setattr(sp, "HscZBand", ZBand)
     tile = [g[:2] for g in FIELD]
@@ -485,6 +488,7 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
         joint = b["hsc_z"][on] == 1
         assert np.array_equal(joint, GRID.plane(b["ra"][on], b["dec"][on])[:, 1] < CELL / 2 + 5)
         assert joint.any() and not joint.all()
+        assert np.array_equal(b["n_z"][on], n_z * joint)
         a, b, off = a[on][joint], b[on][joint], b[on][~joint]
         assert np.allclose(b["flux_z"] / b["flux"], 2, rtol=0.1), t
         for key, tol in (("g1", 0.06), ("g2", 0.06), ("ra", 5e-6), ("dec", 3e-6)):
