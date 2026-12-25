@@ -55,12 +55,12 @@ def test_label_in_own_and_shared_island_is_shared():
     assert status == {1: ch.DET_SHARED, 2: ch.DET_SHARED}
 
 
-def test_island_peaks_subpixel():
+def test_island_peaks_are_the_brightest_pixels():
     y, x = np.mgrid[:40, :50]
     img = np.exp(-0.5 * ((x - 20.3) ** 2 + (y - 11.8) ** 2) / 2.5**2)
     islands = (img > 0.5).astype(int)
-    np.testing.assert_allclose(
-        ch.island_peaks(img, islands, np.array([1])), [[20.3, 11.8]], atol=0.03
+    np.testing.assert_array_equal(
+        ch.island_peaks(img, islands, np.array([1])), [[20, 12]]
     )
     assert ch.island_peaks(img, islands, np.array([], int)).shape == (0, 2)
 
@@ -192,18 +192,9 @@ def test_the_threshold_follows_the_noise_that_each_psf_leaves():
     assert 0.5 < (sharp + 1) / (broad + 1) < 2
 
 
-def test_choose_whole_pixel_peaks_and_empty_image():
-    """Without ``subpixel``, peaks centre new-object discs on the integer peak pixel."""
-    y, x = np.mgrid[:40, :50]
-    img = np.exp(-0.5 * ((x - 20.3) ** 2 + (y - 11.8) ** 2) / 2.5**2)
-    islands = (img > 0.5).astype(int)
-    np.testing.assert_array_equal(
-        ch.island_peaks(img, islands, np.array([1]), subpixel=False),
-        [[20.0, 12.0]],
-    )
+def test_choose_on_an_empty_image():
     empty = np.zeros((20, 20), np.int32)
     labels, level, status = ch.choose(
-        empty, np.zeros(0), np.zeros((20, 20), bool), np.zeros((20, 20)),
-        subpixel=False,
+        empty, np.zeros(0), np.zeros((20, 20), bool), np.zeros((20, 20))
     )
     assert labels.sum() == 0 and len(level) == 0 and len(status) == 0

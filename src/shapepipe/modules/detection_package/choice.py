@@ -113,42 +113,17 @@ def assign_islands(seg, detected, min_sep=MIN_SEP):
     return status, islands, np.array(new, int), boxes
 
 
-def island_peaks(image, islands, which, boxes=None, subpixel=True):
-    """0-based (x, y) of the maximum of ``image`` in each island of ``which``.
-
-    With ``subpixel``, refined to a fraction of a pixel by a parabola along
-    each axis.
-    """
-    if len(which) == 0:
-        return np.zeros((0, 2))
+def island_peaks(image, islands, which, boxes=None):
+    """0-based (x, y) of the brightest pixel of ``image`` in each island of ``which``."""
     if boxes is None:
         boxes = ndimage.find_objects(islands)
-    n_w = len(which)
-    iy = np.empty(n_w, dtype=int)
-    ix = np.empty(n_w, dtype=int)
+    peaks = np.empty((len(which), 2))
     for k, isl in enumerate(which):
         sl_y, sl_x = boxes[int(isl) - 1]
-        mask = islands[sl_y, sl_x] == isl
-        vals = image[sl_y, sl_x][mask]
-        coords = np.argwhere(mask)[int(np.argmax(vals))]
-        iy[k] = sl_y.start + int(coords[0])
-        ix[k] = sl_x.start + int(coords[1])
-    if not subpixel:
-        return np.column_stack([ix, iy]).astype(float)
-    ny, nx = image.shape
-
-    def refine(lo, mid, hi):
-        curv = lo - 2.0 * mid + hi
-        with np.errstate(divide="ignore", invalid="ignore"):
-            off = np.where(curv < 0, 0.5 * (lo - hi) / curv, 0.0)
-        return np.clip(off, -0.5, 0.5)
-
-    mid = image[iy, ix].astype(float)
-    dx = refine(image[iy, np.maximum(ix - 1, 0)], mid,
-                image[iy, np.minimum(ix + 1, nx - 1)])
-    dy = refine(image[np.maximum(iy - 1, 0), ix], mid,
-                image[np.minimum(iy + 1, ny - 1), ix])
-    return np.column_stack([ix + dx, iy + dy])
+        inside = np.where(islands[sl_y, sl_x] == isl, image[sl_y, sl_x], -np.inf)
+        y, x = np.unravel_index(np.argmax(inside), inside.shape)
+        peaks[k] = sl_x.start + x, sl_y.start + y
+    return peaks
 
 
 def draw_discs(seg, peaks, first, radius=DISC_RADIUS):
@@ -172,7 +147,7 @@ def draw_discs(seg, peaks, first, radius=DISC_RADIUS):
         cut[(r2 <= radius**2) & free] = lab
 
 
-def choose(labels, level, detected, image, subpixel=True):
+def choose(labels, level, detected, image):
     """Keep the objects that the PSF-filtered image detects, and add its own.
 
     Parameters
@@ -185,9 +160,6 @@ def choose(labels, level, detected, image, subpixel=True):
         Pixels detected on the PSF-filtered image
     image : numpy.ndarray
         The PSF-filtered image
-    subpixel : bool
-        Whether a new object's disc is centred on a fraction of a pixel
-        (:func:`island_peaks`)
 
     Returns
     -------
@@ -211,7 +183,7 @@ def choose(labels, level, detected, image, subpixel=True):
     labels = number[labels]
     draw_discs(
         labels,
-        island_peaks(image, islands, new, boxes=boxes, subpixel=subpixel),
+        island_peaks(image, islands, new, boxes=boxes),
         len(kept) + 1,
     )
     return labels, np.r_[level[kept - 1], np.zeros(len(new))], np.array(
