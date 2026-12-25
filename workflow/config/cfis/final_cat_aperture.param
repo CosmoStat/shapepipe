@@ -1,5 +1,5 @@
 # Photometry of every row on its own five metacalibrated images (run config
-# aperture_photometry), joined to final_cat's columns in the merged catalogue.
+# photometry.photoz_weights), joined to final_cat's columns in the merged catalogue.
 # Flux of a Gaussian aperture of 0.65" (sigma, before the PSF) and its error
 # [uJy, AB], corrected for Galactic extinction, NaN where a band has no data,
 # and the redshift fitted to them.

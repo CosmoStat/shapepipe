@@ -85,7 +85,7 @@ def fits_psf(cfg):
 def uses_jax_server(cfg):
     """Whether a stage sends its work to the JAX server where the job has a GPU: the PSF
     fit, and Tractor with the photo-z."""
-    return fits_psf(cfg) or bool(cfg["tractor"].get("bands"))
+    return fits_psf(cfg) or bool(cfg["photometry"].get("bands"))
 
 
 def compress_images(cfg, tiles, env, log):
@@ -101,7 +101,7 @@ def compress_images(cfg, tiles, env, log):
     folder = inputs.get("compressed")
     if not folder:
         return None
-    phot_on = bool(cfg["tractor"].get("bands"))
+    phot_on = bool(cfg["photometry"].get("bands"))
     items = (tiles.items() if isinstance(tiles, dict)
              else ((t, None) for t in tiles))
     images = [
@@ -126,7 +126,7 @@ def compress_images(cfg, tiles, env, log):
 
 
 def choose_bands(cfg, tiles):
-    """Resolve `tractor.bands` choices (`z/z2`) for tiles without per-tile bands.
+    """Resolve `photometry.bands` choices (`z/z2`) for tiles without per-tile bands.
 
     When `tiles` is `{tile: bands_or_None}` and every tile names its own bands
     in `tiles.txt`, each tile's bands are validated and `cfg` is returned as is
@@ -134,7 +134,7 @@ def choose_bands(cfg, tiles):
     first choice in `band_choices(cfg)` whose images they all have on disk.
     """
     if isinstance(tiles, dict):
-        if cfg["tractor"].get("bands"):
+        if cfg["photometry"].get("bands"):
             for tile, spec in tiles.items():
                 if spec is not None:
                     run_config.parse_bands(spec)
@@ -150,7 +150,7 @@ def choose_bands(cfg, tiles):
         if all(path.is_file() for t in tiles for path in stage_cadc.tile_files(
                 t, cfg["inputs"], run_config.fetched_bands(one))):
             return one
-    sys.exit(f"sp: tractor.bands: {cfg['tractor']['bands']}, but in none of these bands "
+    sys.exit(f"sp: photometry.bands: {cfg['photometry']['bands']}, but in none of these bands "
              f"does {cfg['inputs']['tiles']} have the images of every tile")
 
 
@@ -448,7 +448,7 @@ def main():
     # The run config, with every path it writes moved onto the node.
     work, index = local / "work", local / "products" / "index" / "run_index.sqlite"
     raw = {k: cfg[k] for k in raw if k in cfg}
-    raw["tractor"] = cfg["tractor"]
+    raw["photometry"] = cfg["photometry"]
     raw["outputs"] = {"run_dir": str(work), "products_dir": str(local / "products")}
     code = copy_code(local)
 

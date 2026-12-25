@@ -20,8 +20,8 @@ def photometry(tmp_path):
     bundle = tmp_path / "frostz.npz"
     bundle.touch()
     return {
-        "tractor": {"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust)},
-        "frostz": {"bundle": str(bundle)},
+        "photometry": {"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust),
+                       "photoz_weights": str(bundle)},
     }
 
 
@@ -110,9 +110,9 @@ def test_r_alone_on_data_keeps_the_psf_colour_term(plan, photometry, colours, ba
     colours and galaxies take the r-magnitude fallback, so the PSF keeps its
     colour term and writes PSF_COLOUR_OWN."""
     extra = (
-        {"tractor": {**photometry["tractor"], "bands": "r"}, "frostz": photometry["frostz"]}
+        {"photometry": {**photometry["photometry"], "bands": "r"}}
         if bands == "r"
-        else {"tractor": {"bands": None}}
+        else {"photometry": {"bands": None}}
     )
     exports, jobs, log = plan(gaia_colour_cat=colours, **extra)
     assert exports["exp_psf"]["SP_PSFEX_REG_PRIOR"] == "stack5"
@@ -120,7 +120,7 @@ def test_r_alone_on_data_keeps_the_psf_colour_term(plan, photometry, colours, ba
     for rule in ("tile_vignets", "tile_ngmix", "tile_make_cat"):
         assert exports[rule]["SP_CHROMATIC_PSF"] == "True"
     for rule in ("tile_vignets", "tile_ngmix"):
-        assert exports[rule]["SP_DUST_MAP"].endswith("sfd_ebv.fits") or exports[rule]["SP_DUST_MAP"] == photometry["tractor"]["dust_map"]
+        assert exports[rule]["SP_DUST_MAP"].endswith("sfd_ebv.fits") or exports[rule]["SP_DUST_MAP"] == photometry["photometry"]["dust_map"]
     assert ("SP_FROSTZ_SED" in exports["tile_vignets"]) is (bands == "r")
     assert "final_cat_colour.param" in jobs["final_cat_merge"].shellcmd
     assert "colour" not in log
@@ -163,7 +163,7 @@ def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
 @pytest.mark.parametrize("use_phot", [False, True])
 def test_every_rule_is_valid_bash(plan, photometry, mode, psf, use_phot):
     _, jobs, _ = plan(
-        mode, psf, **(photometry if use_phot else {"tractor": {"bands": None}}))
+        mode, psf, **(photometry if use_phot else {"photometry": {"bands": None}}))
     for rule, job in jobs.items():
         check = subprocess.run(
             ["bash", "-n"], input=job.shellcmd, text=True, capture_output=True)
@@ -204,13 +204,13 @@ def test_data_read_gaia_dr4s_binaries_unless_told_otherwise(plan):
 
 
 @pytest.mark.parametrize("bad_key, patch", [
-    ("tractor.band_dirs", lambda p: {"tractor": {**p["tractor"], "band_dirs": ["/no/such/bands"]}}),
-    ("tractor.dust_map", lambda p: {"tractor": {**p["tractor"], "dust_map": "/no/such/dust.fits"}}),
-    ("frostz.bundle", lambda p: {"frostz": {"bundle": "/no/such/frostz.npz"}}),
+    ("photometry.band_dirs", lambda p: {"photometry": {**p["photometry"], "band_dirs": ["/no/such/bands"]}}),
+    ("photometry.dust_map", lambda p: {"photometry": {**p["photometry"], "dust_map": "/no/such/dust.fits"}}),
+    ("photometry.photoz_weights", lambda p: {"photometry": {**p["photometry"], "photoz_weights": "/no/such/frostz.npz"}}),
 ])
 def test_missing_photometry_or_photoz_paths_stop_at_parse(
         plan, photometry, colours, bad_key, patch):
-    """A wrong path for band_dirs, dust_map or frostz.bundle stops
+    """A wrong path for band_dirs, dust_map or photometry.photoz_weights stops
     before any exposure runs."""
     cfg = {**photometry, **patch(photometry), "gaia_colour_cat": colours}
     with pytest.raises(WorkflowError, match=bad_key.replace(".", r"\.")):

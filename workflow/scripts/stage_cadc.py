@@ -113,9 +113,9 @@ DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
 # spectroscopic redshifts (`shapepipe.modules.frostz_package.train`): version,
 # address, size and md5.
 FROSTZ_BUNDLE_VERSION = "frostz-weights-v2"
-FROSTZ_BUNDLE = (
+PHOTOZ_WEIGHTS = (
     "https://github.com/CosmoStat/shapepipe/releases/download/"
-    f"{FROSTZ_BUNDLE_VERSION}/{run_config.FROSTZ_BUNDLE}",
+    f"{FROSTZ_BUNDLE_VERSION}/{run_config.PHOTOZ_WEIGHTS}",
     2798429,
     "086248203786b84df51cdde346ba9cd7",
 )
@@ -143,7 +143,7 @@ def shared_files(cfg):
             (cfg.get("gaia_colour_cat"), run_config.GAIA_DR3, GAIA_DR3),
             (cfg.get("gaia_binary_cat"), run_config.GAIA_DR4, GAIA_DR4),
             (_dust_map(cfg), run_config.DUST_MAP, DUST_MAP),
-            (run_config.photoz_bundle(cfg), run_config.FROSTZ_BUNDLE, FROSTZ_BUNDLE)):
+            (run_config.photoz_weights(cfg), run_config.PHOTOZ_WEIGHTS, PHOTOZ_WEIGHTS)):
         if path == str(aux / name):
             files.append(SharedFile(aux / name, *pin))
     return list(dict.fromkeys(files))
@@ -152,13 +152,13 @@ def shared_files(cfg):
 def _dust_map(cfg):
     """The dust map the run's photometry or chromatic PSF reads, or None."""
     needs_dust = bool(
-        cfg["tractor"].get("bands")
+        cfg["photometry"].get("bands")
         or (
             cfg.get("psf_model") == "fitted"
             and run_config.fitted_psf_prior(cfg)[0] in run_config.COLOUR_PSF_PRIORS
         )
     )
-    return cfg["tractor"].get("dust_map") if needs_dust else None
+    return cfg["photometry"].get("dust_map") if needs_dust else None
 
 
 def missing_by_hand(cfg):
@@ -166,8 +166,8 @@ def missing_by_hand(cfg):
     named = {"gaia_star_cat": cfg.get("gaia_star_cat"),
              "gaia_binary_cat": cfg.get("gaia_binary_cat"),
              "gaia_colour_cat": cfg.get("gaia_colour_cat"),
-             "tractor.dust_map": _dust_map(cfg),
-             "frostz.bundle": run_config.photoz_bundle(cfg)}
+             "photometry.dust_map": _dust_map(cfg),
+             "photometry.photoz_weights": run_config.photoz_weights(cfg)}
     fetched = {str(f.dest) for f in shared_files(cfg)}
     return [f"{key}: {path} does not exist." + (
                 " Leave the key out to use the one `sp stage` fetches."
@@ -759,9 +759,9 @@ def check_shared(shared):
 def bands_of(tiles, cfg, cert=CERT):
     """{tile: its bands} from the archive's listings and held directories.
 
-    Each tile gets every band named by `cfg["tractor"]["bands"]` (or its
+    Each tile gets every band named by `cfg["photometry"]["bands"]` (or its
     explicit entry in `cfg["tile_list"]`, when present) whose files all exist
-    on disk or in the archive, in canonical `BANDS` order. When `tractor.bands`
+    on disk or in the archive, in canonical `BANDS` order. When `photometry.bands`
     is unset, each tile with `r` maps to `""`. Tiles lacking `r` are omitted.
     """
     tiles = list(tiles)
@@ -781,7 +781,7 @@ def bands_of(tiles, cfg, cert=CERT):
     tiles_dir = inputs["tiles"]
     held = [tiles_dir, *held_dirs(inputs)]
     cfg_candidates = run_config.candidate_bands(cfg)
-    band_dirs = (cfg.get("tractor") or {}).get("band_dirs") or [tiles_dir]
+    band_dirs = (cfg.get("photometry") or {}).get("band_dirs") or [tiles_dir]
     fetch_other = (band_dirs == [tiles_dir])
 
     wanted = {}

@@ -22,7 +22,7 @@ meanings are fixed:**
 | column | meaning |
 |---|---|
 | `OBJECT_ID` | the tile detection, 10¹² + TILE_ID·10⁶ + NUMBER |
-| `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction unless `tractor.dust_map` is empty; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
+| `FLUX_SW_<band>` | Tractor's shape-weighted flux [µJy, AB], corrected for Galactic extinction unless `photometry.dust_map` is empty; `<band>` is `u`, `g`, `r`, `i`, `z` (HSC) or `z2` (Pan-STARRS); NaN where `OK_<band>` is false |
 | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction: pixel noise, and the scatter that the tile's PSF leaves in its own stars' fluxes |
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
 | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
@@ -50,7 +50,7 @@ sky of the tile, whatever the tile detection found, which adds
 | `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how the PSF-filtered image found it (1 with an island of its own, 2 with one that covers several outlines, 3 with one closer than 5 pixels to its outline, 4 with one on empty sky, where the outline is a disc of 2.5 pixels' radius, and a pixel in two such discs belongs to the nearer centre; -1 not found), its peak significance, and its outline's area [pixels] |
 | `TILE_OBJECT_DIST` | distance [arcsec] from (`RA`, `DEC`) to the tile object whose `NUMBER` the row carries; beyond 1″ the repeated tile-object columns (`Z_PHOT`, `FLUX_*`, `MAG_AUTO`, `B_LN`, `V_DCR`) belong to another galaxy, `PSF_COLOUR_OWN` is 0, and the PSF uses the sample mean colour |
 
-With `aperture_photometry`, the catalogue has each row's own photometry on every
+With photo-z, the catalogue has each row's own photometry on every
 image (`config/cfis/final_cat_aperture.param`): `FLUX_AP_<band>_<TYPE>` and `FLUXERR_AP_<band>_<TYPE>`
 [uJy], NaN where the band has no data, and `Z_PHOT_<TYPE>`.
 

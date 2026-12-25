@@ -46,18 +46,18 @@ def _stage_dir(tmp_path, runner, n):
 
 
 def test_stage_counts(tmp_path, monkeypatch):
-    monkeypatch.delenv("SP_TRACTOR_BANDS", raising=False)
-    monkeypatch.delenv("SP_FROSTZ_BUNDLE", raising=False)
+    monkeypatch.delenv("SP_BANDS", raising=False)
+    monkeypatch.delenv("SP_PHOTOZ_WEIGHTS", raising=False)
     ok, details = completeness.check_counts(
         "tile_photometry", _stage_dir(tmp_path, "tile_photometry_runner", 1))
     assert ok and details == [("tile_photometry_runner", 1, 1, False)]
 
-    monkeypatch.setenv("SP_TRACTOR_BANDS", "u,g,r,i,z")
+    monkeypatch.setenv("SP_BANDS", "u,g,r,i,z")
     ok2, details2 = completeness.check_counts(
         "tile_photometry", _stage_dir(tmp_path / "b2", "tile_photometry_runner", 2))
     assert ok2 and details2 == [("tile_photometry_runner", 2, 2, False)]
 
-    monkeypatch.setenv("SP_FROSTZ_BUNDLE", "/tmp/bundle.npz")
+    monkeypatch.setenv("SP_PHOTOZ_WEIGHTS", "/tmp/bundle.npz")
     ok3, details3 = completeness.check_counts(
         "tile_photometry", _stage_dir(tmp_path / "b3", "tile_photometry_runner", 3))
     assert ok3 and details3 == [("tile_photometry_runner", 3, 3, False)]

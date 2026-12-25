@@ -87,8 +87,7 @@ def test_a_key_config_yaml_does_not_name_stops_the_run(tmp_path):
 
 
 @pytest.mark.parametrize("key, value", [
-    ("inputs", {"catalogues": "/path"}), ("tractor", {"sky": True}),
-    ("frostz", {"n_workers": 4})])
+    ("inputs", {"catalogues": "/path"}), ("photometry", {"sky": True})])
 def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
     with pytest.raises(SystemExit, match=f"sets {key}\\."):
         run_config.load(CONFIG_YAML, {"run": "r", "machine": "candide", key: value})
@@ -155,81 +154,79 @@ def test_three_lines_are_a_whole_run():
         assert "cdaley" not in str(cfg)
     cfg = load()
     assert cfg["outputs"] == {"run_dir": f"{ROOT}/work/r", "products_dir": f"{ROOT}/runs/r"}
-    assert cfg["tractor"] == {
+    assert cfg["photometry"] == {
         "bands": "u,g,r,i,z/z2", "band_dirs": [f"{ROOT}/inputs/tiles"],
-        "dust_map": f"{ROOT}/inputs/aux/sfd_ebv.fits"}
+        "dust_map": f"{ROOT}/inputs/aux/sfd_ebv.fits",
+        "photoz_weights": f"{ROOT}/inputs/aux/{run_config.PHOTOZ_WEIGHTS}"}
     assert run_config.band_choices(cfg) == ["u,g,r,i,z,z2", "u,g,r,i,z", "u,g,r,i,z2"]
-    assert run_config.photoz_bundle(cfg) == f"{ROOT}/inputs/aux/{run_config.FROSTZ_BUNDLE}"
-    assert run_config.aperture_photometry(cfg)
     assert cfg["hsc_z_dir"] == f"{ROOT}/inputs/tiles"
     assert cfg["gaia_binary_cat"] == f"{ROOT}/inputs/aux/gaia_dr4_unions.h5"
 
 
-@pytest.mark.parametrize("over, photoz, aperture, joint", [
-    ({"tractor": {"bands": None}}, False, False, False),
-    ({"frostz": {"bundle": ""}}, False, False, True),
-    ({"aperture_photometry": False, "hsc_z_dir": ""}, True, False, False),
-    ({"ngmix_backend": "jax"}, True, True, True),
-    ({"input_type": "image_sims", "tractor": {"bands": "u,r"}}, False, False, False),
-    ({"input_type": "image_sims", "tractor": {"bands": "u,r"}, "hsc_z_dir": "/z",
-      "frostz": {"bundle": "/b.npz"}}, True, True, True),
+@pytest.mark.parametrize("over, photoz, joint", [
+    ({"photometry": {"bands": None}}, False, False),
+    ({"photometry": {"photoz_weights": ""}}, False, True),
+    ({"hsc_z_dir": ""}, True, False),
+    ({"ngmix_backend": "jax"}, True, True),
+    ({"input_type": "image_sims", "photometry": {"bands": "u,r"}}, False, False),
+    ({"input_type": "image_sims", "hsc_z_dir": "/z",
+      "photometry": {"bands": "u,r", "photoz_weights": "/b.npz"}}, True, True),
 ])
-def test_what_a_run_computes_follows_its_bands(over, photoz, aperture, joint):
+def test_what_a_run_computes_follows_its_bands(over, photoz, joint):
     cfg = load(**over)
-    assert bool(run_config.photoz_bundle(cfg)) is photoz
-    assert run_config.aperture_photometry(cfg) is aperture
+    assert bool(run_config.photoz_weights(cfg)) is photoz
     assert bool(cfg.get("hsc_z_dir")) is joint
 
 
 def test_a_list_of_paths_expands_and_reports_unknown_variables():
-    cfg = load(tractor={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]})
-    assert cfg["tractor"]["band_dirs"] == [f"{ROOT}/ugiz", "$nope/z2"]
-    assert run_config.unresolved(cfg) == ["tractor.band_dirs"]
+    cfg = load(photometry={"band_dirs": ["$base_dir/ugiz", "$nope/z2"]})
+    assert cfg["photometry"]["band_dirs"] == [f"{ROOT}/ugiz", "$nope/z2"]
+    assert run_config.unresolved(cfg) == ["photometry.band_dirs"]
 
 
-@pytest.mark.parametrize("tractor, fetched", [
+@pytest.mark.parametrize("photometry, fetched", [
     ({"bands": None}, ["r"]),
     ({"bands": "u,g,r,i,z"}, ["u", "g", "r", "i", "z"]),
     ({"bands": ["r", "z2"]}, ["r", "z2"]),
     ({"bands": "u,r", "band_dirs": ["/elsewhere"]}, ["r"]),
 ])
-def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(tractor, fetched):
-    assert run_config.fetched_bands(load(tractor=tractor)) == fetched
+def test_the_bands_measured_are_fetched_unless_they_are_elsewhere(photometry, fetched):
+    assert run_config.fetched_bands(load(photometry=photometry)) == fetched
 
 
 def test_an_unknown_band_is_refused():
     with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
-        run_config.photometry_bands({"tractor": {"bands": "r,y"}})
+        run_config.photometry_bands({"photometry": {"bands": "r,y"}})
     with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
         run_config.parse_bands("r,y")
     with pytest.raises(ValueError, match="unknown y; expected some of u, g"):
-        run_config.candidate_bands({"tractor": {"bands": "u,r,y/z"}})
+        run_config.candidate_bands({"photometry": {"bands": "u,r,y/z"}})
 
 
 def test_parse_bands_candidate_bands_and_per_tile_fetched_bands():
     assert run_config.parse_bands("u, r, u, g") == ["u", "r", "g"]
     assert run_config.parse_bands(None) == []
     assert run_config.candidate_bands(load()) == ["u", "g", "r", "i", "z", "z2"]
-    assert run_config.candidate_bands(load(tractor={"bands": "u,r"})) == ["u", "r"]
-    assert run_config.candidate_bands(load(tractor={"bands": None})) == []
+    assert run_config.candidate_bands(load(photometry={"bands": "u,r"})) == ["u", "r"]
+    assert run_config.candidate_bands(load(photometry={"bands": None})) == []
     assert run_config.fetched_bands(load(), "u,r") == ["u", "r"]
     assert run_config.fetched_bands(
-        load(tractor={"bands": "u,g,r,i,z/z2", "band_dirs": ["/elsewhere"]}), "u,r"
+        load(photometry={"bands": "u,g,r,i,z/z2", "band_dirs": ["/elsewhere"]}), "u,r"
     ) == ["r"]
 
 
-R_ALONE = {"tractor": {"bands": None}}
-SIMS = {"input_type": "image_sims", "tractor": {"bands": "g,r"}, "frostz": {"bundle": "/b.npz"}}
+R_ALONE = {"photometry": {"bands": None}}
+SIMS = {"input_type": "image_sims", "photometry": {"bands": "g,r", "photoz_weights": "/b.npz"}}
 
 
 @pytest.mark.parametrize("over, fitted", [
     (R_ALONE, "stack5"),
-    ({"tractor": {"bands": "r"}}, "stack5"),
-    ({"tractor": {"bands": "g,r"}}, "stack5"),
+    ({"photometry": {"bands": "r"}}, "stack5"),
+    ({"photometry": {"bands": "g,r"}}, "stack5"),
     ({**R_ALONE, "psfex_reg_prior": "stack5_shared_optics"}, "stack5_shared_optics"),
     (SIMS, "rung2_nonaffine"),
     ({**SIMS, "gaia_colour_cat": "/c.npz"}, "stack5"),
-    ({**SIMS, "gaia_colour_cat": "/c.npz", "tractor": {"bands": None}}, "rung2_nonaffine"),
+    ({**SIMS, "gaia_colour_cat": "/c.npz", "photometry": {"bands": None}}, "rung2_nonaffine"),
     ({**SIMS, "psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
 ])
 def test_a_colour_term_is_fitted_on_data_and_coloured_sims(over, fitted):
@@ -241,10 +238,10 @@ def test_a_colour_term_is_fitted_on_data_and_coloured_sims(over, fitted):
 
 @pytest.mark.parametrize("over, name", [
     (R_ALONE, "gaia_dr3_unions.h5"),
-    ({"tractor": {"bands": "r"}}, "gaia_dr3_unions.h5"),
-    ({"tractor": {"bands": "g,r"}}, "gaia_dr3_unions.h5"),
-    ({"gaia_colour_cat": "none", "tractor": {"bands": "g,r"}}, "none"),
-    ({"gaia_colour_cat": "/c.npz", "tractor": {"bands": "g,r"}}, "c.npz"),
+    ({"photometry": {"bands": "r"}}, "gaia_dr3_unions.h5"),
+    ({"photometry": {"bands": "g,r"}}, "gaia_dr3_unions.h5"),
+    ({"gaia_colour_cat": "none", "photometry": {"bands": "g,r"}}, "none"),
+    ({"gaia_colour_cat": "/c.npz", "photometry": {"bands": "g,r"}}, "c.npz"),
     ({"psfex_reg_prior": "rung2_nonaffine"}, None),
 ])
 def test_stars_have_gaias_colours_where_the_psf_has_a_colour_term(over, name):

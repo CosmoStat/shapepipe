@@ -100,8 +100,8 @@ COMPLETENESS = {
 
     # --- tile post ---
     "tile_merge_headers": {"merge_headers_runner": dict(expect=1)},
-    # sexcat, plus tractor_phot when SP_TRACTOR_BANDS is set, plus frostz_sed
-    # when SP_FROSTZ_BUNDLE is set.
+    # sexcat, plus tractor_phot when SP_BANDS is set, plus frostz_sed
+    # when SP_PHOTOZ_WEIGHTS is set.
     "tile_photometry":    {"tile_photometry_runner": dict(expect=1)},
     "tile_vignets": {
         "fitted": {
@@ -176,9 +176,9 @@ def check_counts(stage, run_dir):
                 expect = 40 * (1 + n_ci)
         elif stage == "tile_photometry":
             expect = 1
-            if os.environ.get("SP_TRACTOR_BANDS"):
+            if os.environ.get("SP_BANDS"):
                 expect += 1
-                if os.environ.get("SP_FROSTZ_BUNDLE"):
+                if os.environ.get("SP_PHOTOZ_WEIGHTS"):
                     expect += 1
         details.append((runner, n, expect, warn))
         if not warn and n < expect:
@@ -304,7 +304,7 @@ def build_manifest(stage, run_dir, unit):
                 "reasons": scrape_reasons(stage_dir, runner),
             })
     # A tile without a PSF star keeps its shapes and has no photometry.
-    if ok and stage == "tile_photometry" and os.environ.get("SP_TRACTOR_BANDS"):
+    if ok and stage == "tile_photometry" and os.environ.get("SP_BANDS"):
         from shapepipe.modules.tractor_package.calibration import (
             read_tractor_parquet,
         )

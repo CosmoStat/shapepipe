@@ -1,4 +1,4 @@
-# frostz's photo-z (run config frostz.bundle), appended to final_cat.param when
+# frostz's photo-z (run config photometry.photoz_weights), appended to final_cat.param when
 # the stage runs. One value per tile detection; NaN where fewer than
 # two bands are usable.
 

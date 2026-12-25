@@ -5,9 +5,9 @@
                                                           -> tile_make_cat
 
 tile_photometry detects on the r coadd, prepares the planes that later steps read
-($SP_RUN/prepared/) and, with tractor.bands, fits Tractor photometry and photo-z.
+($SP_RUN/prepared/) and, with photometry.bands, fits Tractor photometry and photo-z.
 tile_make_cat joins the chunks of tile_ngmix, measures every row's photometry and photo-z
-on its own images where aperture_photometry is on (config.yaml), and writes the catalogue.
+on its own images where there is photo-z, and writes the catalogue.
 
 A tile waits for the manifests of its exposures. ShapePipe finds their files through the
 "forest", a directory of links per tile (build_forest.py), which is $SP_EXP.
@@ -110,12 +110,12 @@ def photometry_env(tile):
     if GAIA_BINARY_CAT:
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
     if TRACTOR_PHOTOMETRY:
-        env["SP_TRACTOR_BAND_DIRS"] = ",".join(TRACTOR_CFG["band_dirs"])
-        env["SP_TRACTOR_BANDS"] = ",".join(TILE_BANDS[tile])
-        env["SP_TRACTOR_DUST_MAP"] = str(TRACTOR_CFG.get("dust_map") or "")
+        env["SP_BAND_DIRS"] = ",".join(PHOTOMETRY["band_dirs"])
+        env["SP_BANDS"] = ",".join(TILE_BANDS[tile])
+        env["SP_DUST_MAP"] = str(PHOTOMETRY.get("dust_map") or "")
         env["SP_JAX_CACHE_DIR"] = f"{RUN_DIR}/.jax-cache"
-    if FROSTZ_PHOTOZ:
-        env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
+    if PHOTOZ:
+        env["SP_PHOTOZ_WEIGHTS"] = PHOTOZ_WEIGHTS
     return env
 
 
@@ -124,7 +124,7 @@ def photometry_env(tile):
 PHOTOMETRY_THREADS = (2 if JAX_SERVER else 8) if TRACTOR_PHOTOMETRY else 4
 
 
-# The r search, Subaru z and g for the shapes, and with tractor.bands Tractor and frostz.
+# The r search, Subaru z and g for the shapes, and with photometry.bands Tractor and frostz.
 rule tile_photometry:
     input:
         **PHOTOMETRY_STAGE_INPUTS
@@ -133,7 +133,7 @@ rule tile_photometry:
         **({"phot": f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet"}
            if TRACTOR_PHOTOMETRY else {}),
         **({"sed": f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet"}
-           if FROSTZ_PHOTOZ else {}),
+           if PHOTOZ else {}),
     log:
         f"{TILE_DIR}/logs/tile_photometry.json"
     params:
@@ -155,7 +155,7 @@ rule tile_photometry:
             post="".join(
                 f"[ $rc -ne 0 ] || {command}\n" for command, wanted in (
                     ('cp -f "{params.parquet}" "{output.phot}"', TRACTOR_PHOTOMETRY),
-                    ('cp -f "{params.frostz_pq}" "{output.sed}"', FROSTZ_PHOTOZ),
+                    ('cp -f "{params.frostz_pq}" "{output.sed}"', PHOTOZ),
                     ('rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"',
                      config["clean"]),
                 ) if wanted),
@@ -169,10 +169,10 @@ def _exposure_reader_env(tile):
         env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
     if CHROMATIC_PSF:
         env["SP_CHROMATIC_PSF"] = "True"
-        if FROSTZ_PHOTOZ:
+        if PHOTOZ:
             env["SP_FROSTZ_SED"] = frostz_sed(tile)
-        if TRACTOR_CFG.get("dust_map"):
-            env["SP_DUST_MAP"] = str(TRACTOR_CFG["dust_map"])
+        if PHOTOMETRY.get("dust_map"):
+            env["SP_DUST_MAP"] = str(PHOTOMETRY["dust_map"])
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     return env
@@ -250,7 +250,7 @@ def ngmix_chunkdirs(wc):
             for k in range(1, NGMIX_CHUNKS + 1)]
 
 
-MAKE_CAT_THREADS = 4 if APERTURE_PHOTOMETRY else 1
+MAKE_CAT_THREADS = 4 if PHOTOZ else 1
 
 # The tile's catalogue: the chunks of tile_ngmix, the sky masks, Tractor's photometry and
 # photo-z, and the photometry of every row on its own images.
@@ -277,15 +277,15 @@ rule tile_make_cat:
                     if PERSISTS_PSF else {}),
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
-                 **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
+                 **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if PHOTOZ else {}),
                  **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
-                 **({"SP_FROSTZ_BUNDLE": FROSTZ_BUNDLE}
-                    if APERTURE_PHOTOMETRY else {})},
+                 **({"SP_PHOTOZ_WEIGHTS": PHOTOZ_WEIGHTS}
+                    if PHOTOZ else {})},
         ),
     priority: 80 * MAKE_CAT_THREADS
     threads: MAKE_CAT_THREADS
     resources:
-        mem_mb = lambda wc, attempt: (4500 if APERTURE_PHOTOMETRY else 1000) * attempt,
+        mem_mb = lambda wc, attempt: (4500 if PHOTOZ else 1000) * attempt,
     shell:
         sp_shell("tile_make_cat", "config_tile_Mc.ini", batch="1",
                  post="if [ $rc -eq 0 ]; then\n"

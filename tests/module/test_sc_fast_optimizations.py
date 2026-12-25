@@ -158,7 +158,7 @@ def test_a_band_without_a_file_is_an_error_naming_what_was_tried(tmp_path):
     assert "tile 254.289 has no g-band image" in message
     for folder in (first, second):
         assert str(folder / "calexp-CFIS_254_289.fits") in message
-    assert "tractor.bands" in message
+    assert "photometry.bands" in message
 
 
 def test_a_band_without_a_weight_is_an_error_unless_declared_weightless(

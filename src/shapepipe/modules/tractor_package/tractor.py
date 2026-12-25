@@ -879,7 +879,7 @@ class TractorPhotometry:
                         "tractor: prepared %s not stamped with %s (%s)",
                         pkl,
                         tile.LONE_MASK_PLANE,
-                        f"{band} not in tractor.bands"
+                        f"{band} not in photometry.bands"
                         if band not in self.bands
                         else f"{band} preloaded"
                         if band not in files

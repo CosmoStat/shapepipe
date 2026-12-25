@@ -71,7 +71,7 @@ def test_a_shards_config_keeps_what_the_campaign_says(tmp_path, monkeypatch):
     is turned off."""
     monkeypatch.setattr(shards.stage_cadc, "check_certificate", lambda cert: None)
     c = _campaign(tmp_path, monkeypatch, hsc_z_dir="", plug="/x", sky="/y",
-                  inputs={"exposures": "$sky/exp"}, tractor={"bands": "u,g,r,i,z"},
+                  inputs={"exposures": "$sky/exp"}, photometry={"bands": "u,g,r,i,z"},
                   nodes={"gpu": {"pythonpath": "$plug/jax"}})
     c = shards.Campaign(c.run_cfg, streaming=True)
     assert c.kinds["gpu"]["pythonpath"] == "/x/jax"
@@ -80,7 +80,7 @@ def test_a_shards_config_keeps_what_the_campaign_says(tmp_path, monkeypatch):
     cfg = shards.run_config.load(REPO_ROOT / "workflow" / "config.yaml",
                                  shards.write_shard(raw, FIRST, _made(c.root / FIRST).parent))
     assert cfg["hsc_z_dir"] == "" and cfg["pythonpath"] == "/x/jax"
-    assert cfg["tractor"]["band_dirs"] == [str(c.images / "tiles")]
+    assert cfg["photometry"]["band_dirs"] == [str(c.images / "tiles")]
 
 
 def _made(directory):
@@ -132,14 +132,14 @@ def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
     shorthand of the run config (`sky`) is written out."""
     c = _campaign(tmp_path, monkeypatch, machine="candide", run="1z2z_grid_1",
                   input_type="image_sims", inputs=inputs,
-                  sky="/sims", tractor={"band_dirs": ["$sky/$run/images/bands"]})
+                  sky="/sims", photometry={"band_dirs": ["$sky/$run/images/bands"]})
     assert "/1z2z_grid_1/images/SP_tiles" in c.cfg["inputs"]["tiles"]
     for shard in c.shards:
         cfg = shards.run_config.load(
             REPO_ROOT / "workflow" / "config.yaml", c.write_shard(shard))
         assert cfg["run"] == f"1z2z_grid_1_{shard}"
         assert cfg["inputs"] == c.cfg["inputs"]
-        assert cfg["tractor"]["band_dirs"] == ["/sims/1z2z_grid_1/images/bands"]
+        assert cfg["photometry"]["band_dirs"] == ["/sims/1z2z_grid_1/images/bands"]
 
 
 def _campaign(tmp_path, monkeypatch, **config):
@@ -150,7 +150,7 @@ def _campaign(tmp_path, monkeypatch, **config):
     run.write_text(yaml.safe_dump({
         "run": "patch", "machine": "fir", "tile_list": str(tiles),
         "outputs": {"products_dir": str(tmp_path / "out")},
-        "tractor": {"bands": None}, **config}))
+        "photometry": {"bands": None}, **config}))
     c = shards.Campaign(run)
     monkeypatch.setattr(c, "queued", dict)
     return c
@@ -311,30 +311,30 @@ def test_gpu_servers_share_campaign_jax_cache(tmp_path):
     ("fake", None, False), ("fitted", None, True), ("fake", "u,r", True)])
 def test_a_jax_server_starts_only_for_the_stages_that_call_it(psf_model, bands, starts):
     """The pixel PSF fit and Tractor go to the server."""
-    cfg = {"psf_model": psf_model, "tractor": {"bands": bands}}
+    cfg = {"psf_model": psf_model, "photometry": {"bands": bands}}
     assert allocation.uses_jax_server(cfg) is starts
 
 
 def test_a_run_measures_the_first_bands_its_tiles_all_have(tmp_path):
     """`sp run` on a config that leaves the choice open, over images on disk."""
-    cfg = {"tractor": {"bands": "r,z/z2", "band_dirs": [str(tmp_path)]},
+    cfg = {"photometry": {"bands": "r,z/z2", "band_dirs": [str(tmp_path)]},
            "inputs": {"tiles": str(tmp_path)}}
     tiles = ["202.273", "203.273"]
     for tile, bands in zip(tiles, (("r", "z", "z2"), ("r", "z2"))):
         for path in allocation.stage_cadc.tile_files(tile, cfg["inputs"], bands):
             path.touch()
-    assert allocation.choose_bands(cfg, tiles[:1])["tractor"]["bands"] == "r,z,z2"
-    assert allocation.choose_bands(cfg, tiles)["tractor"]["bands"] == "r,z2"
+    assert allocation.choose_bands(cfg, tiles[:1])["photometry"]["bands"] == "r,z,z2"
+    assert allocation.choose_bands(cfg, tiles)["photometry"]["bands"] == "r,z2"
     with pytest.raises(SystemExit, match="in none of these bands"):
         allocation.choose_bands(cfg, ["204.273"])
 
 
 def test_choose_bands_and_compress_images_handle_per_tile_bands(tmp_path, monkeypatch):
-    """Mixed-band tile dicts keep per-tile bands without collapsing tractor.bands."""
+    """Mixed-band tile dicts keep per-tile bands without collapsing photometry.bands."""
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "compressed")}
     cfg = {
         "container": "box",
-        "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
+        "photometry": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
         "inputs": inputs,
     }
     mixed = {"202.273": "u,r", "203.273": "r"}
@@ -464,7 +464,7 @@ def stream(tmp_path, monkeypatch):
             "inputs": {k: str(tmp_path / "held" / k) for k in ("tiles", "exposures")},
             "outputs": {"products_dir": str(tmp_path / name / "out"),
                         "run_dir": str(tmp_path / name / "work")},
-            "tractor": {"bands": None}, **config,
+            "photometry": {"bands": None}, **config,
             "shards": {"jobs": 1, "ahead": 1, "images_gb": 13, **config.get("shards", {})}}))
         c = shards.Campaign(run, streaming=True)
         for d in (c.images / "tiles", c.images / "exposures"):
@@ -754,7 +754,7 @@ def test_a_job_compresses_what_was_fetched_and_not_what_is_linked(tmp_path, monk
     monkeypatch.setattr(allocation.subprocess, "Popen", lambda cmd, **k: calls.append(cmd))
     monkeypatch.setattr(allocation.stage_cadc, "exposure_ids", lambda p: ["2113873"])
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "compressed")}
-    cfg = {"container": "box", "tractor": {"bands": None}, "inputs": inputs}
+    cfg = {"container": "box", "photometry": {"bands": None}, "inputs": inputs}
     image, weight = allocation.stage_cadc.tile_files("254.289", inputs, ("r",))
     image.parent.mkdir()
     image.symlink_to(tmp_path / "compressed" / image.name)
@@ -777,7 +777,7 @@ def test_the_fetch_of_a_shard_names_the_bands_of_each_tile(tmp_path, monkeypatch
     monkeypatch.setattr(stage, "check_certificate", lambda cert: None)
     monkeypatch.setattr(stage, "absent_from_archive", absent)
     monkeypatch.setattr(stage, "stage", lambda bands, inputs, **k: asked.update(bands))
-    c = _campaign(tmp_path, monkeypatch, tractor={"bands": "u,r,z/z2"})
+    c = _campaign(tmp_path, monkeypatch, photometry={"bands": "u,r,z/z2"})
     (tmp_path / "tiles.txt").write_text("201.273 r,z2\n202.273\n203.273\n204.273\n")
     c = shards.Campaign(c.run_cfg)
     (shard,) = c.shards
@@ -791,7 +791,7 @@ def test_the_fetch_of_a_shard_names_the_bands_of_each_tile(tmp_path, monkeypatch
 
 def test_stage_names_the_tiles_that_lack_a_band(tmp_path, monkeypatch):
     """Before it fetches; those whose line names their bands are as the list says."""
-    c = _campaign(tmp_path, monkeypatch, tractor={"bands": "u,r,z/z2"})
+    c = _campaign(tmp_path, monkeypatch, photometry={"bands": "u,r,z/z2"})
     (tmp_path / "tiles.txt").write_text("201.273 r\n202.273\n203.273\n")
     c = shards.Campaign(c.run_cfg)
     monkeypatch.setattr(shards, "fetch_shared", lambda c: None)

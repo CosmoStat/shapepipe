@@ -114,7 +114,7 @@ Defaults and comments live in [config.yaml](config.yaml). Any unlisted key stops
 | keys | purpose |
 |---|---|
 | `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `base_dir`, `binds`, `shards`, `nodes`, `container`, `apptainer_args`, `pythonpath` | campaign identity, paths, machine layout, container |
-| `tractor`, `frostz`, `hsc_z_dir`, `hsc_g_dir`, `aperture_photometry` | bands (`tractor: {bands: }` runs r-alone shapes), dust map, photo-z weights, joint r+z (`hsc_z_dir: ""` disables z on data), Subaru g in the same fit (`hsc_g_dir`, off by default), metacal aperture photometry |
+| `photometry`, `hsc_z_dir`, `hsc_g_dir` | bands (`photometry: {bands: }` runs r-alone shapes), dust map, photo-z weights; joint r+z (`hsc_z_dir: ""` disables z on data), Subaru g in the same fit (`hsc_g_dir`, off by default) |
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | simulation inputs and PSF/mask mode |
 | `psfex_reg_prior`, `psf_galaxies_held_out` | PSF focal-plane prior; hold reserve stars out of galaxy PSF (needed for $\tau_2$) |
 | `ngmix_backend`, `clean` | `numba` (CPU) or `jax` (GPU); keep/delete node-local work |
@@ -135,7 +135,7 @@ Set `input_type: image_sims` (`workflow/examples/image_sims.yaml`). Differences 
 - `gaia_binary_cat` lists the binaries in `ra`, `dec`; name the certain single stars, which the PSF is
   fitted to, in `single_ra`, `single_dec`, or every star that is no binary is fitted.
 - Weights/flags default to `exposure_masking: survey` (set `weightmask` if exposures carry a sky level).
-- Photometry (`tractor`), photo-z (`frostz`), and joint fits with Subaru (`hsc_z_dir`, `hsc_g_dir`) run only when configured.
+- Photometry, photo-z (`photometry`), and joint fits with Subaru (`hsc_z_dir`, `hsc_g_dir`) run only when configured.
 - `config/cfis_image_sims/` overrides only files whose image naming or schema differs from `config/cfis/`;
   everything else symlinks to `config/cfis/`.
 

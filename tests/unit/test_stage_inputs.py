@@ -300,7 +300,7 @@ def _data_config(tmp_path, **config):
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "masks", "aux")}
     return run_config.load(SCRIPTS.parent / "config.yaml", {
         "run": "r", "machine": "candide", "inputs": inputs,
-        "tractor": {"bands": None}, "psfex_reg_prior": "rung2_nonaffine",
+        "photometry": {"bands": None}, "psfex_reg_prior": "rung2_nonaffine",
         "gaia_binary_cat": "none", "gaia_star_cat": str(stars),
         "gaia_colour_cat": "none", **config})
 
@@ -370,26 +370,26 @@ def test_photometry_gets_the_pinned_dust_map_without_the_certificate(
     loaded = []
     monkeypatch.setattr(stage_cadc.ssl.SSLContext, "load_cert_chain",
                         lambda self, cert: loaded.append(self))
-    cfg = _data_config(tmp_path, tractor={"bands": "u,r"}, frostz={"bundle": ""})
+    cfg = _data_config(tmp_path, photometry={"bands": "u,r", "photoz_weights": ""})
     dust = [f for f in stage_cadc.shared_files(cfg) if f.dest.name == "sfd_ebv.fits"]
     assert f"{dust[0].dest} is missing; `sp stage` fetches it." in (
         stage_cadc.missing_inputs(cfg))
     _fetch_shared(cfg, dust)
-    assert Path(cfg["tractor"]["dust_map"]).read_bytes() == data
+    assert Path(cfg["photometry"]["dust_map"]).read_bytes() == data
     assert contexts and not set(contexts) & set(loaded)
 
-    for tractor in ({"bands": None}, {"bands": "r", "dust_map": ""},
-                    {"bands": "r", "dust_map": "/my/map.fits"}):
-        cfg = _data_config(tmp_path, tractor=tractor, frostz={"bundle": ""})
+    for photometry in ({"bands": None}, {"bands": "r", "dust_map": ""},
+                       {"bands": "r", "dust_map": "/my/map.fits"}):
+        cfg = _data_config(tmp_path, photometry={**photometry, "photoz_weights": ""})
         assert len(stage_cadc.shared_files(cfg)) == len(small_masks)
     assert "/my/map.fits does not exist" in stage_cadc.missing_inputs(cfg)[-1]
 
     # A chromatic r-alone data run also fetches the dust map to redden galaxy PSFs.
-    cfg_chrom = _data_config(tmp_path, psfex_reg_prior="stack5", tractor={"bands": None})
+    cfg_chrom = _data_config(tmp_path, psfex_reg_prior="stack5", photometry={"bands": None})
     assert [f.dest.name for f in stage_cadc.shared_files(cfg_chrom)
             if f.dest.name == "sfd_ebv.fits"] == ["sfd_ebv.fits"]
     cfg_no_dust = _data_config(
-        tmp_path, psfex_reg_prior="stack5", tractor={"bands": None, "dust_map": ""}
+        tmp_path, psfex_reg_prior="stack5", photometry={"bands": None, "dust_map": ""}
     )
     assert len(stage_cadc.shared_files(cfg_no_dust)) == len(small_masks)
 
@@ -401,30 +401,30 @@ def test_photoz_gets_the_pinned_weights(
     data = b"frostz-v1-own"
     archive.files["/public/frostz"] = data
     url = f"{stage_cadc.VAULT}/public/frostz"
-    monkeypatch.setattr(stage_cadc, "FROSTZ_BUNDLE",
+    monkeypatch.setattr(stage_cadc, "PHOTOZ_WEIGHTS",
                         (url, len(data), hashlib.md5(data).hexdigest()))
     monkeypatch.setattr(stage_cadc, "VAULT", "http://vault")
 
-    cfg = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": "/my/map.fits"})
+    cfg = _data_config(tmp_path, photometry={"bands": "u,r", "dust_map": "/my/map.fits"})
     weights = [f for f in stage_cadc.shared_files(cfg)
-               if f.dest.name == run_config.FROSTZ_BUNDLE]
+               if f.dest.name == run_config.PHOTOZ_WEIGHTS]
     assert len(weights) == 1
     assert f"{weights[0].dest} is missing; `sp stage` fetches it." in (
         stage_cadc.missing_inputs(cfg))
     _fetch_shared(cfg, weights)
-    assert Path(cfg["frostz"]["bundle"]).read_bytes() == data
+    assert Path(cfg["photometry"]["photoz_weights"]).read_bytes() == data
 
     # A different file at the default path stops the stage without overwriting it.
-    Path(cfg["frostz"]["bundle"]).write_bytes(b"stale-weights")
+    Path(cfg["photometry"]["photoz_weights"]).write_bytes(b"stale-weights")
     with pytest.raises(SystemExit, match="not the version this run reads"):
         stage_cadc.check_shared(weights)
-    assert Path(cfg["frostz"]["bundle"]).read_bytes() == b"stale-weights"
+    assert Path(cfg["photometry"]["photoz_weights"]).read_bytes() == b"stale-weights"
 
     # Custom bundle path: not fetched, and reported missing if absent.
-    custom = _data_config(tmp_path, tractor={"bands": "u,r", "dust_map": "/my/map.fits"},
-                          frostz={"bundle": "/my/custom_bundle.npz"})
+    custom = _data_config(tmp_path, photometry={
+        "bands": "u,r", "dust_map": "/my/map.fits", "photoz_weights": "/my/custom_bundle.npz"})
     assert len(stage_cadc.shared_files(custom)) == len(small_masks)
-    assert "frostz.bundle: /my/custom_bundle.npz does not exist" in (
+    assert "photometry.photoz_weights: /my/custom_bundle.npz does not exist" in (
         stage_cadc.missing_inputs(custom)[-1])
 
 
@@ -533,7 +533,7 @@ def test_bands_of_discovers_partial_and_full_bands_with_one_listing_per_folder(
     del archive.files["/tiles_DR6/CFIS.259.289.r.weight.fits.fz"]  # missing r omits tile
 
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
-    cfg = {"inputs": inputs, "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]}}
+    cfg = {"inputs": inputs, "photometry": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]}}
     tiles = ["254.289", "255.289", "256.289", "257.289", "258.289", "259.289"]
     assert stage_cadc.bands_of(tiles, cfg, "cert") == {
         "254.289": "u,g,r,i,z,z2",
@@ -560,15 +560,15 @@ def test_bands_of_respects_explicit_tile_list_held_dirs_and_r_only(tmp_path, arc
     cfg = {
         "tile_list": str(tile_list),
         "inputs": inputs,
-        "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
+        "photometry": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
     }
     assert stage_cadc.bands_of(["254.289", "255.289"], cfg, "cert") == {
         "254.289": "u,r",
         "255.289": "u,r",
     }
 
-    # Photometry off (tractor.bands: None) maps every tile with r to "".
-    cfg_r = {"tile_list": str(tile_list), "inputs": inputs, "tractor": {"bands": None}}
+    # Photometry off (photometry.bands: None) maps every tile with r to "".
+    cfg_r = {"tile_list": str(tile_list), "inputs": inputs, "photometry": {"bands": None}}
     assert stage_cadc.bands_of(["254.289", "255.289"], cfg_r, "cert") == {
         "254.289": "",
         "255.289": "",
@@ -583,7 +583,7 @@ def test_bands_of_respects_explicit_tile_list_held_dirs_and_r_only(tmp_path, arc
     cfg_held = {
         "tile_list": str(tile_list),
         "inputs": {**inputs, "compressed": str(held)},
-        "tractor": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
+        "photometry": {"bands": "u,g,r,i,z/z2", "band_dirs": [inputs["tiles"]]},
     }
     assert stage_cadc.bands_of(["254.289"], cfg_held, tmp_path / "no.pem") == {"254.289": "u,r"}
     assert not archive.listed

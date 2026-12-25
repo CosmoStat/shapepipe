@@ -208,8 +208,8 @@ TILES = list(RAW_TILE_BANDS)
 if INPUT_TYPE == "data":
     validate_tiles(TILES)
 
-TRACTOR_CFG = config["tractor"]
-TRACTOR_PHOTOMETRY = bool(TRACTOR_CFG.get("bands"))
+PHOTOMETRY = config["photometry"]
+TRACTOR_PHOTOMETRY = bool(PHOTOMETRY.get("bands"))
 try:
     run_config.candidate_bands(config)
 except ValueError as err:
@@ -234,19 +234,18 @@ if TRACTOR_PHOTOMETRY:
 else:
     TILE_BANDS = {t: [] for t in TILES}
 
-FROSTZ_BUNDLE = run_config.photoz_bundle(config)
-FROSTZ_PHOTOZ = bool(FROSTZ_BUNDLE)
-APERTURE_PHOTOMETRY = run_config.aperture_photometry(config)
-if FROSTZ_PHOTOZ and not TRACTOR_CFG.get("dust_map"):
-    raise WorkflowError("frostz.bundle needs tractor.dust_map: photo-z are fitted to "
-                        "dereddened fluxes.")
+PHOTOZ_WEIGHTS = run_config.photoz_weights(config)
+PHOTOZ = bool(PHOTOZ_WEIGHTS)
+if PHOTOZ and not PHOTOMETRY.get("dust_map"):
+    raise WorkflowError("photometry.photoz_weights needs photometry.dust_map: photo-z "
+                        "are fitted to dereddened fluxes.")
 if TRACTOR_PHOTOMETRY:
-    for _bd in TRACTOR_CFG["band_dirs"]:
+    for _bd in PHOTOMETRY["band_dirs"]:
         if not Path(_bd).is_dir():
             raise WorkflowError(
-                f"tractor.band_dirs entry {_bd!r} does not exist on disk.")
+                f"photometry.band_dirs entry {_bd!r} does not exist on disk.")
 else:
-    logger.info("tractor.bands is unset: shapes and r-band detection "
+    logger.info("photometry.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
 
 HSC_DIRS = {band: config.get(f"hsc_{band}_dir") or "" for band in "zg"}
@@ -300,8 +299,8 @@ FINAL_CAT_EXTRA_PARAMS = [
         ("per_image", True),
         ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),
-        ("frostz", FROSTZ_PHOTOZ),
-        ("aperture", APERTURE_PHOTOMETRY),
+        ("frostz", PHOTOZ),
+        ("aperture", PHOTOZ),
     ) if on]
 
 wildcard_constraints:
@@ -452,7 +451,7 @@ rule all:
         [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/tractor_phot-{t}.parquet"
          for t in TILES] if TRACTOR_PHOTOMETRY else [],
         [f"{PRODUCTS_DIR}/tiles/{t[:2]}/{t}/frostz_sed-{t}.parquet"
-         for t in TILES] if FROSTZ_PHOTOZ else [],
+         for t in TILES] if PHOTOZ else [],
         FINAL_CAT,
         [persisted(e) for e in PSF_EXPOSURES],
         [STAR_CAT, *EXPOSURE_MAPS.values()] if PSF_EXPOSURES else [],

@@ -22,7 +22,7 @@ BANDS = ("u", "g", "r", "i", "z", "z2")
 # Files of `inputs.aux`, which `sp stage` fetches: the dust map, the photo-z weights and
 # the stars of Gaia over the whole survey, DR3's magnitudes and colours, DR4's binaries.
 DUST_MAP = "sfd_ebv.fits"
-FROSTZ_BUNDLE = "frostz_bundle-v2-own.npz"
+PHOTOZ_WEIGHTS = "frostz_bundle-v2-own.npz"
 GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # Bounds within which an object is on a simulated CCD (2048 x 4612 without
@@ -103,13 +103,13 @@ def derive(config):
     files all tiles read are in `inputs.aux`, which simulations do not have."""
     inputs = config.setdefault("inputs", {})
     aux, data = inputs.get("aux"), config["input_type"] == "data"
-    tractor = config.setdefault("tractor", {})
-    if tractor.get("bands"):
-        fill(tractor, "band_dirs", [inputs.get("tiles")])
+    photometry = config.setdefault("photometry", {})
+    if photometry.get("bands"):
+        fill(photometry, "band_dirs", [inputs.get("tiles")])
         if aux:
-            fill(tractor, "dust_map", f"{aux}/{DUST_MAP}")
-        if aux and tractor["dust_map"]:
-            fill(config.setdefault("frostz", {}), "bundle", f"{aux}/{FROSTZ_BUNDLE}")
+            fill(photometry, "dust_map", f"{aux}/{DUST_MAP}")
+        if aux and photometry["dust_map"]:
+            fill(photometry, "photoz_weights", f"{aux}/{PHOTOZ_WEIGHTS}")
         if data:
             fill(config, "hsc_z_dir", inputs.get("tiles"))
     for band in "zg":
@@ -122,18 +122,13 @@ def derive(config):
             if not config.get("gaia_colour_cat"):
                 config["gaia_colour_cat"] = f"{aux}/{GAIA_DR3}"
             if config.get("psf_model") == "fitted":
-                fill(tractor, "dust_map", f"{aux}/{DUST_MAP}")
+                fill(photometry, "dust_map", f"{aux}/{DUST_MAP}")
     return config
 
 
-def photoz_bundle(config):
+def photoz_weights(config):
     """The photo-z weights of a run that makes photo-z, or None: they need photometry."""
-    return (get(config, "tractor.bands") and get(config, "frostz.bundle")) or None
-
-
-def aperture_photometry(config):
-    """Whether the run measures each row on its own five images."""
-    return bool(config["aperture_photometry"] and photoz_bundle(config))
+    return (get(config, "photometry.bands") and get(config, "photometry.photoz_weights")) or None
 
 
 def get(config, dotted):
@@ -164,20 +159,20 @@ def unresolved(config):
 
 def band_choices(config):
     """The band lists in which `sp stage` and `sp stream` may measure a tile, the
-    preferred first: `tractor.bands: u,g,r,i,z/z2` takes z and z2 where the archive
+    preferred first: `photometry.bands: u,g,r,i,z/z2` takes z and z2 where the archive
     has both, else the one it has."""
     def some(band):
         names = [b.strip() for b in band.split("/")]
         return [",".join(c) for n in range(len(names), 0, -1)
                 for c in itertools.combinations(names, n)]
-    bands = get(config, "tractor.bands") or ""
+    bands = get(config, "photometry.bands") or ""
     bands = bands.split(",") if isinstance(bands, str) else bands
     return [",".join(choice) for choice in itertools.product(*map(some, bands))]
 
 
 def with_bands(config, bands):
     """The config of tiles measured in `bands`, one of its band_choices."""
-    return {**config, "tractor": {**config["tractor"], "bands": bands}}
+    return {**config, "photometry": {**config["photometry"], "bands": bands}}
 
 
 def parse_bands(spec):
@@ -189,14 +184,14 @@ def parse_bands(spec):
     bands = [b for b in raw if b]
     unknown = [b for b in bands if b not in BANDS]
     if unknown:
-        raise ValueError(f"tractor.bands: unknown {', '.join(unknown)}; "
+        raise ValueError(f"photometry.bands: unknown {', '.join(unknown)}; "
                          f"expected some of {', '.join(BANDS)}.")
     return list(dict.fromkeys(bands))
 
 
 def candidate_bands(config):
-    """All unique bands named in `tractor.bands` (expanding `a/b` choices), in BANDS order."""
-    raw = get(config, "tractor.bands") or ""
+    """All unique bands named in `photometry.bands` (expanding `a/b` choices), in BANDS order."""
+    raw = get(config, "photometry.bands") or ""
     parts = raw.split(",") if isinstance(raw, str) else list(raw)
     seen = set()
     for part in parts:
@@ -205,21 +200,21 @@ def candidate_bands(config):
             if not b:
                 continue
             if b not in BANDS:
-                raise ValueError(f"tractor.bands: unknown {b}; "
+                raise ValueError(f"photometry.bands: unknown {b}; "
                                  f"expected some of {', '.join(BANDS)}.")
             seen.add(b)
     return [b for b in BANDS if b in seen]
 
 
 def photometry_bands(config):
-    """The bands `tractor.bands` lists, a comma-separated string or a list."""
-    return parse_bands(get(config, "tractor.bands"))
+    """The bands `photometry.bands` lists, a comma-separated string or a list."""
+    return parse_bands(get(config, "photometry.bands"))
 
 
 def fetched_bands(config, bands=None):
     """The bands whose tiles `sp stage` puts in `inputs.tiles`: r and, unless
-    `tractor.band_dirs` says the others are elsewhere, those measured."""
-    here = get(config, "tractor.band_dirs") == [get(config, "inputs.tiles")]
+    `photometry.band_dirs` says the others are elsewhere, those measured."""
+    here = get(config, "photometry.band_dirs") == [get(config, "inputs.tiles")]
     if not here:
         return ["r"]
     return parse_bands(bands) if bands is not None else photometry_bands(config)
@@ -233,7 +228,7 @@ def fitted_psf_prior(config):
     with two or more bands take their own frostz colour, and galaxies without
     one take the five-band shear-sample mean at their r magnitude. A simulation
     keeps the colour term only when it supplies both star colours
-    (`gaia_colour_cat`) and galaxy photo-z (`tractor.bands`, `frostz.bundle`).
+    (`gaia_colour_cat`) and galaxy photo-z (`photometry.bands`, `photometry.photoz_weights`).
 
     @sc [decision:star_selection_psf.psf_chromaticity]
     """
@@ -245,10 +240,10 @@ def fitted_psf_prior(config):
             return PIXEL_PSF_PRIORS[prior], (
                 "the simulated stars have no colours (gaia_colour_cat)"
             )
-        if not photoz_bundle(config):
+        if not photoz_weights(config):
             return PIXEL_PSF_PRIORS[prior], (
                 "galaxies have no colours without photo-z "
-                "(tractor.bands, frostz.bundle)"
+                "(photometry.bands, photometry.photoz_weights)"
             )
     return prior, ""
 

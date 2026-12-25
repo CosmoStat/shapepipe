@@ -130,9 +130,9 @@ def test_missing_run_fails_during_parse(campaign, resolve_dag):
 
 
 def test_a_key_that_is_gone_fails_during_parse(campaign, resolve_dag):
-    campaign.config["frostz"] = {"fused_with_tractor": False}
+    campaign.config["photometry"] = {"fused_with_tractor": False}
     campaign.write_config()
-    with pytest.raises(SystemExit, match="frostz.fused_with_tractor"):
+    with pytest.raises(SystemExit, match="photometry.fused_with_tractor"):
         with resolve_dag(campaign):
             pass
 
@@ -252,14 +252,8 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     bundle.touch()
     campaign = Campaign(tmp_path / "threads", "data", "fitted")
     campaign.config.update(
-        tractor={"band_dirs": [str(bands)], "bands": "r,i", "dust_map": str(dust)},
-        frostz={"bundle": str(bundle)},
-        aperture_photometry={
-            "band_dirs": [str(bands)],
-            "bands": "r,i",
-            "dust_map": str(dust),
-            "bundle": str(bundle),
-        },
+        photometry={"band_dirs": [str(bands)], "bands": "r,i", "dust_map": str(dust),
+                    "photoz_weights": str(bundle)},
     )
     campaign.write_config()
     with resolve_dag(campaign) as dag:
@@ -314,9 +308,9 @@ def test_tile_make_cat_reads_exposure_maps_iff_psf_is_fitted(campaign, dag):
 
 def test_mixed_band_tile_list_sets_per_tile_photometry_and_hsc_z(tmp_path, resolve_dag):
     """One shard mixes tiles with different bands via `<tile> <bands>` in tiles.txt
-    while run.yaml leaves tractor.bands at config.yaml's `u,g,r,i,z/z2` default."""
+    while run.yaml leaves photometry.bands at config.yaml's `u,g,r,i,z/z2` default."""
     campaign = Campaign(tmp_path / "mixed", "data", "fitted")
-    del campaign.config["tractor"], campaign.config["gaia_binary_cat"]
+    del campaign.config["photometry"], campaign.config["gaia_binary_cat"]
     campaign.apply_example("self_contained")
     campaign.tile_list.write_text("123.220 u,g,r,i,z\n124.220 u,r\n")
     campaign.write_config()
@@ -324,8 +318,8 @@ def test_mixed_band_tile_list_sets_per_tile_photometry_and_hsc_z(tmp_path, resol
     tiles_dir = campaign.root / "inputs" / campaign.name / "tiles"
     with resolve_dag(campaign) as dag:
         photometry = {j.wildcards.tile: j.params.pre for j in dag.jobs_for("tile_photometry")}
-        assert "export SP_TRACTOR_BANDS='u,g,r,i,z'" in photometry["123.220"]
-        assert "export SP_TRACTOR_BANDS='u,r'" in photometry["124.220"]
+        assert "export SP_BANDS='u,g,r,i,z'" in photometry["123.220"]
+        assert "export SP_BANDS='u,r'" in photometry["124.220"]
         assert f"export SP_HSC_Z_DIR='{tiles_dir}'" in photometry["123.220"]
         assert "/no_hsc_z'" in photometry["124.220"]
 

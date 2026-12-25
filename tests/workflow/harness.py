@@ -77,7 +77,7 @@ class Campaign:
             (masks / name).touch()
         aux = self.root / "inputs" / "aux"
         aux.mkdir(parents=True)
-        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.FROSTZ_BUNDLE,
+        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.PHOTOZ_WEIGHTS,
                      stage_cadc.run_config.GAIA_DR3, stage_cadc.run_config.GAIA_DR4):
             (aux / name).touch()
         (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
@@ -90,7 +90,7 @@ class Campaign:
             "container": str(self.image),
             "tile_list": str(self.tile_list),
             # r alone, unless a test names bands.
-            "tractor": {"bands": None},
+            "photometry": {"bands": None},
             "inputs": {
                 "tiles": "$base_dir/inputs/$run/tiles",
                 "exposures": "$base_dir/inputs/$run/exposures",

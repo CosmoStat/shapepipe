@@ -101,7 +101,7 @@ input_types:
       masks: $base_dir/masks
     # Photometry in five bands: z is Subaru's (z), Pan-STARRS's (z2), or both where a tile has
     # both, since Subaru's covers only part of some.
-    tractor:
+    photometry:
       bands: u,g,r,i,z/z2
     # @sc [decision:star_selection_psf.psf_modelling_software]
     psf_model: fitted
@@ -245,31 +245,26 @@ hsc_g_dir:
 # too: a saturated object that is not on a simulation's list is fitted as a galaxy.
 gaia_star_cat:
 
-# Tractor's photometry of every detection (tile_photometry_runner, config_tile_Ph.ini), which
-# goes into the final catalogue (final_cat_tractor.param) and to tractor_phot-<tile>.parquet.
-# `tractor: {bands: }` measures no photometry, and so shapes in r alone.
+# Photometry and photo-z, into the final catalogue. Tractor fits every detection in every
+# band (tile_photometry, config_tile_Ph.ini; final_cat_tractor.param, and
+# tractor_phot-<tile>.parquet), and frostz makes a photo-z and each galaxy's spectral moments
+# in r from its fluxes (final_cat_frostz.param, frostz_sed-<tile>.parquet). A PSF model with a
+# colour term is evaluated at each galaxy's moments. Where there is photo-z, every row also
+# has fluxes in every band and a photo-z on each of its five metacalibrated images
+# (final_cat_aperture.param): with them a redshift bin responds to shear as the sky's does.
+# `photometry: {bands: }` measures none of it, and so shapes in r alone.
 # - bands: of u, g (Subaru), r, i, z (Subaru) and z2 (Pan-STARRS). z/z2 takes, for each
 #   tile, those of the two that the archive has. A tile without an image or a weight in a
 #   band stops, so that none is measured otherwise unnoticed; PHOTOMETRY_BANDS in its
-#   catalogue names them, and
-#   PHOTOMETRY_PSF_STARS counts the stars its PSFs were made from (0: no photometry).
+#   catalogue names them, and PHOTOMETRY_PSF_STARS counts the stars its PSFs were made from
+#   (0: no photometry).
 # - band_dirs: the directories of the coadds; unset, inputs.tiles, where `sp stage` puts them.
 # - dust_map: a HEALPix map of E(B-V); unset, on data, SFD's in inputs.aux; with "", as for
 #   simulations, fluxes keep the Galactic extinction (EXTINCTION_b = 0).
-tractor:
+# - photoz_weights: frostz's trained weights, which need a dust map; unset, on data, those
+#   `sp stage` puts in inputs.aux; with "", there is no photo-z.
+photometry:
   bands:
   band_dirs:
   dust_map:
-
-# frostz's photo-z and each galaxy's spectral moments in r, from Tractor's photometry, into
-# the final catalogue (final_cat_frostz.param) and frostz_sed-<tile>.parquet. A PSF model with
-# a colour term is evaluated at each galaxy's moments. Made wherever there is photometry with
-# a dust map and trained weights: unset, on data, those `sp stage` puts in inputs.aux; with
-# "", none is made.
-frostz:
-  bundle:
-
-# Fluxes in every band and a photo-z for each row of the catalogue on each of its
-# five metacalibrated images: with them a redshift bin responds to shear as the sky's
-# does. Made wherever there is photo-z.
-aperture_photometry: true
+  photoz_weights:

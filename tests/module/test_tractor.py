@@ -563,7 +563,7 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
     """TractorPhotometry.process() stamps LONE_LIGHT into prepared/hsc_z.pkl
     and prepared/hsc_g.pkl and masks prepared/{z,g}_ivar.npy for band-only
     ghost strips, and warns if an aligned prepared hsc_*.pkl is present when
-    its band is omitted from tractor.bands."""
+    its band is omitted from photometry.bands."""
     pytest.importorskip("pyarrow")
     from shapepipe.utilities.hsc import AstrometricOffset, HscCoadd
 

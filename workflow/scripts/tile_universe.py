@@ -63,7 +63,7 @@ def read_tile_bands(path):
     """Read ``{tile: bands_or_None}`` from a tile list, preserving first order.
 
     Each non-empty line (after stripping ``#`` comments) is either ``<tile>``
-    (value ``None``, meaning the run config's ``tractor.bands``) or
+    (value ``None``, meaning the run config's ``photometry.bands``) or
     ``<tile> <bands>`` (e.g. ``186.307 u,g,r,i,z``). Duplicate lines for the
     same tile must agree on bands.
     """

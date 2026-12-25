@@ -8,13 +8,13 @@ def test_aperture_photometry_runs_in_tile_make_cat_and_merges(tmp_path, resolve_
     campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     with resolve_dag(campaign) as dag:
         for job in dag.jobs_for("tile_make_cat"):
-            assert "SP_FROSTZ_BUNDLE" not in job.shellcmd
+            assert "SP_PHOTOZ_WEIGHTS" not in job.shellcmd
             assert job.threads == 1
         merge, = dag.jobs_for("final_cat_merge")
         assert "final_cat_aperture.param" not in merge.shellcmd
     for band_dir in (tmp_path / "bands", tmp_path / "hsc"):
         band_dir.mkdir()
-    campaign.config["tractor"] = {
+    campaign.config["photometry"] = {
         "bands": "u,g,r,i,z", "band_dirs": [str(tmp_path / d) for d in ("bands", "hsc")]}
     campaign.write_config()
     with resolve_dag(campaign) as dag:
@@ -24,5 +24,5 @@ def test_aperture_photometry_runs_in_tile_make_cat_and_merges(tmp_path, resolve_
         assert len(jobs) == len(campaign.tiles)
         for job in jobs:
             assert job.threads == 4
-            assert "export SP_FROSTZ_BUNDLE=" in job.shellcmd
+            assert "export SP_PHOTOZ_WEIGHTS=" in job.shellcmd
 

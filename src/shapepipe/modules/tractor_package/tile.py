@@ -240,7 +240,7 @@ def find_band_files(
         raise FileNotFoundError(
             f"tile {tile_name_dot(tile)} has no {band}-band image; tried "
             + ", ".join(map(str, images))
-            + ". To measure fewer bands, list fewer (tractor.bands)."
+            + ". To measure fewer bands, list fewer (photometry.bands)."
         )
     if kind == "hsc" or band in weightless:
         return image, None, kind
