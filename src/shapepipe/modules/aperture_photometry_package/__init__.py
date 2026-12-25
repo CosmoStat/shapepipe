@@ -5,7 +5,7 @@ shape catalogue, on each of its five metacalibrated images.
 
 :Parent module: ``make_cat_runner``
 
-:Input: the catalogue's columns and the tile's coadds
+:Input: the catalogue's columns and the bands that Tractor prepared
 
 :Output: the columns ``FLUX_AP_<band>_<TYPE>``, ``FLUXERR_AP_<band>_<TYPE>``
     and ``Z_PHOT_<TYPE>``
@@ -17,6 +17,6 @@ sky, so that colors, redshifts and bins respond to shear as the sky does,
 while the coadds stay as they are.
 """
 
-from .aperture_photometry import AperturePhotometry
+from .aperture_photometry import measure
 
-__all__ = ["AperturePhotometry"]
+__all__ = ["measure"]

@@ -161,27 +161,12 @@ def make_cat_runner(
         config.has_option(module_config_sec, "APERTURE_BUNDLE")
         and (bundle := config.getexpanded(module_config_sec, "APERTURE_BUNDLE").strip())
     ):
-        from shapepipe.modules.aperture_photometry_package import AperturePhotometry
+        from shapepipe.modules import aperture_photometry_package
 
-        band_dirs, bands = (
-            config.getexpanded(module_config_sec, key).split(",")
-            for key in ("APERTURE_BAND_DIRS", "APERTURE_BANDS")
-        )
-        apertures = AperturePhotometry(
-            file_number_string, band_dirs,
-            config.getexpanded(module_config_sec, "APERTURE_DUST_MAP"),
-            bundle, bands=bands, n_workers=threads.claimed(),
-            gaia_cat=(
-                config.getexpanded(module_config_sec, "GAIA_STAR_CAT").strip() or None
-                if config.has_option(module_config_sec, "GAIA_STAR_CAT")
-                else None
-            ),
-            w_log=w_log,
-        )
-        final_cat |= apertures.measure(final_cat)
-        w_log.info(
-            f"aperture photometry of {len(final_cat['NUMBER'])} rows; zeros of"
-            f" the coadds [counts]: {apertures.sky}"
+        w_log.info("Measure each row on its own five images")
+        final_cat |= aperture_photometry_package.measure(
+            final_cat, config.getexpanded(module_config_sec, "PREPARED_DIR"),
+            bundle, n_workers=threads.claimed(),
         )
 
     make_cat.write_final_cat(

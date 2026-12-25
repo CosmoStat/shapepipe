@@ -93,7 +93,7 @@ def _dispatch_request(req: dict) -> dict:
             frostz_flux_mode=req.get("frostz_flux_mode", "shape_weighted"),
             frostz_min_bands=int(req.get("frostz_min_bands", 2)),
             sp_run=req.get("sp_run"),
-            prepared=req.get("prepared"),
+            prepared_dir=req.get("prepared_dir"),
             unfitted_map=req.get("unfitted_map"),
             r_psf_path=req.get("r_psf_path"),
             gaia_cat=req.get("gaia_cat"),

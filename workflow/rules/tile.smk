@@ -77,20 +77,6 @@ if PSF_MODEL == "fitted":
     PHOTOMETRY_STAGE_INPUTS["psf"] = tile_exp_psf
 
 
-def photometry_env(tile):
-    """What Tractor and frostz read, on the coadds (config_tile_Ph.ini) and on each
-    image (config_tile_Mc.ini)."""
-    env = {}
-    if TRACTOR_PHOTOMETRY:
-        env["SP_TRACTOR_BAND_DIRS"] = ",".join(TRACTOR_CFG["band_dirs"])
-        env["SP_TRACTOR_BANDS"] = ",".join(TILE_BANDS[tile])
-        env["SP_TRACTOR_DUST_MAP"] = str(TRACTOR_CFG.get("dust_map") or "")
-        env["SP_JAX_CACHE_DIR"] = f"{RUN_DIR}/.jax-cache"
-    if FROSTZ_PHOTOZ:
-        env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
-    return env
-
-
 def tile_hsc_bands(tile):
     """The bands of HSC_DIRS that `tile` has a Subaru coadd in."""
     bands = TILE_BANDS.get(tile)
@@ -110,16 +96,26 @@ def hsc_env(tile):
             else f"{tile_dir(tile)}/no_hsc_{b}" for b, folder in HSC_DIRS.items()}
 
 
-def detect_env():
-    """What the search reads: the Gaia stars and, for image simulations (their
-    trimmed CCDs), the epoch-membership CCD bounds."""
+def photometry_env(tile):
+    """What tile_photometry reads: the Gaia stars, for image simulations (their
+    trimmed CCDs) the epoch-membership CCD bounds, and the inputs of Tractor and
+    frostz."""
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
+    if INPUT_TYPE == "data":
+        env["SP_UNFITTED_MAP"] = star_mask(INPUTS["masks"])
     if INPUT_TYPE == "image_sims":
         env["SP_CCD_SIZE"] = run_config.IMAGE_SIMS_CCD_SIZE
     if GAIA_STAR_CAT:
         env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     if GAIA_BINARY_CAT:
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
+    if TRACTOR_PHOTOMETRY:
+        env["SP_TRACTOR_BAND_DIRS"] = ",".join(TRACTOR_CFG["band_dirs"])
+        env["SP_TRACTOR_BANDS"] = ",".join(TILE_BANDS[tile])
+        env["SP_TRACTOR_DUST_MAP"] = str(TRACTOR_CFG.get("dust_map") or "")
+        env["SP_JAX_CACHE_DIR"] = f"{RUN_DIR}/.jax-cache"
+    if FROSTZ_PHOTOZ:
+        env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
     return env
 
 
@@ -143,9 +139,7 @@ rule tile_photometry:
     params:
         pre = lambda wc: unit_pre(
             "tile_photometry", wc.tile,
-            env={**detect_env(), **photometry_env(wc.tile), **hsc_env(wc.tile),
-                 **({"SP_UNFITTED_MAP": star_mask(INPUTS["masks"])}
-                    if INPUT_TYPE == "data" else {})},
+            env={**photometry_env(wc.tile), **hsc_env(wc.tile)},
             forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
         parquet = lambda wc: tractor_phot(wc.tile),
         frostz_pq = lambda wc: frostz_sed(wc.tile),
@@ -156,8 +150,6 @@ rule tile_photometry:
         # 12 to 13 GB with Tractor's eight processes.
         mem_mb = lambda wc, attempt: (15000 if TRACTOR_PHOTOMETRY else 8000) * attempt,
     shell:
-        # The apertures read data's r image in inputs.tiles, but a simulated tile's
-        # only here: a simulation names it differently there.
         sp_shell(
             "tile_photometry", "config_tile_Ph.ini", batch="1",
             post="".join(
@@ -165,7 +157,7 @@ rule tile_photometry:
                     ('cp -f "{params.parquet}" "{output.phot}"', TRACTOR_PHOTOMETRY),
                     ('cp -f "{params.frostz_pq}" "{output.sed}"', FROSTZ_PHOTOZ),
                     ('rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"',
-                     config["clean"] and INPUT_TYPE == "data"),
+                     config["clean"]),
                 ) if wanted),
         )
 
@@ -287,9 +279,8 @@ rule tile_make_cat:
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
                  **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
-                 **(photometry_env(wc.tile) if APERTURE_PHOTOMETRY else {}),
-                 **({"SP_GAIA_STAR_CAT": GAIA_STAR_CAT}
-                    if APERTURE_PHOTOMETRY and GAIA_STAR_CAT else {})},
+                 **({"SP_FROSTZ_BUNDLE": FROSTZ_BUNDLE}
+                    if APERTURE_PHOTOMETRY else {})},
         ),
     priority: 80 * MAKE_CAT_THREADS
     threads: MAKE_CAT_THREADS

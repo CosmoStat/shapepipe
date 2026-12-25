@@ -24,6 +24,5 @@ def test_aperture_photometry_runs_in_tile_make_cat_and_merges(tmp_path, resolve_
         assert len(jobs) == len(campaign.tiles)
         for job in jobs:
             assert job.threads == 4
-            assert f"export SP_TRACTOR_BAND_DIRS='{tmp_path}/bands,{tmp_path}/hsc'" in job.shellcmd
             assert "export SP_FROSTZ_BUNDLE=" in job.shellcmd
 

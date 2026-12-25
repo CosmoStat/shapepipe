@@ -132,17 +132,17 @@ machines:
   trillium:
     # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
     # disk, so each shard holds tmp_reserve_gb of memory back for it. A shard fills up
-    # to 7 GB of it for each of its exposures, 30 in the median and 39 at most: two fit
-    # its 566 GiB, three do not. With this reserve and the eighth of its memory that a run
-    # leaves free, the largest two fit the node too. 24 Subaru-z tiles take ~40 minutes of
-    # a node (~148 threads busy on average). Jobs write only to /scratch.
+    # to 7 GB of it for each of its exposures, 30 in the median and 39 at most, and 3 GB
+    # for the prepared bands of each of its 13 tiles or so: two fit its 566 GiB, the
+    # largest two just so. 24 Subaru-z tiles take ~40 minutes of a node (~148 threads
+    # busy on average). Jobs write only to /scratch.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch
     shards:
       cpus: 192
       mem_gb:
       each_job: 2
-      tmp_reserve_gb: 190
+      tmp_reserve_gb: 240
       walltime: "6:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
@@ -153,8 +153,8 @@ machines:
     # /n17data and has no /automnt/n17data, the path the login node resolves
     # it to; n36 is not for ShapePipe jobs. No compute node reaches the internet,
     # so runs read what `sp stream` or `sp stage` fetched on the login node.
-    # /n23data1 has the bandwidth and the room; /n17data does not. A shard fills 270 GB of
-    # /scratch at most, 7 for each of its exposures. Eight five-band
+    # /n23data1 has the bandwidth and the room; /n17data does not. A shard fills 320 GB of
+    # /scratch at most, 7 for each of its exposures and 3 for each of its tiles. Eight five-band
     # tiles take an hour and a half on 24 cores of n29 to n35, the fastest nodes, two and
     # a half on the nodes of 48 cores.
     # /lib/firmware: the first process to open n03's GPU has the driver load it.
@@ -163,7 +163,7 @@ machines:
     shards:
       cpus: 24
       mem_gb: 160
-      min_free_gb: 300
+      min_free_gb: 330
       walltime: "8:00:00"
       accounts: [cusers]
       sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE

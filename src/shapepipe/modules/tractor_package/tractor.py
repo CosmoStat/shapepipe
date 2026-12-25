@@ -643,9 +643,7 @@ def prepare_hsc(
         HscCoadd, TooFewMatches, galaxy_astrometric_offset,
     )
 
-    prepared_dir = Path(prepared_dir)
-    prepared_dir.mkdir(parents=True, exist_ok=True)
-    pkl = prepared_dir / f"hsc_{band}.pkl"
+    pkl = Path(prepared_dir) / f"hsc_{band}.pkl"
     paths = [Path(hsc_dir) / name for name in tile.band_filenames(tile_id, band)]
     path = next(filter(Path.exists, paths), None)
     # Bright, unflagged and resolved: FLUX_RADIUS above 1.3 times the stellar
@@ -690,6 +688,23 @@ def load_r_psf(path: str | Path) -> dict[str, np.ndarray]:
         }
 
 
+def save_bands(prepared_dir, header, bands):
+    """Write the calibrated bands that the photometry of each metacalibrated
+    image reads (:mod:`shapepipe.modules.aperture_photometry_package`).
+
+    ``bands`` maps a band to its image, inverse variance, PSF stamps by cell
+    and wing correction. The planes go to ``<band>_image.npy`` and
+    ``<band>_ivar.npy`` [counts, counts^-2], the rest to ``bands.pkl``.
+    """
+    psf, wings = {}, {}
+    for band, (image, ivar, psf[band], wings[band]) in bands.items():
+        np.save(Path(prepared_dir) / f"{band}_image.npy", image)
+        np.save(Path(prepared_dir) / f"{band}_ivar.npy", ivar)
+    Path(prepared_dir, "bands.pkl").write_bytes(
+        pickle.dumps({"header": header, "psf": psf, "wings": wings})
+    )
+
+
 class TractorPhotometry:
     """Multi-band forward-model Tractor photometry stage for one UNIONS tile.
 
@@ -726,9 +741,10 @@ class TractorPhotometry:
         The detection catalogue, read from ``det_cat_path`` unless given.
     preloaded : dict, optional
         ``(image, inverse variance, header)`` of bands already in memory.
-    prepared : dict, optional
-        ``{band: path}`` of :func:`prepare_hsc`, whose planes are that band's
-        when it is the coadd that ``band_dirs`` holds.
+    prepared_dir : path-like, optional
+        Where :func:`prepare_hsc` wrote Subaru's bands, each of whose planes are
+        that band's when it is the coadd that ``band_dirs`` holds, and where
+        :func:`save_bands` writes every band but r.
     unfitted_map : path-like, optional
         Healsparse map of sky that no catalogue uses: objects inside it get no
         fit of their own, and stay neighbors in the fits of others.
@@ -760,7 +776,7 @@ class TractorPhotometry:
         sp_run: str | Path | None = None,
         cat: dict[str, np.ndarray] | None = None,
         preloaded: dict[str, tuple[np.ndarray, np.ndarray | None, fits.Header]] | None = None,
-        prepared: dict[str, str | Path] | None = None,
+        prepared_dir: str | Path | None = None,
         unfitted_map: str | Path | None = None,
         r_psf: dict[str, Any] | None = None,
         r_psf_path: str | Path | None = None,
@@ -784,7 +800,7 @@ class TractorPhotometry:
         )
         self.cat = cat
         self.preloaded = dict(preloaded) if preloaded else {}
-        self.prepared = prepared or {}
+        self.prepared_dir = Path(prepared_dir) if prepared_dir else None
         self.unfitted_map = unfitted_map
         self.r_psf = r_psf
         self.r_psf_path = None if not r_psf_path else Path(r_psf_path)
@@ -847,11 +863,14 @@ class TractorPhotometry:
             for b in self.bands if b not in self.preloaded
         }
         coadds = {}
-        for band in self.prepared.keys() & files.keys():
+        for band in files if self.prepared_dir else ():
+            pkl = self.prepared_dir / f"hsc_{band}.pkl"
+            if not pkl.exists():
+                continue
             from shapepipe.utilities.hsc import HscCoadd, TooFewMatches
 
             try:
-                coadd = HscCoadd.load_prepared(self.prepared[band])
+                coadd = HscCoadd.load_prepared(pkl)
             except TooFewMatches:
                 continue
             if os.path.samefile(coadd.path, files[band]):
@@ -1081,6 +1100,13 @@ class TractorPhotometry:
                     for _ in bands_loaded
                 ]
 
+        if self.prepared_dir:
+            save_bands(self.prepared_dir, hdr0, {
+                b: (image, ivar, psf, band_info[b]["psf_wing_corr"])
+                for b, image, ivar, psf
+                in zip(bands_loaded, img_stack, ivar_stack, psfs)
+                if b != "r" and band_info[b]["psf_source"] != "none"
+            })
         r_used_exp = (
             "r" in bands_loaded
             and band_info["r"].get("psf_source") == "exposure_psf"

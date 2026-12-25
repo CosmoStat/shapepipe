@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import configparser
 import logging
+import pickle
 from pathlib import Path
 
 import jax.numpy as jnp
@@ -958,7 +959,9 @@ def test_the_server_runs_tractor_where_the_run_asked(
         lambda _sock, req: gpu_server._dispatch_request(req))
     run = lambda: tile_photometry_runner(  # noqa: E731
         inputs, {"output": str(tmp_path)}, "-123-456",
-        _runner_config(BAND_DIRS=str(tmp_path), BANDS="r", BACKEND=backend),
+        _runner_config(
+            BAND_DIRS=str(tmp_path), BANDS="r", BACKEND=backend,
+            PREPARED_DIR=str(tmp_path / "prepared")),
         "TILE_PHOTOMETRY_RUNNER", logging.getLogger("test_tractor"))
     if backend == "gpu" and jax.default_backend() != "gpu":
         with pytest.raises(RuntimeError, match="no JAX GPU device"):
@@ -1541,6 +1544,7 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
         {"output": str(out_dir)},
         "-123-456",
         _runner_config(
+            PREPARED_DIR=str(tmp_path / "prepared"),
             BAND_DIRS=str(tmp_path),
             BANDS="r",
             SKY="False",
@@ -1923,9 +1927,12 @@ def test_partial_band_without_clean_psf_stars_counts_as_absent(
     fz_with_z = tmp_path / "fz_with_z.parquet"
     meta_with_z = TractorPhotometry(
         det_path, "123.456", [tile_dir], out_with_z,
-        bands=("r", "z", "z2"), backend="cpu",
+        bands=("r", "z", "z2"), backend="cpu", prepared_dir=tmp_path,
         frostz_bundle_path=bundle, frostz_output_path=fz_with_z,
     ).process()
+    prepared = pickle.loads((tmp_path / "bands.pkl").read_bytes())
+    assert list(prepared["psf"]) == list(prepared["wings"]) == ["z2"]
+    assert np.load(tmp_path / "z2_image.npy").shape == (size, size)
 
     out_no_z = tmp_path / "no_z.parquet"
     fz_no_z = tmp_path / "fz_no_z.parquet"

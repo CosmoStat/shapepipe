@@ -238,6 +238,7 @@ def test_a_tile_whose_z_coadd_is_missing_is_fitted_in_r_and_says_why(tmp_path):
     inst._hsc_paths = {"z": str(tmp_path / "prepared" / "hsc_z.pkl")}
     with pytest.raises(FileNotFoundError):
         inst._open_hsc()
+    (tmp_path / "prepared").mkdir()
     prepare_hsc(no_objects, "123.456", "z", tmp_path, tmp_path / "prepared")
     assert inst._open_hsc() == {}
     assert "no Subaru z coadd" in inst._w_log.lines[0]
@@ -487,5 +488,5 @@ def test_a_coadd_is_found_under_the_archives_name(tmp_path, monkeypatch, band, n
     (tmp_path / name).touch()
     monkeypatch.setattr(hsc, "HscCoadd", opened)
     none = {c: np.zeros(0) for c in ("FLAGS", "SNR_WIN", "FLUX_RADIUS", "XWIN_WORLD", "YWIN_WORLD")}
-    pkl = prepare_hsc(none, "-052-336", band, tmp_path, tmp_path / "prepared")
+    pkl = prepare_hsc(none, "-052-336", band, tmp_path, tmp_path)
     assert pickle.loads(pkl.read_bytes()) == f"opened {tmp_path / name}"

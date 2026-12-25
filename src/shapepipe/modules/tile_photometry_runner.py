@@ -119,11 +119,11 @@ def tile_photometry_runner(
     )
     del catalogue, columns, exp_hdus, ldac_data
 
-    prepared = {
-        band: str(prepare_hsc(
-            cat, file_number_string, band, folder, option("PREPARED_DIR")))
-        for band in HSC_BANDS if (folder := _opt(f"HSC_{band.upper()}_DIR"))
-    }
+    prepared_dir = Path(option("PREPARED_DIR"))
+    prepared_dir.mkdir(parents=True, exist_ok=True)
+    for band in HSC_BANDS:
+        if folder := _opt(f"HSC_{band.upper()}_DIR"):
+            prepare_hsc(cat, file_number_string, band, folder, prepared_dir)
     if not bands:
         return None, None
 
@@ -176,7 +176,7 @@ def tile_photometry_runner(
         "frostz_flux_mode": _opt("FROSTZ_FLUX_MODE", "shape_weighted") or "shape_weighted",
         "frostz_min_bands": int(_opt("FROSTZ_MIN_BANDS", "2") or "2"),
         "sp_run": os.environ.get("SP_RUN", "").strip() or None,
-        "prepared": prepared,
+        "prepared_dir": str(prepared_dir),
         "unfitted_map": _opt("UNFITTED_MAP") or None,
         "gaia_cat": _opt("GAIA_STAR_CAT") or None,
     }
