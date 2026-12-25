@@ -6,8 +6,8 @@ Clough-Tocher interpolation of short defect runs before metacal (see
 """
 
 import numpy as np
+from numba import njit
 from scipy.interpolate import CloughTocher2DInterpolator
-from scipy.ndimage import binary_dilation, label
 from scipy.spatial import QhullError
 
 # Longest row or column run of defect pixels that is interpolated.
@@ -17,25 +17,59 @@ MAX_INTERPOLATED_RUN = 3
 # pixels support the interpolant.
 SUPPORT_RADIUS = 4
 
-_ROW_RUNS = np.array([[0, 0, 0], [1, 1, 1], [0, 0, 0]])
+_EMPTY_BOOL_2D = np.zeros((1, 1), dtype=np.bool_)
 
 
-def _short_row_runs(run, blocked, max_run):
-    """Pixels of ``run`` in row runs of at most ``max_run`` pixels whose
-    neighbours beyond both ends lie on the stamp and outside ``blocked``."""
-    labels, n_runs = label(run, structure=_ROW_RUNS)
-    if n_runs == 0:
-        return np.zeros_like(run)
-    short = np.bincount(labels.ravel(), minlength=n_runs + 1) <= max_run
-    short[0] = False
-    # A run pixel's left (right) neighbour must be in the run or open.
-    in_run = np.pad(run, ((0, 0), (1, 1)))
-    is_open = np.pad(~blocked, ((0, 0), (1, 1)))
-    closed_end = run & ~(
-        (in_run[:, :-2] | is_open[:, :-2]) & (in_run[:, 2:] | is_open[:, 2:])
-    )
-    short[labels[closed_end]] = False
-    return short[labels]
+@njit(cache=True)
+def _interpolable_defects_nb(defect, removed, has_removed, max_run):
+    """Pixels of ``defect & ~removed`` in a row or column run of at most
+    ``max_run`` pixels whose neighbours beyond both ends lie on the stamp and
+    outside ``defect | removed``."""
+    ny, nx = defect.shape
+    out = np.zeros((ny, nx), dtype=np.bool_)
+    if max_run <= 0:
+        return out
+    # Row runs
+    for r in range(ny):
+        c = 0
+        while c < nx:
+            if defect[r, c] and not (has_removed and removed[r, c]):
+                c0 = c
+                c += 1
+                while c < nx and defect[r, c] and not (has_removed and removed[r, c]):
+                    c += 1
+                if (
+                    c - c0 <= max_run
+                    and c0 > 0
+                    and c < nx
+                    and not (defect[r, c0 - 1] or (has_removed and removed[r, c0 - 1]))
+                    and not (defect[r, c] or (has_removed and removed[r, c]))
+                ):
+                    for k in range(c0, c):
+                        out[r, k] = True
+            else:
+                c += 1
+    # Column runs
+    for c in range(nx):
+        r = 0
+        while r < ny:
+            if defect[r, c] and not (has_removed and removed[r, c]):
+                r0 = r
+                r += 1
+                while r < ny and defect[r, c] and not (has_removed and removed[r, c]):
+                    r += 1
+                if (
+                    r - r0 <= max_run
+                    and r0 > 0
+                    and r < ny
+                    and not (defect[r0 - 1, c] or (has_removed and removed[r0 - 1, c]))
+                    and not (defect[r, c] or (has_removed and removed[r, c]))
+                ):
+                    for k in range(r0, r):
+                        out[k, c] = True
+            else:
+                r += 1
+    return out
 
 
 def interpolable_defects(defect, removed=None, max_run=MAX_INTERPOLATED_RUN):
@@ -67,16 +101,46 @@ def interpolable_defects(defect, removed=None, max_run=MAX_INTERPOLATED_RUN):
     numpy.ndarray of bool
         ``True`` on the defect pixels to interpolate.
     """
-    defect = np.asarray(defect, dtype=bool)
-    removed = (
-        np.zeros_like(defect) if removed is None
-        else np.asarray(removed, dtype=bool)
-    )
-    run, blocked = defect & ~removed, defect | removed
-    return (
-        _short_row_runs(run, blocked, max_run)
-        | _short_row_runs(run.T, blocked.T, max_run).T
-    )
+    defect = np.ascontiguousarray(defect, dtype=np.bool_)
+    if removed is None:
+        return _interpolable_defects_nb(defect, _EMPTY_BOOL_2D, False, int(max_run))
+    removed = np.ascontiguousarray(removed, dtype=np.bool_)
+    return _interpolable_defects_nb(defect, removed, True, int(max_run))
+
+
+@njit(cache=True)
+def _support_mask_nb(target, excluded, radius):
+    """Pixels outside ``excluded`` within Chebyshev distance ``radius`` of ``target``."""
+    ny, nx = target.shape
+    horiz = np.zeros((ny, nx), dtype=np.bool_)
+    for r in range(ny):
+        last = -radius - 1
+        for c in range(nx):
+            if target[r, c]:
+                last = c
+            if c - last <= radius:
+                horiz[r, c] = True
+        last = nx + radius
+        for c in range(nx - 1, -1, -1):
+            if target[r, c]:
+                last = c
+            if last - c <= radius:
+                horiz[r, c] = True
+    support = np.zeros((ny, nx), dtype=np.bool_)
+    for c in range(nx):
+        last = -radius - 1
+        for r in range(ny):
+            if horiz[r, c]:
+                last = r
+            if r - last <= radius and not excluded[r, c]:
+                support[r, c] = True
+        last = ny + radius
+        for r in range(ny - 1, -1, -1):
+            if horiz[r, c]:
+                last = r
+            if last - r <= radius and not excluded[r, c]:
+                support[r, c] = True
+    return support
 
 
 def fourfold(mask):
@@ -135,16 +199,13 @@ def interpolate_defects(planes, excluded, target):
         target pixel the support cannot reach.
     """
     planes = np.asarray(planes, dtype=float)
-    excluded = np.asarray(excluded, dtype=bool)
-    target = np.asarray(target, dtype=bool)
+    excluded = np.ascontiguousarray(excluded, dtype=np.bool_)
+    target = np.ascontiguousarray(target, dtype=np.bool_)
     out = planes.copy()
     if not target.any():
         return out
     out[:, target] = np.nan
-    support = binary_dilation(
-        target, structure=np.ones((3, 3), dtype=bool),
-        iterations=SUPPORT_RADIUS,
-    ) & ~excluded
+    support = _support_mask_nb(target, excluded, SUPPORT_RADIUS)
     points = np.argwhere(support).astype(float)
     if len(points) < 3:
         return out

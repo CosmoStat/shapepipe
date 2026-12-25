@@ -22,7 +22,8 @@ from astropy.io import fits
 from astropy.wcs.utils import proj_plane_pixel_area
 from modopt.math.stats import sigma_mad
 from ngmix.observation import Observation, ObsList
-from scipy.ndimage import affine_transform, binary_dilation
+from numba import njit
+from scipy.ndimage import affine_transform
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -408,6 +409,7 @@ class Postage_stamp:
     def __init__(self, bkg_sub=True):
         self.gals = []
         self.psfs = []
+        self.psf_sigmas = []
         self.weights = []
         self.flags = []
         self.bkg_rms = []
@@ -417,9 +419,6 @@ class Postage_stamp:
         self.ra = []
         self.dec = []
         self.ccd = None
-        self.epoch_cuts = Counter(
-            considered=0, masked_fraction=0, footprint_defect=0
-        )
         self.epoch_names = []
         self.epoch_failures = []
         self.unit_noise = []
@@ -439,6 +438,8 @@ class Postage_stamp:
             "psf_offsets", "unit_noise", "ra", "dec", "epoch_names",
         ):
             setattr(self, key, list(compress(getattr(self, key), keep)))
+        if self.psf_sigmas:
+            self.psf_sigmas = list(compress(self.psf_sigmas, keep))
 
     def record_defects(self, defect, interpolated):
         """Add one epoch to the stamp-wide defect diagnostics.
@@ -1096,6 +1097,34 @@ def defect_mask(weight, flag, bkg_rms=None, weight_source=WEIGHT_SOURCE):
     return defect
 
 
+@njit(cache=True)
+def _grow_cosmic_rays_nb(flag, bit):
+    """Set ``bit`` on every pixel 8-connected to one already carrying ``bit``."""
+    ny, nx = flag.shape
+    any_ray = False
+    for r in range(ny):
+        for c in range(nx):
+            if (flag[r, c] & bit) != 0:
+                any_ray = True
+                break
+        if any_ray:
+            break
+    if not any_ray:
+        return flag
+    out = flag.copy()
+    for r in range(ny):
+        r0 = r - 1 if r > 0 else 0
+        r1 = r + 2 if r + 1 < ny else ny
+        for c in range(nx):
+            if (flag[r, c] & bit) != 0:
+                c0 = c - 1 if c > 0 else 0
+                c1 = c + 2 if c + 1 < nx else nx
+                for rr in range(r0, r1):
+                    for cc in range(c0, c1):
+                        out[rr, cc] |= bit
+    return out
+
+
 def grown_cosmic_rays(flag):
     """Mark every pixel touching a cosmic ray (8-connected) as a cosmic ray.
 
@@ -1103,12 +1132,8 @@ def grown_cosmic_rays(flag):
     Exposure flags cover the core of a cosmic ray and miss its edge, so
     weightmask bit 4 is grown by one pixel before defect interpolation.
     """
-    flag = np.asarray(flag).astype(np.int64)
-    ray_src = (flag & COSMIC_RAY) != 0
-    if not ray_src.any():
-        return flag
-    ray = binary_dilation(ray_src, structure=np.ones((3, 3), dtype=bool))
-    return flag | ray * COSMIC_RAY
+    flag = np.ascontiguousarray(flag, dtype=np.int64)
+    return _grow_cosmic_rays_nb(flag, COSMIC_RAY)
 
 
 def interpolated_defects(defect, flag=None):
@@ -1125,12 +1150,13 @@ def interpolated_defects(defect, flag=None):
     short = interpolable_defects(defect)
     if flag is None:
         return short
-    ray = (np.asarray(flag).astype(np.int64) & COSMIC_RAY) != 0
+    ray = (np.asarray(flag, dtype=np.int64) & COSMIC_RAY) != 0
     if not (ray & defect).any():
         return short
     return short | (ray & interpolable_defects(defect, None, MAX_COSMIC_RAY_RUN))
 
 
+@functools.lru_cache(maxsize=16)
 def centre_distance(shape):
     """Distance of every stamp pixel from the stamp centre, in pixels."""
     rows, cols = np.indices(shape)
@@ -1158,7 +1184,7 @@ def defect_weighting_masks(interpolated, defect_weighting):
 def prepare_ngmix_weights(
     gal, weight, flag, rng, bkg_rms=None,
     defect_weighting=DEFECT_WEIGHTING, weight_source=WEIGHT_SOURCE,
-    noise_rot_k=1, unit_noise=None,
+    noise_rot_k=1, unit_noise=None, defect=None, interpolated=None,
 ):
     """Build one epoch's filled image, inverse-variance weight map, and noise image.
 
@@ -1178,7 +1204,8 @@ def prepare_ngmix_weights(
             + f" {WEIGHT_SOURCES}"
         )
 
-    defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+    if defect is None:
+        defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
     clean = ~defect
 
     if weight_source == "exposure_weight":
@@ -1217,7 +1244,8 @@ def prepare_ngmix_weights(
         unit_noise = [rng.standard_normal(gal.shape) for _ in range(2)]
     noise_img, noise_img_gal = (unit * sig_noise for unit in unit_noise)
     gal_filled = np.where(clean, gal, noise_img_gal).astype(gal.dtype)
-    interpolated = interpolated_defects(defect, flag)
+    if interpolated is None:
+        interpolated = interpolated_defects(defect, flag)
     if interpolated.any():
         fill, zero = defect_weighting_masks(interpolated, defect_weighting)
         filled = interpolate_defects(
@@ -1239,7 +1267,7 @@ def make_ngmix_observation(
     gal, weight, flag, psf, wcs, rng,
     bkg_rms=None, offset=None, psf_offset=None,
     defect_weighting=DEFECT_WEIGHTING, weight_source=WEIGHT_SOURCE,
-    unit_noise=None,
+    unit_noise=None, psf_sigma=None,
 ):
     """Build an ngmix Observation for one galaxy epoch with WCS centroid origin.
 
@@ -1276,6 +1304,8 @@ def make_ngmix_observation(
         weight_source=weight_source,
         noise_rot_k=noise_rot_k,
         unit_noise=unit_noise,
+        defect=defect,
+        interpolated=interpolated,
     )
 
     gal_jacob = ngmix.Jacobian(
@@ -1284,7 +1314,7 @@ def make_ngmix_observation(
         wcs=wcs,
     )
 
-    return Observation(
+    obs = Observation(
         gal_masked,
         weight=weight_map,
         jacobian=gal_jacob,
@@ -1292,6 +1322,9 @@ def make_ngmix_observation(
         noise=noise_img,
         bmask=bmask,
     )
+    if psf_sigma is not None:
+        obs.update_meta_data({"psf_sigma": psf_sigma})
+    return obs
 
 
 def _average_psf_fits(results_and_weights):
@@ -1646,6 +1679,10 @@ def build_observations(
                 defect_weighting=defect_weighting,
                 weight_source=weight_source,
                 unit_noise=stamp.unit_noise[n_e] if stamp.unit_noise else None,
+                psf_sigma=(
+                    stamp.psf_sigmas[n_e]
+                    if n_e < len(stamp.psf_sigmas) else None
+                ),
             )
         except Exception as err:
             stamp.epoch_failures.append((

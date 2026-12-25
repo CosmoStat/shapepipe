@@ -9,12 +9,14 @@ tile into square cells on its tangent plane; each patch of sky is searched
 beyond its cell, and a detection belongs to the patch whose cell holds it.
 """
 
+import functools
+import math
 import os
 import pickle
 import zlib
 
+import galsim
 import numpy as np
-from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
 from scipy.spatial import cKDTree
@@ -151,11 +153,33 @@ def cut(image, row, col, size, outside=0.0):
     return out
 
 
-def _find(directories, name):
+def _dir_index(directories):
+    """Map every filename in ``directories`` to its first matching path."""
+    index = {}
     for directory in directories:
-        if os.path.exists(f"{directory}/{name}"):
-            return f"{directory}/{name}"
-    return None
+        try:
+            with os.scandir(directory) as entries:
+                for entry in entries:
+                    index.setdefault(entry.name, entry.path)
+        except OSError:
+            continue
+    return index
+
+
+def _unit_vectors(ra, dec):
+    """Unit Cartesian vectors ``(N, 3)`` of sky coordinates ``(ra, dec)`` [deg]."""
+    a = np.radians(ra)
+    d = np.radians(dec)
+    cd = np.cos(d)
+    return np.column_stack([cd * np.cos(a), cd * np.sin(a), np.sin(d)])
+
+
+@functools.lru_cache(maxsize=None)
+def _noise_start(name):
+    """Deterministic ``(2, 2)`` starting offsets into the noise field for ``name``."""
+    return np.random.default_rng(zlib.crc32(name.encode())).integers(
+        0, NOISE_FIELD, (2, 2)
+    )
 
 
 def with_wing(psfs, offsets, size):
@@ -211,11 +235,12 @@ class PsfexModels:
     phased = True
 
     def __init__(self, directories, pattern, options, w_log):
-        self._directories, self._pattern = directories, pattern
+        self._index = _dir_index(directories)
+        self._pattern = pattern
         self._options, self._w_log = options, w_log
 
     def _path(self, name):
-        return _find(self._directories, f"{self._pattern}-{name}.psf")
+        return self._index.get(f"{self._pattern}-{name}.psf")
 
     def __contains__(self, name):
         return self._path(name) is not None
@@ -275,6 +300,10 @@ class Exposures:
 
     def __init__(self, wcs_log, image_dirs, psfs, w_log):
         self._dirs = image_dirs
+        self._dir_indices = {
+            kind: _dir_index(directories)
+            for kind, directories in image_dirs.items()
+        }
         self._psfs = psfs
         self._ccds = []
         for exp in wcs_log.names():
@@ -291,9 +320,13 @@ class Exposures:
             w.all_pix2world([c / 2], 0)[0]
             for (_, w, _), c in zip(self._ccds, corner)
         ]).reshape(-1, 2)
-        self._centres = SkyCoord(*centre.T, unit="deg")
+        self._cvec = (
+            _unit_vectors(centre[:, 0], centre[:, 1])
+            if len(centre) else np.empty((0, 3), dtype=float)
+        )
         self._radius = np.hypot(*corner.T) / 2 * 0.19 / 3600
         self._pixels = {}
+        self._galsim_wcs = {}
         self._noise = np.random.default_rng(796).standard_normal(
             (2, NOISE_FIELD, NOISE_FIELD), dtype=np.float32
         )
@@ -302,8 +335,8 @@ class Exposures:
         """The CCD's images, opened on first use."""
         if name not in self._pixels:
             planes = {}
-            for kind, directories in self._dirs.items():
-                path = _find(directories, f"{kind}-{name}.fits")
+            for kind, index in self._dir_indices.items():
+                path = index.get(f"{kind}-{name}.fits")
                 if path is None:
                     raise FileNotFoundError(f"Could not find image {kind}-{name}.fits")
                 planes[kind] = _image(path)
@@ -312,17 +345,22 @@ class Exposures:
 
     def noise_at(self, name, row, col, size):
         """Two unit-variance noise stamps, fixed for each pixel of each image ``name``."""
-        start = np.random.default_rng(zlib.crc32(name.encode())).integers(
-            0, NOISE_FIELD, (2, 2)
-        )
+        start = _noise_start(name)
         h = size // 2
-        return [
-            field[np.ix_(
-                np.arange(r + row - h, r + row + h + 1) % NOISE_FIELD,
-                np.arange(c + col - h, c + col + h + 1) % NOISE_FIELD,
-            )].astype(float)
-            for field, (r, c) in zip(self._noise, start)
-        ]
+        out = []
+        for field, (r, c) in zip(self._noise, start):
+            r0 = int((r + row - h) % NOISE_FIELD)
+            c0 = int((c + col - h) % NOISE_FIELD)
+            if r0 + size <= NOISE_FIELD and c0 + size <= NOISE_FIELD:
+                out.append(field[r0:r0 + size, c0:c0 + size].astype(float))
+            else:
+                out.append(
+                    field[np.ix_(
+                        np.arange(r + row - h, r + row + h + 1) % NOISE_FIELD,
+                        np.arange(c + col - h, c + col + h + 1) % NOISE_FIELD,
+                    )].astype(float)
+                )
+        return out
 
     def stamps(self, ra, dec, size, margin=0, sed=None):
         """Every position's epochs, as a :class:`.ngmix.Postage_stamp`.
@@ -362,14 +400,16 @@ class Exposures:
 
         ra, dec = np.asarray(ra, dtype=float), np.asarray(dec, dtype=float)
         out = [Postage_stamp(bkg_sub="background" in self._dirs) for _ in ra]
-        sky = SkyCoord(ra, dec, unit="deg")
+        pvec = _unit_vectors(ra, dec) if len(ra) else np.empty((0, 3), dtype=float)
+        margin_deg = math.sqrt(2.0) * margin * 0.19 / 3600.0
         used = set()
-        for (name, wcs, header), centre, radius in zip(
-            self._ccds, self._centres, self._radius
+        for (name, wcs, header), cvec, radius in zip(
+            self._ccds, self._cvec, self._radius
         ):
-            near = np.flatnonzero(
-                sky.separation(centre).degree < radius + np.sqrt(2) * margin * 0.19 / 3600
-            )
+            r_lim = min(float(radius) + margin_deg, 180.0)
+            chord2_lim = (2.0 * math.sin(0.5 * math.radians(r_lim))) ** 2
+            d = pvec - cvec
+            near = np.flatnonzero(d[:, 0] ** 2 + d[:, 1] ** 2 + d[:, 2] ** 2 < chord2_lim)
             if len(near) == 0:
                 continue
             nx, ny = wcs.pixel_shape
@@ -381,9 +421,10 @@ class Exposures:
             near, xy = near[on], xy[on]
             if len(near) == 0:
                 continue
+            clipped = np.clip(xy, 0, [nx - 1, ny - 1])
             offsets = None if margin else xy - np.round(xy)
             psfs = self._psfs.stamps(
-                name, np.clip(xy, 0, [nx - 1, ny - 1]), offsets,
+                name, clipped, offsets,
                 None if sed is None else {k: v[near] for k, v in sed.items()},
                 size,
             )
@@ -392,19 +433,23 @@ class Exposures:
             planes = self._planes(name)
             used.add(name)
             header = parse_header(header)
-            for i, (x, y), psf in zip(near, xy, psfs):
+            g_wcs = self._galsim_wcs.get(name)
+            if g_wcs is None:
+                g_wcs = galsim.fitswcs.AstropyWCS(wcs=wcs)
+                self._galsim_wcs[name] = g_wcs
+            world_clipped = wcs.all_pix2world(clipped, 0)
+            for i, (x, y), (w_ra, w_dec), psf in zip(near, xy, world_clipped, psfs):
                 row, col = int(np.round(y)), int(np.round(x))
                 flag = cut(planes["flag"], row, col, size, outside=1)
                 weight = cut(planes["weight"], row, col, size)
                 if not np.any((flag == 0) & (weight > 0)):
                     continue
                 stamp = out[i]
-                jacob = get_galsim_jacobian(
-                    wcs, *(wcs.all_pix2world([np.clip((x, y), 0, [nx - 1, ny - 1])], 0)[0])
-                )
-                if not psf_sigma(np.array(psf, dtype=float), np.array([
+                jacob = get_galsim_jacobian(g_wcs, w_ra, w_dec)
+                sig, ok = psf_sigma(np.asarray(psf, dtype=float), np.array([
                     [jacob.dudx, jacob.dudy], [jacob.dvdx, jacob.dvdy],
-                ]))[1]:
+                ]))
+                if not ok:
                     stamp.epoch_failures.append(
                         (name, BootPSFFailure("adaptive moments failed on the PSF stamp"))
                     )
@@ -423,6 +468,7 @@ class Exposures:
                 stamp.flags.append(flag)
                 stamp.bkg_rms.append(rms)
                 stamp.psfs.append(np.pad(psf, pad) if pad > 0 else psf)
+                stamp.psf_sigmas.append(sig)
                 stamp.jacobs.append(jacob)
                 stamp.offsets.append(np.array([y - row, x - col]))
                 stamp.psf_offsets.append(

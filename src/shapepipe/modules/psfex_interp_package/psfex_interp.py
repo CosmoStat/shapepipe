@@ -6,7 +6,9 @@ This module computes the PSFs from a PSFEx model at several galaxy positions.
 
 """
 
+import functools
 import glob
+import math
 import multiprocessing
 import os
 import sys
@@ -14,6 +16,7 @@ import threading
 
 import numpy as np
 from astropy.io import fits
+from numba import njit
 
 from shapepipe.modules.psfex_reg_package.psfex_reg import _ccd_id_from_path
 from shapepipe.modules.psfex_reg_package.star_field import on_ccd_grid
@@ -82,6 +85,47 @@ def _resample_matrix(n_model, n_native, sampling, offset, a=3):
     return np.where(s > 0.5, weights / np.maximum(s, 0.5), weights)
 
 
+@njit(cache=True)
+def _lanczos_matrices_nb(offsets_1d, n_native, n_model, sampling, a):
+    """Separable Lanczos-a resampling matrices ``(N, n_native, n_model)`` evaluating
+    only the active ``|x| < a`` support around each output pixel."""
+    n_stamps = offsets_1d.shape[0]
+    out = np.zeros((n_stamps, n_native, n_model), dtype=np.float64)
+    inv_samp = 1.0 / sampling
+    half_m = n_model // 2
+    half_n = n_native // 2
+    inv_a = 1.0 / a
+    pi = math.pi
+    for k in range(n_stamps):
+        off = offsets_1d[k]
+        for j in range(n_native):
+            pos = half_m + (j - half_n - off) * inv_samp
+            m0 = int(math.floor(pos - a)) + 1
+            if m0 < 0:
+                m0 = 0
+            m1 = int(math.ceil(pos + a))
+            if m1 > n_model:
+                m1 = n_model
+            s = 0.0
+            for m in range(m0, m1):
+                x = pos - m
+                ax = abs(x)
+                if ax < a:
+                    if ax < 1e-12:
+                        w = 1.0
+                    else:
+                        px = pi * x
+                        pxa = px * inv_a
+                        w = (math.sin(px) / px) * (math.sin(pxa) / pxa)
+                    out[k, j, m] = w
+                    s += w
+            if s > 0.5:
+                inv_s = 1.0 / s
+                for m in range(m0, m1):
+                    out[k, j, m] *= inv_s
+    return out
+
+
 def native_psf_stamps(psfs, sampling, offsets=None, lanczos_a=3):
     """Native-Pixel PSF Stamps.
 
@@ -140,34 +184,37 @@ def native_psf_stamps(psfs, sampling, offsets=None, lanczos_a=3):
         # Same centred resampling kernel for every stamp in the batch.
         return np.matmul(np.matmul(kx, psfs), kx.T)
 
-    offsets = np.asarray(offsets, dtype=float)
-    native_base = np.arange(n_native, dtype=float) - n_native // 2
-    model_idx = np.arange(n_model, dtype=float)
+    offsets = np.ascontiguousarray(offsets, dtype=np.float64)
     stamps = np.empty((n_stamps, n_native, n_native), dtype=float)
-
     chunk = 512
-    inv_samp = 1.0 / sampling
-    half_m = n_model // 2
     for start in range(0, n_stamps, chunk):
         stop = min(start + chunk, n_stamps)
-        dx = offsets[start:stop, 0]
-        dy = offsets[start:stop, 1]
-
-        pos_x = half_m + (native_base[None, :] - dx[:, None]) * inv_samp
-        wx = _lanczos(pos_x[:, :, None] - model_idx[None, None, :], a=lanczos_a)
-        sx = wx.sum(axis=2, keepdims=True)
-        kx = np.where(sx > 0.5, wx / np.maximum(sx, 0.5), wx)
-
-        pos_y = half_m + (native_base[None, :] - dy[:, None]) * inv_samp
-        wy = _lanczos(pos_y[:, :, None] - model_idx[None, None, :], a=lanczos_a)
-        sy = wy.sum(axis=2, keepdims=True)
-        ky = np.where(sy > 0.5, wy / np.maximum(sy, 0.5), wy)
-
+        kx = _lanczos_matrices_nb(
+            np.ascontiguousarray(offsets[start:stop, 0]),
+            n_native, n_model, float(sampling), int(lanczos_a),
+        )
+        ky = _lanczos_matrices_nb(
+            np.ascontiguousarray(offsets[start:stop, 1]),
+            n_native, n_model, float(sampling), int(lanczos_a),
+        )
         stamps[start:stop] = np.matmul(
             np.matmul(ky, psfs[start:stop]),
             np.swapaxes(kx, -1, -2),
         )
     return stamps
+
+
+def _eval_star_field(grids, stamps, header, filename, pos, slot=GALAXY_SLOT):
+    if slot >= len(grids):
+        # A fourth component is the brighter-fatter effect's own stamp.
+        if grids.shape[1] > 3 or header.get("JPSF_BFT") or header.get("JPSF_BG1"):
+            raise MissingStarFieldSlot(
+                f"{filename} depends on flux and holds no STAR_FIELD "
+                f"slot {slot}, only {len(grids)} slots"
+            )
+        slot -= 2
+    grid = np.asarray(grids[slot], dtype=float)
+    return np.tensordot(on_ccd_grid(grid, pos), stamps, axes=(1, 0))
 
 
 def star_field_stamps(hdu_list, pos, slot=GALAXY_SLOT):
@@ -184,19 +231,14 @@ def star_field_stamps(hdu_list, pos, slot=GALAXY_SLOT):
     dependence is read from those; one with it raises
     :class:`MissingStarFieldSlot`.
     """
-    grids = hdu_list["STAR_FIELD"].data
-    if slot >= len(grids):
-        header = hdu_list[1].header
-        # A fourth component is the brighter-fatter effect's own stamp.
-        if grids.shape[1] > 3 or header.get("JPSF_BFT") or header.get("JPSF_BG1"):
-            raise MissingStarFieldSlot(
-                f"{hdu_list.filename()} depends on flux and holds no STAR_FIELD "
-                f"slot {slot}, only {len(grids)} slots"
-            )
-        slot -= 2
-    grid = grids[slot].astype(float)
-    stamps = hdu_list["STAR_FIELD_STAMPS"].data.astype(float)
-    return np.tensordot(on_ccd_grid(grid, pos), stamps, axes=(1, 0))
+    return _eval_star_field(
+        hdu_list["STAR_FIELD"].data,
+        hdu_list["STAR_FIELD_STAMPS"].data.astype(float),
+        hdu_list[1].header,
+        hdu_list.filename(),
+        pos,
+        slot=slot,
+    )
 
 
 def sextractor_vignet_offsets(pos, barycentre):
@@ -875,6 +917,28 @@ def load_tile_sed(
     return out
 
 
+@functools.lru_cache(maxsize=256)
+def _load_psfex_cached(dotpsfpath, mtime_ns, size):
+    """Read and cache one PSFEx ``.psf`` file's header, basis and star-field arrays."""
+    with fits.open(dotpsfpath) as hdu_list:
+        psf_model = hdu_list[1]
+        hdr = psf_model.header.copy()
+        basis = (
+            np.array(psf_model.data)[0][0].copy()
+            if psf_model.data is not None and len(psf_model.data) > 0
+            else None
+        )
+        sf_grids = (
+            np.array(hdu_list["STAR_FIELD"].data, copy=True)
+            if "STAR_FIELD" in hdu_list else None
+        )
+        sf_stamps = (
+            np.asarray(hdu_list["STAR_FIELD_STAMPS"].data, dtype=np.float64).copy()
+            if "STAR_FIELD_STAMPS" in hdu_list else None
+        )
+    return hdr, basis, sf_grids, sf_stamps
+
+
 def evaluate_psfex(
     dotpsfpath,
     pos,
@@ -893,86 +957,79 @@ def evaluate_psfex(
     the parameters and the gates; ``star_thresh`` and ``chi2_thresh`` are the
     interpolator's settings of the same name. ``pos`` are 1-indexed CCD pixels, as SExtractor's ``XWIN_IMAGE``.
     """
-    if not os.path.exists(dotpsfpath):
+    try:
+        st = os.stat(dotpsfpath)
+    except OSError:
         return FILE_NOT_FOUND
 
-    # read PSF model and extract basis and polynomial degree and scale position
     try:
-        hdu_list = fits.open(dotpsfpath)
+        hdr, PSF_basis, sf_grids, sf_stamps = _load_psfex_cached(
+            dotpsfpath, st.st_mtime_ns, st.st_size
+        )
     except OSError as err:
         if w_log is not None:
             w_log.info(f"Psf model file {dotpsfpath} empty or corrupt.")
             w_log.info(f"Error: {err=}, {type(err)=}")
         raise
 
-    with hdu_list:
-        try:
-            PSF_model = hdu_list[1]
-        except OSError as err:
-            if w_log is not None:
-                w_log.info(f"Psf model file {dotpsfpath} empty or corrupt.")
-                w_log.info(f"Error: {err=}, {type(err)=}")
-            raise
+    # Check number of stars used to compute the PSF
+    if hdr["ACCEPTED"] < star_thresh:
+        return NOT_ENOUGH_STARS
+    if hdr["CHI2"] > chi2_thresh:
+        return BAD_CHI2
+    if reserve_verdict and not hdr.get("RSV_OK", True):
+        return BAD_RESERVE
 
-        # Check number of stars used to compute the PSF
-        if PSF_model.header["ACCEPTED"] < star_thresh:
-            return NOT_ENOUGH_STARS
-        if PSF_model.header["CHI2"] > chi2_thresh:
-            return BAD_CHI2
-        if reserve_verdict and not PSF_model.header.get("RSV_OK", True):
-            return BAD_RESERVE
-
-        PSF_basis = np.array(PSF_model.data)[0][0]
-        hdr = PSF_model.header
-        sampling = hdr["PSF_SAMP"]
-        lanczos_a = int(hdr.get("JPSF_LA", 3))
-        n_grp = hdr.get("POLNGRP", 1)
-        degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
-        if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
-            # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
-            base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
-            PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
-            return native_psf_stamps(
-                PSFs, sampling, offsets, lanczos_a=lanczos_a
-            )
-
-        context = np.column_stack(
-            [
-                (pos[:, idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
-                for idx in range(2)
-            ]
+    sampling = hdr["PSF_SAMP"]
+    lanczos_a = int(hdr.get("JPSF_LA", 3))
+    n_grp = hdr.get("POLNGRP", 1)
+    degs = [hdr.get(f"POLDEG{grp + 1}") or 0 for grp in range(n_grp)]
+    if hdr.get("POLNAXIS") == 0 or all(deg == 0 for deg in degs):
+        # Constant PSF model: PSF_basis may be 2D (ny, nx) or 3D (1, ny, nx).
+        base = PSF_basis if PSF_basis.ndim == 2 else PSF_basis[0]
+        PSFs = np.repeat(base[None, :, :], len(pos), axis=0)
+        return native_psf_stamps(
+            PSFs, sampling, offsets, lanczos_a=lanczos_a
         )
-        expo = psfex_monomials(
-            [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(2)], degs
+
+    context = np.column_stack(
+        [
+            (pos[:, idx] - hdr[f"POLZERO{idx + 1}"]) / hdr[f"POLSCAL{idx + 1}"]
+            for idx in range(2)
+        ]
+    )
+    expo = psfex_monomials(
+        [hdr.get(f"POLGRP{idx + 1}", 1) for idx in range(2)], degs
+    )
+    coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
+
+    # compute interpolated PSF
+    PSFs = np.sum(coeffs[:, :, None, None] * PSF_basis[None], axis=1)
+    if sf_grids is not None:
+        PSFs = PSFs + _eval_star_field(
+            sf_grids, sf_stamps, hdr, dotpsfpath, pos, star_field_slot
         )
-        coeffs = np.prod(context[:, None, :] ** expo[None], axis=2)
 
-        # compute interpolated PSF
-        PSFs = np.sum(coeffs[:, :, None, None] * PSF_basis[None], axis=1)
-        if "STAR_FIELD" in hdu_list:
-            PSFs = PSFs + star_field_stamps(hdu_list, pos, star_field_slot)
-
-        if chrom_sed is not None:
-            chrom_mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
-            if chrom_mode in ("", "none") or "STAR_FIELD_STAMPS" not in hdu_list:
-                raise ValueError(
-                    f"Chromatic SED evaluation requested for {dotpsfpath}, "
-                    f"but PSF lacks active chromaticity (JPSF_CM={hdr.get('JPSF_CM')!r}, "
-                    f"has_stamps={'STAR_FIELD_STAMPS' in hdu_list})"
-                )
-            from shapepipe.modules.jax_psf_package.colour_term import (
-                evaluate_chromatic_3_from_header,
-                focal_plane_arcmin,
+    if chrom_sed is not None:
+        chrom_mode = str(hdr.get("JPSF_CM", "none")).strip().lower()
+        if chrom_mode in ("", "none") or sf_stamps is None:
+            raise ValueError(
+                f"Chromatic SED evaluation requested for {dotpsfpath}, "
+                f"but PSF lacks active chromaticity (JPSF_CM={hdr.get('JPSF_CM')!r}, "
+                f"has_stamps={sf_stamps is not None})"
             )
+        from shapepipe.modules.jax_psf_package.colour_term import (
+            evaluate_chromatic_3_from_header,
+            focal_plane_arcmin,
+        )
 
-            b_ln, v_dcr, c_valid = chrom_sed
-            ccd_id = _ccd_id_from_path(dotpsfpath)
-            xa_arcmin, ya_arcmin = focal_plane_arcmin(ccd_id, pos)
-            delta3 = evaluate_chromatic_3_from_header(
-                hdr, b_ln, v_dcr, c_valid, xa_arcmin, ya_arcmin
-            )
-            sf_deriv3 = hdu_list["STAR_FIELD_STAMPS"].data[:3].astype(np.float64)
-            PSFs = PSFs + np.einsum("ni,ijk->njk", delta3, sf_deriv3)
+        b_ln, v_dcr, c_valid = chrom_sed
+        ccd_id = _ccd_id_from_path(dotpsfpath)
+        xa_arcmin, ya_arcmin = focal_plane_arcmin(ccd_id, pos)
+        delta3 = evaluate_chromatic_3_from_header(
+            hdr, b_ln, v_dcr, c_valid, xa_arcmin, ya_arcmin
+        )
+        PSFs = PSFs + np.einsum("ni,ijk->njk", delta3, sf_stamps[:3])
 
     return native_psf_stamps(PSFs, sampling, offsets, lanczos_a=lanczos_a)
 

@@ -1744,11 +1744,16 @@ def metacal_fit(gal_obs_list, prior, hsc_obs=()):
     for e, obs in enumerate(gal_obs_list):
         jac = obs.jacobian
         jmat = np.array([[jac.dudcol, jac.dudrow], [jac.dvdcol, jac.dvdrow]])
+        sig_cached = obs.meta.get("psf_sigma")
         ims[:, e], sigma, nvf = metacal_epoch(
             np.asarray(obs.image, dtype=np.float64),
             np.asarray(obs.noise, dtype=np.float64),
             np.asarray(obs.psf.image, dtype=np.float64),
             jmat,
+            sigma_target=(
+                sig_cached * (1.0 + 2.0 * SHEAR_STEP)
+                if sig_cached is not None else None
+            ),
         )
         wts[e] = obs.weight / nvf
         vs[e], us[e] = _sky_grid(jac, shape)
@@ -1772,17 +1777,24 @@ def metacal_fit(gal_obs_list, prior, hsc_obs=()):
 # Per-image detection
 # --------------------------------------------------------------------------- #
 
-def _metacal_epochs(arrays, noise_table):
+def _metacal_epochs(arrays, noise_table, psf_sigmas=None):
     """Metacalibrate every epoch of an :func:`.batches.obs_arrays` stamp.
 
     Returns the ``(5, E, N, N)`` images in ``METACAL_TYPES`` order and each
     epoch's reconvolution sigma [arcsec], noise variance factor and, with
     ``noise_table``, :func:`.per_image_detection.filtered_noise`.
     """
+    dil = 1.0 + 2.0 * SHEAR_STEP
     out = [
         metacal_epoch(
             *(arrays[k][e].astype(np.float64) for k in ("image", "noise", "psf")),
-            arrays["jac"][e], noise_table=noise_table,
+            arrays["jac"][e],
+            sigma_target=(
+                psf_sigmas[e] * dil
+                if psf_sigmas is not None and psf_sigmas[e] is not None
+                else None
+            ),
+            noise_table=noise_table,
         )
         for e in range(len(arrays["image"]))
     ]
@@ -1794,7 +1806,10 @@ def detect_patch(gal_obs_list, owns):
     """The rows of a patch's five metacalibrated images
     (:func:`.per_image_detection.patch_rows`)."""
     arrays = obs_arrays(gal_obs_list)
-    ims, sigma, nvf, tables = _metacal_epochs(arrays, noise_table=True)
+    psf_sigmas = [obs.meta.get("psf_sigma") for obs in gal_obs_list]
+    ims, sigma, nvf, tables = _metacal_epochs(
+        arrays, noise_table=True, psf_sigmas=psf_sigmas
+    )
     coadder = coadder_from_arrays(
         arrays["jac"], arrays["offset"], arrays["weight"],
         defect_masks(gal_obs_list), nvf, tables, sigma,
@@ -1832,7 +1847,10 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
     """
     all_obs = [*gal_obs_list, *(obs for _, obs in hsc_obs)]
     arrays = obs_arrays(all_obs)
-    ims, sigma, nvf = _metacal_epochs(arrays, noise_table=False)
+    psf_sigmas = [obs.meta.get("psf_sigma") for obs in all_obs]
+    ims, sigma, nvf = _metacal_epochs(
+        arrays, noise_table=False, psf_sigmas=psf_sigmas
+    )
     wts = arrays["weight"] / nvf[:, None, None]
     psf_T = 2.0 * sigma * sigma
     shape = ims.shape[2:]

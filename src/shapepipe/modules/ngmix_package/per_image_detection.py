@@ -1136,8 +1136,15 @@ class Coadder:
         if status:
             found = list(status)
             peaks = np.array(ndimage.maximum_position(nu, labels, found))
-            unseen = ndimage.binary_dilation(self.wmap[t].sum(axis=0) == 0, _EIGHT)
-            drop = unseen[tuple(peaks.T)] | self.disagree(images, t, *peaks.T, _ffts=ffts)
+            w_t = self.wmap[t]
+            n = self.grid.n
+            unseen_pk = np.array([
+                bool(np.any(
+                    w_t[:, max(0, r - 1):min(n, r + 2), max(0, c - 1):min(n, c + 2)].sum(axis=0) == 0
+                ))
+                for r, c in peaks
+            ], dtype=bool)
+            drop = unseen_pk | self.disagree(images, t, *peaks.T, _ffts=ffts)
             for lab in np.array(found)[drop]:
                 labels[labels == lab] = -lab
                 del status[int(lab)]
