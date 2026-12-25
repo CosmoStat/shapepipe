@@ -619,6 +619,29 @@ def _psfex_monomials(u, v, degree):
     return np.array(terms, dtype=np.float64)
 
 
+def ap12_mask_for(ny, nx, pixstep):
+    """Boolean mask of PSFEx basis pixels within HSC's 12-native-pixel PhotoCalib aperture."""
+    if min(ny, nx) // 2 * pixstep < HSC_PHOTOCALIB_APERTURE_RADIUS:
+        return None
+    yy_m, xx_m = np.mgrid[0:ny, 0:nx]
+    rr_nat = np.hypot(xx_m - nx // 2, yy_m - ny // 2) * pixstep
+    return rr_nat <= HSC_PHOTOCALIB_APERTURE_RADIUS
+
+
+def ap12_fraction(basis, poly, ap12_mask):
+    """12-native-pixel aperture flux fraction for PSFEx ``basis`` at monomials ``poly``, or 1.0."""
+    p = np.asarray(poly, dtype=np.float64)
+    if ap12_mask is None:
+        return 1.0 if p.ndim == 1 else np.ones(p.shape[:-1], dtype=np.float64)
+    msum = p @ np.sum(basis, axis=(1, 2))
+    ap12 = p @ np.sum(basis[:, ap12_mask], axis=1)
+    good = msum > 0.0
+    f12 = np.divide(ap12, msum, out=np.zeros_like(msum), where=good)
+    ok = good & (f12 >= 0.5) & (f12 <= 1.2)
+    out = np.where(ok, f12, 1.0)
+    return float(out) if p.ndim == 1 else out
+
+
 @dataclass
 class _CcdPsfEntry:
     """Single contributing CCD inside an embedded LSST ``CoaddPsf``."""
@@ -915,12 +938,7 @@ class HscCoaddPsf:
 
             ap12_key = (ny, nx, pixstep)
             if ap12_key not in ap12_cache:
-                if min(ny, nx) // 2 * pixstep >= HSC_PHOTOCALIB_APERTURE_RADIUS:
-                    yy_m, xx_m = np.mgrid[0:ny, 0:nx]
-                    rr_nat = np.hypot(xx_m - nx // 2, yy_m - ny // 2) * pixstep
-                    ap12_cache[ap12_key] = rr_nat <= HSC_PHOTOCALIB_APERTURE_RADIUS
-                else:
-                    ap12_cache[ap12_key] = None
+                ap12_cache[ap12_key] = ap12_mask_for(ny, nx, pixstep)
 
             det_val = int(row["detector"])
             if det_val == 0 and "id" in inp_tab.dtype.names:
@@ -991,6 +1009,17 @@ class HscCoaddPsf:
             covering.append((ei, entry, xc, yc, dxc_dx, dyc_dx, dxc_dy, dyc_dy))
         return covering
 
+    def entry_weight(self, entry, poly):
+        """Effective coadd weight for ``entry`` at PSFEx monomial vector(s) ``poly``."""
+        p = np.asarray(poly, dtype=np.float64)
+        if not self.ap12_normalize or entry.ap12_mask is None:
+            return (
+                float(entry.weight)
+                if p.ndim == 1
+                else np.full(p.shape[:-1], entry.weight, dtype=np.float64)
+            )
+        return entry.weight / ap12_fraction(entry.basis, p, entry.ap12_mask)
+
     def _render_from_covering(
         self,
         covering,
@@ -1017,14 +1046,7 @@ class HscCoaddPsf:
             v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
             poly = _psfex_monomials(u, v, entry.degree)
             model = np.tensordot(poly, entry.basis, axes=(0, 0))
-
-            wt = entry.weight
-            if self.ap12_normalize and entry.ap12_mask is not None:
-                msum = float(np.sum(model))
-                if msum > 0.0:
-                    f12 = float(np.sum(model[entry.ap12_mask])) / msum
-                    if 0.5 <= f12 <= 1.2:
-                        wt = wt / f12
+            wt = self.entry_weight(entry, poly)
 
             ny, nx = model.shape
             inv_step = 1.0 / entry.pixstep

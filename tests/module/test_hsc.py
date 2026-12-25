@@ -906,6 +906,13 @@ def test_coadd_psf_ap12_normalization_and_bbox_margin(tmp_path):
     # Effective weights are w / f_ap12
     np.testing.assert_allclose(c_ap12[0][1] / c_raw[0][1], 1.0 / f12_s, rtol=1e-6)
     np.testing.assert_allclose(c_ap12[1][1] / c_raw[1][1], 1.0 / f12_b, rtol=1e-6)
+    # entry_weight matches scalar and vectorized monomial inputs for both ap12 modes
+    poly1 = np.array([1.0])
+    poly3 = np.ones((3, 1))
+    np.testing.assert_allclose(psf_ap12.entry_weight(psf_ap12.entries[0], poly1), c_ap12[0][1], rtol=1e-15)
+    np.testing.assert_allclose(psf_ap12.entry_weight(psf_ap12.entries[0], poly1), 2.0 / f12_s, rtol=1e-6)
+    np.testing.assert_allclose(psf_ap12.entry_weight(psf_ap12.entries[1], poly3), np.full(3, c_ap12[1][1]), rtol=1e-15)
+    np.testing.assert_allclose(psf_raw.entry_weight(psf_raw.entries[1], poly3), np.full(3, 2.0), rtol=1e-15)
     # Up-weighting the broad visit makes the coadd PSF measurably larger
     m_raw = galsim.hsm.FindAdaptiveMom(galsim.ImageD(st_raw))
     m_ap12 = galsim.hsm.FindAdaptiveMom(galsim.ImageD(st_ap12))
