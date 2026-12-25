@@ -267,9 +267,13 @@ def cmd_stage(c, a):
     if a.one_shard:
         # A tile and its bands, for the shard's job.
         Path(c.cfg["tile_list"]).write_text("".join(f"{t} {bands[t]}\n" for t in tiles))
+    stage_inputs = (
+        c.cfg["inputs"] if c.cfg["exposure_masking"] == "weightmask"
+        else {k: v for k, v in c.cfg["inputs"].items() if k != "flats"}
+    )
     stage_cadc.stage(
         {t: run_config.fetched_bands(c.cfg, bands[t]) for t in tiles},
-        c.cfg["inputs"], connections=a.connections, held=stage_cadc.held_dirs(c.cfg["inputs"]),
+        stage_inputs, connections=a.connections, held=stage_cadc.held_dirs(c.cfg["inputs"]),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
 

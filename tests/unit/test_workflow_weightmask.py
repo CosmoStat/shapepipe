@@ -217,3 +217,15 @@ def test_config_tile_ng_expands_weight_source_and_runner_skips_bkg_rms(
         "-001-001", bkg_sub=True, weight_source="bkg_rms", w_log=log,
     )
     assert "background_rms" in seen["image_dirs"]
+
+
+def test_config_exp_wm_expands_flat_dir_from_env(monkeypatch):
+    """FLAT_DIR expands to empty when SP_INPUT_FLATS is unset and to the path when set."""
+    monkeypatch.setenv("SP_RUN", "/tmp/run")
+    monkeypatch.delenv("SP_INPUT_FLATS", raising=False)
+    parser = CustomParser()
+    parser.read(CONFIG_DIR / "config_exp_Wm.ini")
+    assert parser.getexpanded("WEIGHTMASK_RUNNER", "FLAT_DIR") == ""
+
+    monkeypatch.setenv("SP_INPUT_FLATS", "/data/inputs/flats")
+    assert parser.getexpanded("WEIGHTMASK_RUNNER", "FLAT_DIR") == "/data/inputs/flats"

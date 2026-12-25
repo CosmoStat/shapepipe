@@ -27,6 +27,9 @@ machine:
 # What a run reads.
 # - tiles, exposures: the images. `sp stage` fills them; `sp stream` only links what they
 #   already hold, and keeps what it fetches in run_dir.
+# - flats: CFHT master flats (`<run>.flat.r3.40.*.fits.fz`) from CADC, shared across
+#   campaigns; `exp_weightmask` flags their bad pixels alongside delivered flags while
+#   keeping unit-flat weights. Unset on `image_sims` (or `flats: ""` to skip flat flags).
 # - held: more directories whose images are linked instead of fetched.
 # - compressed: a directory where each job leaves compressed copies of the images fetched
 #   for it, a third of their size, and whose images are linked instead of fetched.
@@ -37,6 +40,7 @@ machine:
 inputs:
   tiles:
   exposures:
+  flats:
   held:
   compressed:
   masks:
@@ -92,6 +96,7 @@ input_types:
     inputs:
       tiles: $base_dir/inputs/tiles
       exposures: $base_dir/inputs/exposures
+      flats: $base_dir/inputs/flats
       aux: $base_dir/inputs/aux
       masks: $base_dir/masks
     # Photometry in five bands: z is Subaru's (z), Pan-STARRS's (z2), or both where a tile has

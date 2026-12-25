@@ -101,7 +101,7 @@ r coadd header (`rules/prepare.smk`), then Pass 2 runs exposures and tiles (`rul
 | stage | rules | what it does |
 |---|---|---|
 | Prepare | `tile_get_images`, `tile_uncompress`, `tile_find_exposures` | link r coadd/weight, uncompress weight, list contributing exposures |
-| Exposure masks | `exp_get_images`, `exp_split`, `exp_weightmask` | split 40 CCDs; mask saturation, bleed trails, cosmic rays, satellites; calibrate inverse-variance weights |
+| Exposure masks | `exp_get_images`, `exp_split`, `exp_weightmask` | split 40 CCDs; combine delivered flags with local-ratio bad pixels from CADC master flats (`inputs.flats`, unit-flat weights); mask saturation, bleed trails, cosmic rays, satellites; calibrate inverse-variance weights |
 | PSF | `exp_psf`, `exp_persist`, `exp_maps` | detect stars, veto manual mask and Gaia DR4 binaries, fit one focal-plane pixel+colour PSF across 40 CCDs, archive `.psf` + validation tables, rasterize footprint/defect maps |
 | Detection, photometry & photo-z | `tile_exp_forest`, `tile_merge_headers`, `tile_photometry` | link tile's exposures, merge WCS headers; detect on PSF-filtered r coadd, align Subaru z and g for the shapes, multi-band Tractor fluxes (`u,g,r,i,z/z2`), frostz photo-z + spectral moments |
 | Galaxy PSF & shapes | `tile_vignets`, `tile_ngmix` (16 chunks) | interpolate per-epoch PSF at galaxy positions/colours; detect and fit metacalibrated shapes (joint with Subaru's z and g when `hsc_z_dir` and `hsc_g_dir` are set) |

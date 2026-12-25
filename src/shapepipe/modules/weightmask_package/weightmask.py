@@ -8,21 +8,27 @@ single-exposure images using ``astroai/weightmask``.
 from __future__ import annotations
 
 import contextlib
+import hashlib
 import io
+import json
 import os
 import re
+import uuid
+import zipfile
+import zlib
 from pathlib import Path
 
 import numpy as np
 import yaml
 from astropy.io import fits
-from scipy.ndimage import label
+from scipy.ndimage import binary_opening, label, uniform_filter
 from weightmask import QUALITY_BITS
 from weightmask import __version__ as WM_VERSION
-from weightmask.bad import compute_flat_bad_mask_cached
+from weightmask.bad import _median_at, detect_non_illuminated
 from weightmask.config import clean_config_dict, resolve_config
 from weightmask.contract import DEFAULT_ZERO_WEIGHT_BITS
 from weightmask.process import process_image
+from weightmask.variance import amplifier_sections, level_amplifiers
 
 from shapepipe.pipeline import file_io
 
@@ -42,7 +48,25 @@ DEFECT_BITS = int(DEFAULT_ZERO_WEIGHT_BITS)
 SURVEY_CR_FLAG = 8
 SURVEY_CR_MAX_AREA = 50
 
+# @sc [decision:masking.pixel_mask_source]
+# Master-flat local-median-ratio bad-pixel thresholds inside DATASEC on the
+# amplifier-leveled flat. Pixels outside (FLAT_BAD_LOW, FLAT_BAD_HIGH) of their
+# clean 15x15 local median catch unmasked dust fibers, scratches, silicon pits,
+# missed bad columns, and biased horizontal rows without flagging smooth QE
+# gradients, optical vignetting, or A/B amplifier seams. Morphological opening
+# with a FLAT_SENTINEL_BOX square excludes >=5x5 constant <=FLAT_SENTINEL_FLOOR
+# blocks baked into pre-2018B Elixir master flats over healthy DR6 science
+# pixels while still catching narrow (<5 px) dead columns and pixels.
+FLAT_BAD_LOW = 0.80
+FLAT_BAD_HIGH = 1.25
+FLAT_LOCAL_SIZE = 15
+FLAT_SENTINEL_FLOOR = 1e-3
+FLAT_SENTINEL_BOX = 5
+_FLAT_BAD_CACHE_VERSION = 1
+
 _CCD_SUFFIX_RE = re.compile(r"-(\d+)$")
+_FLAT_RUN_RE = re.compile(r"(?:^|\.)(\d{2}[AB]M\d{2})\.", re.IGNORECASE)
+_FLAT_VER_RE = re.compile(r"\.(\d+)\.fits(?:\.fz)?$", re.IGNORECASE)
 
 
 def parse_ccd_index(file_number_string: str) -> int:
@@ -127,62 +151,252 @@ def load_weightmask_config(
     return resolve_config(overrides)
 
 
-def resolve_flat_hdu(
+def parse_flat_run_id(flat_name: str) -> str | None:
+    """Extract the CADC MegaCam run token (e.g. ``'18Bm01'``) from ``FLAT``.
+
+    Matches Elixir header values like ``'flat.R.MP9602.18BM01.fits'`` and
+    CADC filenames like ``'18Bm01.flat.r3.40.03.fits.fz'``.
+    """
+    match = _FLAT_RUN_RE.search(str(flat_name))
+    if match is None:
+        return None
+    tok = match.group(1)
+    return f"{tok[:3].upper()}m{tok[4:]}"
+
+
+def resolve_flat_path(
     flat_dir: str | Path,
     sci_header: fits.Header,
-    ccd_index: int,
-    flat_cfg: dict,
-) -> tuple[np.ndarray, np.ndarray, Path]:
-    """Load the matching flatfield HDU and compute its cached bad-pixel mask.
+) -> Path:
+    """Resolve the master flatfield MEF file for ``sci_header['FLAT']``.
 
-    Parameters
-    ----------
-    flat_dir : str or pathlib.Path
-        Directory holding master flat MEF files named by the header ``FLAT``
-        keyword (with or without a ``.fz`` suffix).
-    sci_header : astropy.io.fits.Header
-        Science CCD header carrying the ``FLAT`` keyword.
-    ccd_index : int
-        Zero-based CCD index (HDU index ``ccd_index + 1`` in the flat MEF).
-    flat_cfg : dict
-        Resolved ``flat_masking`` configuration section.
-
-    Returns
-    -------
-    flat_data : numpy.ndarray
-        Two-dimensional float32 flatfield array for this CCD.
-    flat_bad_mask : numpy.ndarray
-        Boolean bad-pixel/bad-column mask derived from the flatfield.
-    flat_path : pathlib.Path
-        Resolved path to the flatfield MEF file.
-
-    Raises
-    ------
-    KeyError
-        If ``FLAT`` is absent from ``sci_header``.
-    FileNotFoundError
-        If the referenced flatfield file does not exist in ``flat_dir``.
-    ValueError
-        If the flat MEF does not contain HDU ``ccd_index + 1``.
-
+    Checks an exact filename match (with or without ``.fz``) first, then falls
+    back to matching CADC MegaCam run flats ``<run>.flat.r*.fits[.fz]``,
+    preferring compressed ``.fits.fz`` and the highest version suffix.
     """
     flat_name = sci_header.get("FLAT")
-    if not flat_name:
+    flat_str = str(flat_name).strip() if flat_name is not None else ""
+    if not flat_str:
         raise KeyError(
             "FLAT_DIR was specified, but the science header has no "
             "'FLAT' keyword."
         )
     flat_root = Path(flat_dir)
-    candidates = [flat_root / str(flat_name)]
-    if not str(flat_name).endswith(".fz"):
-        candidates.append(flat_root / f"{flat_name}.fz")
-    flat_path = next((p for p in candidates if p.is_file()), None)
-    if flat_path is None:
-        raise FileNotFoundError(
-            f"Master flat '{flat_name}' not found in {flat_root}"
-        )
+    candidates = [flat_root / flat_str]
+    if not flat_str.endswith(".fz"):
+        candidates.append(flat_root / f"{flat_str}.fz")
+    for path in candidates:
+        if path.is_file():
+            return path
 
+    run_id = parse_flat_run_id(flat_str)
+    if run_id is not None and flat_root.is_dir():
+        matches = [
+            p
+            for p in flat_root.glob(f"{run_id}.flat.r*.fits*")
+            if p.is_file()
+            and not p.name.startswith(".")
+            and (p.name.endswith(".fits.fz") or p.name.endswith(".fits"))
+        ]
+        if matches:
+
+            def _sort_key(path: Path) -> tuple[int, int, str]:
+                ver_m = _FLAT_VER_RE.search(path.name)
+                ver = int(ver_m.group(1)) if ver_m else -1
+                return (1 if path.name.endswith(".fz") else 0, ver, path.name)
+
+            return max(matches, key=_sort_key)
+
+    raise FileNotFoundError(
+        f"Master flat '{flat_str}' not found in {flat_root}"
+    )
+
+
+def compute_flat_bad_mask(
+    flat_data: np.ndarray,
+    sci_header: fits.Header,
+    *,
+    low_thresh: float = FLAT_BAD_LOW,
+    high_thresh: float = FLAT_BAD_HIGH,
+    size: int = FLAT_LOCAL_SIZE,
+    sentinel_floor: float = FLAT_SENTINEL_FLOOR,
+    sentinel_box: int = FLAT_SENTINEL_BOX,
+) -> np.ndarray:
+    """Compute a clean local-median-ratio bad-pixel mask from one flat HDU.
+
+    Restricts detection to the illuminated ``DATASEC`` rectangle, levels the
+    two MegaCam amplifiers before local filtering, replaces invalid/sentinel
+    pixels with the CCD median when evaluating the ``size x size`` local median
+    so wide dead blocks do not trigger false flags on healthy neighbors, and
+    excludes ``sentinel_box x sentinel_box`` or larger blocks of
+    ``flat <= sentinel_floor`` (pre-2018B Elixir static-mask sentinels over
+    healthy DR6 science pixels).
+    """
+    flat_arr = np.ascontiguousarray(flat_data, dtype=np.float32)
+    shape = flat_arr.shape
+    non_illum = detect_non_illuminated(shape, sci_header)
+    datasec = ~non_illum
+    ys, xs = np.nonzero(datasec)
+    if ys.size == 0:
+        return np.zeros(shape, dtype=bool)
+    r0, r1 = int(ys.min()), int(ys.max()) + 1
+    c0, c1 = int(xs.min()), int(xs.max()) + 1
+
+    raw_invalid = (~np.isfinite(flat_arr)) | (flat_arr <= sentinel_floor)
+    sections = amplifier_sections(sci_header, shape)
+    if sections is not None:
+        with contextlib.redirect_stdout(io.StringIO()):
+            flat_lvl = level_amplifiers(
+                flat_arr, sections, bad_mask=raw_invalid
+            )
+    else:
+        flat_lvl = flat_arr
+
+    raw_sub = flat_arr[r0:r1, c0:c1]
+    sub = flat_lvl[r0:r1, c0:c1]
+    finite_sentinel = np.isfinite(raw_sub) & (raw_sub <= sentinel_floor)
+    if sentinel_box > 1 and np.any(finite_sentinel):
+        sentinel_blocks = binary_opening(
+            finite_sentinel,
+            structure=np.ones((sentinel_box, sentinel_box), dtype=bool),
+        )
+    else:
+        sentinel_blocks = np.zeros(sub.shape, dtype=bool)
+
+    sub_inv = raw_invalid[r0:r1, c0:c1] | (~np.isfinite(sub))
+    valid_vals = sub[~sub_inv]
+    out = np.zeros(shape, dtype=bool)
+    if valid_vals.size == 0:
+        out[r0:r1, c0:c1] = sub_inv & ~sentinel_blocks
+        return out
+    ccd_med = float(np.median(valid_vals[::7]))
+    if not (np.isfinite(ccd_med) and ccd_med > 0):
+        out[r0:r1, c0:c1] = sub_inv & ~sentinel_blocks
+        return out
+
+    clean = np.where(sub_inv, np.asarray(ccd_med, dtype=np.float32), sub)
+    sub_bad = sub_inv & ~sentinel_blocks
+
+    # Fast exact bracketed local-median ratio: only pixels whose value or local
+    # neighborhood can cross (low_thresh, high_thresh) evaluate the exact
+    # median.
+    lower, upper = 0.85 * ccd_med, 1.15 * ccd_med
+    split = (size * size // 2 + 0.5) / (size * size)
+    low_frac = uniform_filter((clean <= lower).astype(np.float32), size)
+    high_frac = uniform_filter((clean < upper).astype(np.float32), size)
+    bracketed = (low_frac < split) & (high_frac > split)
+    margin = 1e-4
+    clear = (
+        bracketed
+        & (sub > low_thresh * upper * (1.0 + margin))
+        & (sub < high_thresh * lower * (1.0 - margin))
+    )
+    cand = (~clear) & (~sub_inv)
+    pixels = np.nonzero(cand)
+    if pixels[0].size > 0:
+        meds = _median_at(clean, pixels, size)
+        meds = np.where(meds > 0, meds, ccd_med)
+        ratio = sub[pixels] / meds
+        bad_sel = (ratio <= low_thresh) | (ratio >= high_thresh)
+        sub_bad[pixels[0][bad_sel], pixels[1][bad_sel]] = True
+
+    out[r0:r1, c0:c1] = sub_bad
+    return out
+
+
+def _flat_bad_cache_path(
+    flat_path: Path,
+    hdu_index: int,
+    shape: tuple[int, int],
+    sci_header: fits.Header,
+    *,
+    low_thresh: float = FLAT_BAD_LOW,
+    high_thresh: float = FLAT_BAD_HIGH,
+    size: int = FLAT_LOCAL_SIZE,
+    sentinel_floor: float = FLAT_SENTINEL_FLOOR,
+    sentinel_box: int = FLAT_SENTINEL_BOX,
+) -> Path | None:
+    """Return the packed-mask cache file path for one flat HDU, or None."""
+    try:
+        real_path = os.path.realpath(flat_path)
+        stat = os.stat(real_path)
+    except OSError:
+        return None
+    hdr_keys = (
+        "DATASEC",
+        "CCDSIZE",
+        "DETSECA",
+        "DETSECB",
+        "DATASECA",
+        "DATASECB",
+        "AMPSECA",
+        "AMPSECB",
+        "DSECA",
+        "DSECB",
+    )
+    hdr_sig = {k: str(sci_header.get(k, "")) for k in hdr_keys}
+    payload = json.dumps(
+        {
+            "v": _FLAT_BAD_CACHE_VERSION,
+            "path": real_path,
+            "size": stat.st_size,
+            "mtime_ns": stat.st_mtime_ns,
+            "hdu": int(hdu_index),
+            "shape": [int(shape[0]), int(shape[1])],
+            "hdr": hdr_sig,
+            "low": low_thresh,
+            "high": high_thresh,
+            "win": size,
+            "floor": sentinel_floor,
+            "sbox": sentinel_box,
+        },
+        sort_keys=True,
+    )
+    digest = hashlib.sha256(payload.encode()).hexdigest()[:32]
+    return flat_path.parent / ".flat_bad_cache" / f"flatbad_{digest}.npz"
+
+
+def resolve_flat_bad_mask(
+    flat_dir: str | Path,
+    sci_header: fits.Header,
+    ccd_index: int,
+    *,
+    shape: tuple[int, int] | None = None,
+    w_log=None,
+) -> tuple[np.ndarray, Path]:
+    """Return the cached clean bad-pixel mask for one master-flat HDU.
+
+    When ``shape`` is supplied and a matching cache entry exists under
+    ``<flat_dir>/.flat_bad_cache/``, the packed boolean mask is loaded directly
+    without opening or decompressing the master-flat MEF file.
+    """
+    flat_path = resolve_flat_path(flat_dir, sci_header)
     hdu_index = ccd_index + 1
+
+    cache_path = (
+        _flat_bad_cache_path(flat_path, hdu_index, shape, sci_header)
+        if shape is not None
+        else None
+    )
+    if cache_path is not None and cache_path.is_file():
+        try:
+            with np.load(cache_path, allow_pickle=False) as cached:
+                cached_shape = tuple(int(v) for v in cached["shape"])
+                if cached_shape == shape:
+                    bits = np.unpackbits(
+                        cached["packed"], count=shape[0] * shape[1]
+                    )
+                    return bits.reshape(shape).astype(bool), flat_path
+        except (
+            OSError,
+            ValueError,
+            KeyError,
+            EOFError,
+            zipfile.BadZipFile,
+            zlib.error,
+        ):
+            pass
+
     with fits.open(flat_path) as hdul:
         if hdu_index >= len(hdul):
             raise ValueError(
@@ -193,13 +407,40 @@ def resolve_flat_hdu(
             hdul[hdu_index].data, dtype=np.float32
         )
 
-    flat_bad_mask = compute_flat_bad_mask_cached(
-        flat_data,
-        flat_cfg,
-        flat_path=str(flat_path),
-        hdu_index=hdu_index,
-    )
-    return flat_data, flat_bad_mask, flat_path
+    if shape is not None and flat_data.shape != shape:
+        raise ValueError(
+            f"Flat {flat_path} HDU {hdu_index} shape {flat_data.shape} "
+            f"does not match science shape {shape}."
+        )
+
+    flat_bad_mask = compute_flat_bad_mask(flat_data, sci_header)
+
+    if cache_path is None:
+        cache_path = _flat_bad_cache_path(
+            flat_path, hdu_index, flat_data.shape, sci_header
+        )
+    if cache_path is not None:
+        tmp_path = cache_path.with_name(
+            f".{cache_path.stem}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}.npz"
+        )
+        try:
+            cache_path.parent.mkdir(parents=True, exist_ok=True)
+            np.savez_compressed(
+                tmp_path,
+                packed=np.packbits(flat_bad_mask.ravel()),
+                shape=np.asarray(flat_bad_mask.shape, dtype=np.int32),
+            )
+            os.replace(tmp_path, cache_path)
+        except OSError as exc:
+            with contextlib.suppress(OSError):
+                tmp_path.unlink()
+            if w_log is not None:
+                w_log.warning(
+                    f"Could not cache flat bad-pixel mask at {cache_path}: "
+                    f"{exc}"
+                )
+
+    return flat_bad_mask, flat_path
 
 
 def build_survey_badpix_mask(
@@ -209,12 +450,12 @@ def build_survey_badpix_mask(
 ) -> np.ndarray | None:
     """Build a boolean defect mask from delivered survey flag/weight splits.
 
-    When running without master flatfields, CFIS delivered survey flags and
-    zero-weight pixels carry Elixir's static bad pixels, bad columns, and hot
-    pixels. Passing their union into ``weightmask`` as ``badpix_mask`` keeps
-    those defects while letting ``weightmask`` add histogram saturation,
-    bleed trails, and cosmic-ray masking on top. Compact islands of the
-    delivered cosmic-ray value ``SURVEY_CR_FLAG``, and the zero weight they
+    CFIS delivered survey flags and zero-weight pixels carry Elixir's static
+    bad pixels, bad columns, and hot pixels. Passing their union into
+    ``weightmask`` as ``badpix_mask`` preserves those defects beside
+    master-flat bad-pixel flags while letting ``weightmask`` add histogram
+    saturation, bleed trails, and cosmic-ray masking on top. Compact islands of
+    the delivered cosmic-ray value ``SURVEY_CR_FLAG``, and the zero weight they
     alone set, are left out: ``weightmask`` re-detects the cosmic rays among
     them without masking star cores.
 
@@ -300,7 +541,8 @@ class WeightMaskProcessor:
         ``badpix_mask``.
     flat_dir : str, optional
         Optional directory containing master flat MEF files matching header
-        ``FLAT``. When unset, ``weightmask`` assumes unit flat ``F = 1``.
+        ``FLAT``. Supplies flag-only bad pixels beside delivered flags;
+        weights stay unit-flat ``F = 1`` regardless of ``flat_dir``.
     output_suffix : sequence of str, optional
         Two-element sequence ``(weight_prefix, flag_prefix)``; defaults to
         ``("weight", "flag")``.
@@ -362,15 +604,17 @@ class WeightMaskProcessor:
             streak_masking=self._streak_masking,
         )
 
-        flat_data = None
         flat_bad_mask = None
-        flat_used = False
+        flat_path = None
         if self._flat_dir:
             ccd_index = parse_ccd_index(self._file_number_string)
-            flat_data, flat_bad_mask, _ = resolve_flat_hdu(
-                self._flat_dir, sci_header, ccd_index, config["flat_masking"]
+            flat_bad_mask, flat_path = resolve_flat_bad_mask(
+                self._flat_dir,
+                sci_header,
+                ccd_index,
+                shape=sci_data.shape,
+                w_log=self._w_log,
             )
-            flat_used = True
 
         badpix_mask = None
         if self._preserve_survey_mask:
@@ -380,12 +624,15 @@ class WeightMaskProcessor:
                 shape=sci_data.shape,
             )
 
+        # Master flats supply bad-pixel flags only; weights keep unit flat
+        # because raw master-flat amplifier steps degrade empirical noise
+        # tracking and amplifier-leveled flat weights do not improve scatter.
         stdout_buf = io.StringIO()
         with contextlib.redirect_stdout(stdout_buf):
             quality_mask, _ivar, weight_map, _conf, _sky, info = process_image(
                 sci_data,
                 dict(sci_header),
-                flat_data,
+                None,
                 config,
                 bad_mask=flat_bad_mask,
                 badpix_mask=badpix_mask,
@@ -420,9 +667,14 @@ class WeightMaskProcessor:
             "delivered survey mask preserved in BAD",
         )
         out_header["WM_FLAT"] = (
-            bool(flat_used),
-            "master flatfield supplied to weightmask",
+            bool(flat_bad_mask is not None),
+            "master flatfield bad pixels flagged in BAD",
         )
+        if flat_path is not None:
+            out_header["WM_FLTF"] = (
+                flat_path.resolve().name[:68],
+                "master flatfield used for BAD",
+            )
 
         os.makedirs(self._output_dir, exist_ok=True)
         weight_out_path = os.path.join(

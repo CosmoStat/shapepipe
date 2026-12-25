@@ -31,6 +31,7 @@ import asyncio
 import base64
 import concurrent.futures
 import contextlib
+import csv
 import fcntl
 import functools
 import hashlib
@@ -41,9 +42,10 @@ import ssl
 import subprocess
 import sys
 import time
+import uuid
 from pathlib import Path
 from typing import NamedTuple
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import quote, urljoin, urlsplit
 
 sys.path.insert(0, str(Path(__file__).resolve().parent))
 import run_config  # noqa: E402
@@ -51,6 +53,11 @@ import tile_universe  # noqa: E402
 
 VAULT = "https://ws-cadc.canfar.net/vault/files/cfis"
 LISTINGS = "https://cadc-west-01.canfar.net/vault/nodes/cfis"  # of its directories
+CADC_RAVEN = "https://cadc-west-01.canfar.net/raven/files/cadc:CFHT"
+CADC_TAP = "https://ws.cadc-ccda.hia-iha.nrc-cnrc.gc.ca/argus/sync"
+MIN_FLAT_BYTES = 350_000_000  # valid Rice-compressed 40-CCD CFHT r3 master flats are 420-520 MB
+_FLAT_RUN_RE = re.compile(r"(?:^|\.)(\d{2})([AB])M(\d{2})\.", re.IGNORECASE)
+_CADC_FLAT_OBS_RE = re.compile(r"^(\d{2}[AB]m\d{2})\.flat\.r3\.40\.(\d+)$")
 # The files of tile XXX.YYY in each band, the image first: vault path, with the
 # tile's two numbers as x and y. The HSC images (g, z) hold their own variance;
 # the others come with a weight. In the archive z2 is called z.
@@ -238,6 +245,184 @@ def tile_exposures(tiles, inputs):
                    for e in exposure_ids(image)})
 
 
+def exposure_flat(exp_fits):
+    """Return the ``FLAT`` string card from an exposure MEF's first image HDU, or None."""
+    with open(exp_fits, "rb") as f:
+        seen_empty_primary = False
+        empty = False
+        while True:
+            block = f.read(2880)
+            if len(block) != 2880:
+                return None
+            for i in range(0, 2880, 80):
+                card = block[i:i + 80].decode("ascii", errors="ignore")
+                if card.startswith("FLAT    ="):
+                    raw = card[10:].strip()
+                    if raw.startswith("'"):
+                        end = raw.find("'", 1)
+                        if end != -1:
+                            return raw[1:end].strip() or None
+                elif not seen_empty_primary and card.startswith("NAXIS   ="):
+                    with contextlib.suppress(ValueError):
+                        empty = int(card[10:30].split("/", 1)[0]) == 0
+                elif card[:8] == "END     ":
+                    if empty and not seen_empty_primary:
+                        seen_empty_primary = True
+                        empty = False
+                        break
+                    return None
+
+
+def parse_flat_run(flat_name):
+    """Extract CADC MegaCam run id (e.g. ``'18Bm01'``) from a ``FLAT`` header or filename."""
+    m = _FLAT_RUN_RE.search(str(flat_name))
+    if m is None:
+        return None
+    return f"{m.group(1)}{m.group(2).upper()}m{m.group(3)}"
+
+
+def _run_ordinal(run_id):
+    """Monotonic run-month ordinal (~6 lunar runs per semester) for chronological fallback."""
+    yy = int(run_id[:2])
+    sem = 0 if run_id[2].upper() == "A" else 1
+    mm = int(run_id[4:6])
+    return yy * 12 + sem * 6 + mm
+
+
+def local_flat_exists(flats_dir, flat_name):
+    """Whether ``flats_dir`` already holds a valid master flat matching ``flat_name``."""
+    flats_root = Path(flats_dir)
+    if not flats_root.is_dir():
+        return False
+    flat_str = str(flat_name).strip()
+    if (flats_root / flat_str).is_file() or (flats_root / f"{flat_str}.fz").is_file():
+        return True
+    run_id = parse_flat_run(flat_str)
+    if run_id is None:
+        return False
+    return any(
+        p.is_file() and not p.name.startswith(".")
+        and (p.name.endswith(".fits.fz") or p.name.endswith(".fits"))
+        for p in flats_root.glob(f"{run_id}.flat.r*.fits*")
+    )
+
+
+@functools.lru_cache
+def cadc_r3_flats(attempts=5):
+    """Query CADC TAP for valid compressed CFHT r3 master flats: {run_id: (name, url, md5)}."""
+    query = (
+        "SELECT o.observationID,a.uri,a.contentLength,a.contentChecksum "
+        "FROM caom2.Observation AS o "
+        "JOIN caom2.Plane AS p ON o.obsID=p.obsID "
+        "JOIN caom2.Artifact AS a ON p.planeID=a.planeID "
+        "WHERE o.collection='CFHT' "
+        "AND o.observationID LIKE '%.flat.r3.40.%' "
+        "AND a.uri LIKE '%.fits.fz'"
+    )
+    url = f"{CADC_TAP}?REQUEST=doQuery&LANG=ADQL&FORMAT=csv&QUERY={quote(query)}"
+    for attempt in range(1, attempts + 1):
+        res = subprocess.run(
+            ["curl", "-fsSL", "--connect-timeout", "30", "--speed-limit", "1000",
+             "--speed-time", "120", url],
+            capture_output=True, text=True)
+        if res.returncode == 0 and res.stdout.strip():
+            best = {}
+            for row in csv.DictReader(io.StringIO(res.stdout)):
+                m = _CADC_FLAT_OBS_RE.match((row.get("observationID") or "").strip())
+                if m is None:
+                    continue
+                try:
+                    length = int(row.get("contentLength") or 0)
+                except ValueError:
+                    continue
+                if length < MIN_FLAT_BYTES:
+                    continue
+                uri = (row.get("uri") or "").strip()
+                if not uri.endswith(".fits.fz"):
+                    continue
+                fname = uri.rsplit("/", 1)[-1]
+                run_id, ver = m.group(1), int(m.group(2))
+                cksum = (row.get("contentChecksum") or "").strip()
+                md5 = cksum.removeprefix("md5:") if cksum.startswith("md5:") else None
+                if run_id not in best or ver > best[run_id][0]:
+                    best[run_id] = (ver, fname, f"{CADC_RAVEN}/{fname}", md5)
+            if best:
+                return {k: v[1:] for k, v in best.items()}
+        print(f"[retry {attempt}] CADC TAP flat catalog: {res.stderr.strip()}", flush=True)
+        time.sleep(3 * attempt)
+    sys.exit("sp stage: CADC TAP did not list CFHT r3 master flats; run it again.")
+
+
+def stage_flats(exposures, inputs, cert=CERT, connections=CONNECTIONS):
+    """Fetch any CFHT master flats referenced by ``exposures`` into ``inputs['flats']``.
+
+    Shared across campaigns; skips any flat already on disk without contacting CADC.
+    When an exposure's exact run flat is absent or truncated in CADC (such as 19Am05),
+    fetches the chronologically nearest valid run flat and links ``<FLAT>.fz`` to it.
+    """
+    flats_dir = inputs.get("flats")
+    if not flats_dir or not exposures:
+        return {}
+    flats_root = Path(flats_dir)
+    needed_set = set()
+    refused = {}
+    for e in sorted(exposures):
+        exp_p = Path(inputs["exposures"]) / f"{e}p.fits.fz"
+        if not exp_p.is_file():
+            continue
+        flat_name = exposure_flat(exp_p)
+        if not flat_name:
+            refused[exp_p] = "missing FLAT keyword in exposure header"
+            continue
+        if not local_flat_exists(flats_root, flat_name):
+            needed_set.add(flat_name)
+    needed = sorted(needed_set)
+    if not needed:
+        return refused
+
+    catalog = cadc_r3_flats()
+    to_fetch, md5s, aliases = {}, {}, []
+    for flat_name in needed:
+        run_id = parse_flat_run(flat_name)
+        if run_id is None or not catalog:
+            refused[flats_root / flat_name] = "no matching CFHT r3 master flat in CADC"
+            continue
+        if run_id in catalog:
+            fname, url, md5 = catalog[run_id]
+        else:
+            target_ord = _run_ordinal(run_id)
+            nearest = min(
+                catalog,
+                key=lambda r: (abs(_run_ordinal(r) - target_ord), -_run_ordinal(r)),
+            )
+            fname, url, md5 = catalog[nearest]
+            alias_name = flat_name if flat_name.endswith(".fz") else f"{flat_name}.fz"
+            aliases.append((flats_root / alias_name, fname))
+            print(
+                f"[flat fallback] {run_id} has no valid .fits.fz in CADC; "
+                f"using nearest run flat {fname} as {alias_name}",
+                flush=True,
+            )
+        dest = flats_root / fname
+        to_fetch[dest] = url
+        if md5:
+            md5s[dest] = md5
+
+    refused.update(fetch(to_fetch, cert, connections, md5s))
+    for alias, target_name in aliases:
+        target = flats_root / target_name
+        if target.is_file() and not alias.is_file():
+            flats_root.mkdir(parents=True, exist_ok=True)
+            tmp_link = flats_root / f".{alias.name}.tmp.{os.getpid()}.{uuid.uuid4().hex[:8]}"
+            try:
+                tmp_link.symlink_to(target_name)
+                os.replace(tmp_link, alias)
+            except OSError:
+                with contextlib.suppress(OSError):
+                    tmp_link.unlink()
+    return refused
+
+
 def _md5(path):
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "md5").hexdigest()
@@ -397,7 +582,7 @@ async def _fetch_round(files, cert, connections, md5s, refused):
     finishing = concurrent.futures.ThreadPoolExecutor(4)
     public = ssl.create_default_context()
     vault = ssl.create_default_context()
-    if urlsplit(VAULT).scheme == "https":
+    if any(u.startswith("https://") and u.startswith((VAULT, CADC_RAVEN)) for u in files.values()):
         vault.load_cert_chain(cert)
     downloads = [_Download(dest, url, md5s.get(dest)) for dest, url in files.items()]
     # Pieces wanted, those of the first files first.
@@ -414,7 +599,7 @@ async def _fetch_round(files, cert, connections, md5s, refused):
             return
         if d.size is None or d.at[k] < d.end(k):
             reader, writer, link, size, md5 = await _open(
-                d.link, vault if d.url.startswith(VAULT) else public, d.at[k], d.end(k))
+                d.link, vault if d.url.startswith((VAULT, CADC_RAVEN)) else public, d.at[k], d.end(k))
             d.link, d.answer = link, None
             try:
                 if d.size is None:
@@ -682,6 +867,8 @@ def stage(bands, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
                          in zip(exp_paths(e, inputs), EXP_FILES))
     link(files)
     refused = fetch(files, cert, connections, {f.dest: f.md5 for f in shared})
+    staged_exps = sorted({e for es in exposures.values() for e in es})
+    refused.update(stage_flats(staged_exps, inputs, cert, connections))
     if refused:
         print("sp stage: these files did not come: "
               + ", ".join(sorted(p.name for p in refused))

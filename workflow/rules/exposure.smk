@@ -52,6 +52,10 @@ rule exp_split:
 # @sc [decision:masking.pixel_mask_source]
 if EXPOSURE_MASKING == "weightmask":
 
+    def _exp_weightmask_env():
+        flats = INPUTS.get("flats") or ""
+        return {"SP_INPUT_FLATS": flats} if flats else {}
+
     rule exp_weightmask:
         input:
             rules.exp_split.output.manifest
@@ -60,7 +64,7 @@ if EXPOSURE_MASKING == "weightmask":
         log:
             f"{EXP_DIR}/logs/exp_weightmask.json"
         params:
-            pre = lambda wc: unit_pre("exp_weightmask", wc.exp),
+            pre = lambda wc: unit_pre("exp_weightmask", wc.exp, env=_exp_weightmask_env()),
         priority: 36
         # CPU-bound: one process per thread, 625 CPU-s per exposure, 4.8 GB
         # with four.

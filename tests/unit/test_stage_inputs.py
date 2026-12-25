@@ -596,3 +596,212 @@ def test_each_tile_is_staged_in_its_bands(tmp_path, archive):
     stage_cadc.stage({"254.289": "u,r", "255.289": "r"}, inputs)
     assert (tmp_path / "tiles/CFIS.254.289.u.fits").is_file()
     assert not (tmp_path / "tiles/CFIS.255.289.u.fits").exists()
+
+
+def _exp_mef_header(flat_name, primary_blocks=1):
+    """Minimal 2-HDU FITS bytes (empty primary of ``primary_blocks`` blocks + HDU 1)."""
+    n_pad_cards = max(0, (primary_blocks - 1) * 36)
+    hdu0_cards = [
+        "SIMPLE  =                    T",
+        "NAXIS   =                    0",
+        *[f"HISTORY padding card {i:04d}" for i in range(n_pad_cards)],
+        "END",
+    ]
+    hdu0 = "".join(c.ljust(80) for c in hdu0_cards)
+    hdu0 += " " * ((-len(hdu0)) % 2880)
+    hdu1_cards = [
+        "XTENSION= 'BINTABLE'",
+        "NAXIS   =                    2",
+        *([f"FLAT    = '{flat_name}' / Flat Image"] if flat_name else []),
+        "END",
+    ]
+    hdu1 = "".join(c.ljust(80) for c in hdu1_cards)
+    hdu1 += " " * ((-len(hdu1)) % 2880)
+    return (hdu0 + hdu1).encode()
+
+
+def test_exposure_flat_reads_multiblock_empty_primary_hdu(tmp_path):
+    """Real CFHT MegaCam exposures have ~10-block empty primary HDUs before HDU 1."""
+    p = tmp_path / "2079616p.fits.fz"
+    p.write_bytes(_exp_mef_header("flat.R.MP9602.17AM02.fits", primary_blocks=10))
+    assert stage_cadc.exposure_flat(p) == "flat.R.MP9602.17AM02.fits"
+
+    p_none = tmp_path / "no_flat.fits.fz"
+    p_none.write_bytes(_exp_mef_header(None, primary_blocks=4))
+    assert stage_cadc.exposure_flat(p_none) is None
+
+
+def test_cadc_r3_flats_parses_tap_csv_and_ordinal_crosses_semesters(monkeypatch):
+    """TAP parser drops truncated/uncompressed flats, keeps highest version, strips md5:,
+    and chronological fallback crosses semester boundaries without a 6-month jump."""
+    csv_text = (
+        "observationID,uri,contentLength,contentChecksum\n"
+        "18Am06.flat.r3.40.01,cadc:CFHT/18Am06.flat.r3.40.01.fits.fz,431000000,md5:aaaa\n"
+        "18Am06.flat.r3.40.03,cadc:CFHT/18Am06.flat.r3.40.03.fits.fz,431000000,md5:bbbb\n"
+        "18Am06.flat.r3.40.04,cadc:CFHT/18Am06.flat.r3.40.04.fits.fz,1000000,md5:cccc\n"
+        "19Am05.flat.r3.40.01,cadc:CFHT/19Am05.flat.r3.40.01.fits,747000000,md5:dddd\n"
+        "18Bm01.flat.r3.40.02,cadc:CFHT/18Bm01.flat.r3.40.02.fits.fz,432000000,md5:eeee\n"
+    )
+    stage_cadc.cadc_r3_flats.cache_clear()
+    monkeypatch.setattr(
+        stage_cadc.subprocess,
+        "run",
+        lambda *a, **kw: stage_cadc.subprocess.CompletedProcess(a[0], 0, csv_text, ""),
+    )
+    try:
+        cat = stage_cadc.cadc_r3_flats()
+    finally:
+        stage_cadc.cadc_r3_flats.cache_clear()
+    assert set(cat) == {"18Am06", "18Bm01"}
+    assert cat["18Am06"] == (
+        "18Am06.flat.r3.40.03.fits.fz",
+        f"{stage_cadc.CADC_RAVEN}/18Am06.flat.r3.40.03.fits.fz",
+        "bbbb",
+    )
+    assert cat["18Bm01"][2] == "eeee"
+    # 18Am06 -> 18Bm01 is 1 run apart, closer than 18Am01 (5 runs apart).
+    assert abs(stage_cadc._run_ordinal("18Bm01") - stage_cadc._run_ordinal("18Am06")) == 1
+    assert abs(stage_cadc._run_ordinal("18Am06") - stage_cadc._run_ordinal("18Am01")) == 5
+
+
+def test_stage_fetches_cadc_master_flats_with_fallback_and_skips_cached(
+    tmp_path, archive, monkeypatch
+):
+    """Master flats referenced by staged exposures are fetched from CADC with MD5,
+    missing/truncated runs fall back via symlink to the nearest valid run (repairing
+    any broken symlink), and already-staged flats make zero TAP or HTTP calls."""
+    _serve_tile(archive, "254.289", ("r",), exposure="2296238")
+    _serve_tile(archive, "255.289", ("r",), exposure="2424137")
+    archive.files["/pitcairn/2296238p.fits.fz"] = _exp_mef_header(
+        "flat.R.MP9602.18BM01.fits", primary_blocks=10
+    )
+    archive.files["/pitcairn/2424137p.fits.fz"] = _exp_mef_header(
+        "flat.R.MP9602.19AM05.fits", primary_blocks=10
+    )
+
+    flat_18 = b"FLAT18BM01" * 600
+    flat_19 = b"FLAT19AM06" * 600
+    archive.files["/raven/18Bm01.flat.r3.40.03.fits.fz"] = flat_18
+    archive.files["/raven/19Am06.flat.r3.40.01.fits.fz"] = flat_19
+    monkeypatch.setattr(stage_cadc, "CADC_RAVEN", f"{stage_cadc.VAULT}/raven")
+
+    # Pre-seed a broken symlink for the fallback alias; stage_flats must repair it
+    flats_dir = tmp_path / "flats"
+    flats_dir.mkdir()
+    (flats_dir / "flat.R.MP9602.19AM05.fits.fz").symlink_to("dangling.fits.fz")
+
+    tap_calls = []
+
+    def _fake_catalog():
+        tap_calls.append(1)
+        return {
+            "18Bm01": (
+                "18Bm01.flat.r3.40.03.fits.fz",
+                f"{stage_cadc.CADC_RAVEN}/18Bm01.flat.r3.40.03.fits.fz",
+                hashlib.md5(flat_18).hexdigest(),
+            ),
+            "19Am03": (
+                "19Am03.flat.r3.40.01.fits.fz",
+                f"{stage_cadc.CADC_RAVEN}/19Am03.flat.r3.40.01.fits.fz",
+                "0" * 32,
+            ),
+            "19Am06": (
+                "19Am06.flat.r3.40.01.fits.fz",
+                f"{stage_cadc.CADC_RAVEN}/19Am06.flat.r3.40.01.fits.fz",
+                hashlib.md5(flat_19).hexdigest(),
+            ),
+        }
+
+    monkeypatch.setattr(stage_cadc, "cadc_r3_flats", _fake_catalog)
+
+    inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "flats")}
+    stage_cadc.stage({"254.289": "r", "255.289": "r"}, inputs)
+
+    assert (flats_dir / "18Bm01.flat.r3.40.03.fits.fz").read_bytes() == flat_18
+    assert (flats_dir / "19Am06.flat.r3.40.01.fits.fz").read_bytes() == flat_19
+    alias = flats_dir / "flat.R.MP9602.19AM05.fits.fz"
+    assert alias.is_symlink() and str(alias.readlink()) == "19Am06.flat.r3.40.01.fits.fz"
+    assert len(tap_calls) == 1
+
+    # Second run sees both flats on disk and makes zero TAP or HTTP calls
+    archive.asked.clear()
+    stage_cadc.stage({"254.289": "r", "255.289": "r"}, inputs)
+    assert len(tap_calls) == 1
+    assert not archive.asked
+
+
+def test_stage_flats_refuses_missing_flat_header_and_corrupt_flat(
+    tmp_path, archive, monkeypatch
+):
+    """Missing FLAT keywords and MD5-corrupt flats are refused while healthy flats land."""
+    exps_dir = tmp_path / "exposures"
+    exps_dir.mkdir()
+    (exps_dir / "2296238p.fits.fz").write_bytes(
+        _exp_mef_header("flat.R.MP9602.18BM01.fits", primary_blocks=3)
+    )
+    (exps_dir / "2602738p.fits.fz").write_bytes(
+        _exp_mef_header("flat.R.MP9602.21AM03.fits", primary_blocks=3)
+    )
+    (exps_dir / "9999999p.fits.fz").write_bytes(_exp_mef_header(None, primary_blocks=2))
+
+    good = b"GOODFLAT" * 800
+    bad = b"BADFLAT!" * 800
+    archive.files["/raven/18Bm01.flat.r3.40.03.fits.fz"] = good
+    archive.files["/raven/21Am03.flat.r3.40.01.fits.fz"] = bad
+    archive.sent["/raven/21Am03.flat.r3.40.01.fits.fz"] = b"?" * len(bad)
+    monkeypatch.setattr(stage_cadc, "CADC_RAVEN", f"{stage_cadc.VAULT}/raven")
+    monkeypatch.setattr(
+        stage_cadc,
+        "cadc_r3_flats",
+        lambda: {
+            "18Bm01": (
+                "18Bm01.flat.r3.40.03.fits.fz",
+                f"{stage_cadc.CADC_RAVEN}/18Bm01.flat.r3.40.03.fits.fz",
+                hashlib.md5(good).hexdigest(),
+            ),
+            "21Am03": (
+                "21Am03.flat.r3.40.01.fits.fz",
+                f"{stage_cadc.CADC_RAVEN}/21Am03.flat.r3.40.01.fits.fz",
+                hashlib.md5(bad).hexdigest(),
+            ),
+        },
+    )
+    inputs = {"exposures": str(exps_dir), "flats": str(tmp_path / "flats")}
+    refused = stage_cadc.stage_flats(["2296238", "2602738", "9999999"], inputs, "cert")
+    assert set(refused) == {
+        exps_dir / "9999999p.fits.fz",
+        tmp_path / "flats" / "21Am03.flat.r3.40.01.fits.fz",
+    }
+    assert (tmp_path / "flats" / "18Bm01.flat.r3.40.03.fits.fz").read_bytes() == good
+    assert not (tmp_path / "flats" / "21Am03.flat.r3.40.01.fits.fz").exists()
+
+
+def test_cmd_stage_omits_flats_when_exposure_masking_is_survey(tmp_path, monkeypatch):
+    """sp stage strips inputs['flats'] under exposure_masking=survey and keeps it under weightmask."""
+    import types
+    import shards
+
+    seen_inputs = []
+    monkeypatch.setattr(shards.stage_cadc, "bands_of", lambda tiles, cfg: {"254.289": "r"})
+    monkeypatch.setattr(
+        shards.stage_cadc,
+        "stage",
+        lambda tiles, inputs, **kw: seen_inputs.append(dict(inputs)),
+    )
+    monkeypatch.setattr(shards, "fetch_shared", lambda c: None)
+
+    for mode in ("survey", "weightmask"):
+        sub = tmp_path / mode
+        sub.mkdir()
+        cfg = _data_config(sub, exposure_masking=mode)
+        c = types.SimpleNamespace(
+            cfg=cfg,
+            shards={"0": ["254.289"]},
+            bands={"254.289": "r"},
+            root=sub,
+        )
+        a = types.SimpleNamespace(one_shard=False, connections=2)
+        shards.cmd_stage(c, a)
+
+    assert "flats" not in seen_inputs[0]
+    assert "flats" in seen_inputs[1]

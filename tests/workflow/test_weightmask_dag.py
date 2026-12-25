@@ -46,7 +46,7 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
 
 
 def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
-    """exposure_masking=weightmask masks and weights image_sims like data."""
+    """exposure_masking=weightmask masks and weights image_sims without master flats."""
     sims = Campaign(tmp_path / "sims-weightmask", "image_sims", "fitted")
     sims.config["exposure_masking"] = "weightmask"
     sims.write_config()
@@ -54,6 +54,8 @@ def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
         assert "exp_weightmask" in dag.rule_names
         assert any("SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" in shell
                    for shell, _ in dag.commands().values())
+        for job in dag.jobs_for("exp_weightmask"):
+            assert "SP_INPUT_FLATS" not in job.params.pre
 
 
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
@@ -74,11 +76,16 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
                 for p in job.input
             )
             assert (
+                f"export SP_INPUT_FLATS='{campaign.root}/inputs/flats'"
+                in job.params.pre.splitlines()
+            )
+            assert (
                 'shapepipe_run -c "$SP_CONFIG/config_exp_Wm.ini"'
                 in job.shellcmd
             )
 
         for job in dag.jobs_for("exp_psf"):
+            assert "SP_INPUT_FLATS" not in job.params.pre
             exp = job.wildcards.exp
             assert any(
                 f"/exp/{exp[:2]}/{exp}/manifests/exp_weightmask.json" in str(p)
@@ -100,6 +107,16 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
                 f"'{job.params.exp_dir}/output/run_sp_exp_Wm/weightmask_runner/output'"
                 in job.shellcmd
             )
+
+
+def test_weightmask_flats_opt_out_on_data_omits_env(tmp_path, resolve_dag):
+    """Explicit inputs.flats='' on data omits SP_INPUT_FLATS from exp_weightmask."""
+    campaign = Campaign(tmp_path / "no-flats", "data", "fitted")
+    campaign.config["inputs"]["flats"] = ""
+    campaign.write_config()
+    with resolve_dag(campaign) as dag:
+        for job in dag.jobs_for("exp_weightmask"):
+            assert "SP_INPUT_FLATS" not in job.params.pre
 
 
 def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):

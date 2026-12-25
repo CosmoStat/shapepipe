@@ -97,7 +97,9 @@ def test_a_nested_key_that_config_yaml_only_mentions_stops_the_run(key, value):
 def test_a_key_without_a_value_is_unset():
     config = run_config.load(CONFIG_YAML, {"run": "r", "machine": "candide"})
     assert "psf_dict" not in config and "container" not in config
-    assert set(config["inputs"]) == {"tiles", "exposures", "aux", "masks"}
+    assert set(config["inputs"]) == {"tiles", "exposures", "flats", "aux", "masks"}
+    sim = run_config.load(CONFIG_YAML, {"run": "r", "machine": "candide", "input_type": "image_sims"})
+    assert "flats" not in sim["inputs"]
 
 
 def test_every_key_the_workflow_reads_is_one_a_run_may_set():

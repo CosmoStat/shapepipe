@@ -485,7 +485,10 @@ def main():
               "node": socket.gethostname().split(".")[0],
               "job": os.environ["SLURM_JOB_ID"], "machine": machine,
               "image": image, "image_revision": container.image_revision(image)}
-    binds = [str(local), *filter(os.path.isdir, (cfg["inputs"]["tiles"], cfg["inputs"]["exposures"]))]
+    binds = [str(local), *filter(
+        lambda d: d and os.path.isdir(d),
+        (cfg["inputs"]["tiles"], cfg["inputs"]["exposures"], cfg["inputs"].get("flats")),
+    )]
     args = container.apptainer_args(cfg, code / "src") + [a for d in binds for a in ("--bind", d)]
     snakemake = ["snakemake", "--snakefile", str(code / "workflow" / "Snakefile"),
                  "--directory", str(local / "state"), "--cores", str(cores),
