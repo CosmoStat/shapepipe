@@ -41,7 +41,7 @@ The first `sp` call installs Snakemake in `~/.cache/shapepipe` and pulls the con
 image built by CI from `Dockerfile` and `uv.lock`. `sp stream` splits the tile list into
 shards, the tiles of one HEALPix pixel (order 5: 13 in the median, 17 at most), fetches each
 shard's images and shared inputs (masks, Gaia catalogues, dust map, photo-z weights) with
-checksum verification, keeps Slurm jobs waiting that each take the next ready shard, and
+checksum verification, keeps Slurm jobs waiting that take one ready shard after another, and
 deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
 
 - **Resumable:** state is what is on disk and in the queue; re-run `sp stream` after any stop.

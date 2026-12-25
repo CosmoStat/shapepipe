@@ -27,7 +27,8 @@ runs the campaign without holding all images at once: see `Stream`.
 **A job is not a shard's.** It takes the first shard that is ready when it starts, by
 renaming its file in `queue`, which only one job can do, and ends at once if there is
 none. So jobs for several kinds of node wait in the queue side by side, and a shard goes
-where a node comes free first. `nodes:` names the kinds, each with the keys of the run
+where a node comes free first. A job goes on with the next ready shard while it has the
+time (`cmd_take`). `nodes:` names the kinds, each with the keys of the run
 config that differ there; a kind without any (`gpu:`) is left out.
 
 The shape of the jobs and the Slurm accounts are the `shards:` of workflow/config.yaml,
@@ -36,7 +37,7 @@ last, key by key:
 
     cpus             cores per job
     mem_gb           memory per job; empty asks for the whole node's
-    walltime         per job
+    walltime         per job, which takes shard after shard: several times what one needs
     accounts         the one with the fewest jobs in the queue is used
     sbatch           extra sbatch flags
     each_job         shards a job runs side by side, on equal shares of its cores and memory
@@ -298,7 +299,8 @@ def take(root, job, n):
     """The first n ready shards for this job, with those it had before Slurm started it
     again."""
     def had():
-        return sorted(f.stem for f in (root / "queue").glob(f"shard_*.{job}"))
+        return sorted(f.stem for f in (root / "queue").glob(f"shard_*.{job}")
+                      if not (root / f.stem / "COMPLETE.json").exists())
     for f in sorted(f for f in (root / "queue").glob("shard_*") if not f.suffix):
         if len(had()) >= n:
             break
@@ -310,14 +312,16 @@ def take(root, job, n):
 
 
 def cmd_take(run_cfg):
-    """In a job: take the next ready shards and run them, side by side."""
+    """In a job: take the next ready shards and run them, side by side, each on its share of
+    the cores. A share whose shard is complete takes the next, while the job has twice the
+    time left that its longest shard took and none has failed."""
     raw = run_config.read(run_cfg)
     cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
     root, spec = Path(cfg["outputs"]["products_dir"]), cfg["shards"]
-    n = int(spec.get("each_job") or 1)
+    n, job = int(spec.get("each_job") or 1), os.environ["SLURM_JOB_ID"]
     if spec.get("min_free_gb"):
         allocation.decline_full_node(n * float(spec["min_free_gb"]))
-    shards = take(root, os.environ["SLURM_JOB_ID"], n)
+    shards = take(root, job, n)
     if not shards:
         print("sp: no shard is ready", flush=True)
         return 0
@@ -325,13 +329,33 @@ def cmd_take(run_cfg):
     # The image follows the links to these. A run's memory is the least of its limits.
     env = dict(os.environ, SLURM_MEM_PER_NODE=str(allocation.allocation_mem_mb() // len(shards)),
                APPTAINER_BIND=",".join(map(str, stage_cadc.held_dirs(cfg["inputs"]))))
-    runs = []
-    signal.signal(signal.SIGTERM, lambda *_: [r.terminate() for r in runs])
+    runs, stopped = {}, []      # {the run of a shard: (shard, its cores, when it began)}
+
+    def stop(*_):
+        stopped.append(True)
+        for run in runs:
+            run.terminate()
+
+    def start(shard, mine):
+        runs[subprocess.Popen(
+            ["taskset", "-c", mine, str(SP), "run", "-c", str(write_shard(raw, shard, root))],
+            env=env)] = shard, mine, time.time()
+
+    signal.signal(signal.SIGTERM, stop)
     for i, shard in enumerate(shards):
-        runs.append(subprocess.Popen(
-            ["taskset", "-c", ",".join(map(str, cores[i * share:(i + 1) * share])),
-             str(SP), "run", "-c", str(write_shard(raw, shard, root))], env=env))
-    return max(r.wait() for r in runs)
+        start(shard, ",".join(map(str, cores[i * share:(i + 1) * share])))
+    longest, worst = 0, 0
+    while runs:
+        time.sleep(5)
+        for run in [r for r in runs if r.poll() is not None]:
+            _, mine, began = runs.pop(run)
+            longest, worst = max(longest, time.time() - began), worst or run.returncode
+            left = float(os.environ["SLURM_JOB_END_TIME"]) - time.time()
+            if not (worst or stopped) and left > 2 * longest:
+                busy = {shard for shard, *_ in runs.values()}
+                for shard in set(take(root, job, len(busy) + 1)) - busy:
+                    start(shard, mine)
+    return worst
 
 
 class Stream:
