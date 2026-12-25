@@ -480,35 +480,20 @@ class Postage_stamp:
 
 
 class HscZBand:
-    """The tile's WISHES HSC z coadd, a second band in the ngmix fit.
+    """The tile's prepared WISHES HSC z coadd, a second band in the ngmix fit.
 
-    Cuts z stamps at sky positions near one chunk: image, inverse-variance and
-    mask planes, with the native LSST ``CoaddPsf`` rendered at the position's
-    sub-pixel phase and aligned by the tile's galaxy-calibrated astrometric
-    offset.
+    Opens the :class:`shapepipe.utilities.hsc.HscCoadd` prepared by the tile
+    step, with its image, mask and variance planes mapped read-only from disk
+    and its galaxy-calibrated astrometric offset already measured.
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
 
-    def __init__(self, path, cat_path, ra, dec):
-        from shapepipe.utilities.hsc import HscCoadd, galaxy_astrometric_offset
+    def __init__(self, path):
+        from shapepipe.utilities.hsc import HscCoadd
 
-        cat = file_io.FITSCatalogue(cat_path, SEx_catalogue=True, memmap=True)
-        cat.open()
-        data = cat.get_data()
-        bright = (data["FLAGS"] == 0) & (data["SNR_WIN"] > 50)
-        radius = data["FLUX_RADIUS"]
-        counts, edges = np.histogram(
-            radius[bright], bins=np.arange(0.5, 6.0, 0.05)
-        )
-        locus = edges[np.argmax(counts)] + 0.025
-        reference = bright & (radius > 1.3 * locus)
-        galaxies = [data[c][reference] for c in ("XWIN_WORLD", "YWIN_WORLD")]
-        cat.close()
-
-        self._coadd = HscCoadd(path)
-        self.offset = galaxy_astrometric_offset(self._coadd, *galaxies)
-        self._coadd.crop(ra, dec, PATCH_SIZE // 2)
+        self._coadd = HscCoadd.load_prepared(path)
+        self.offset = self._coadd.offset
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
 
     def stamps(self, ra, dec, noise=None):
@@ -889,24 +874,18 @@ class Ngmix:
         self.save_results(self.compile_results(final_res))
         self.log_mean_ellipticity()
 
-    def _open_hsc_z(self, ra, dec):
-        """Open the tile's :class:`HscZBand` around these positions, or ``None``."""
+    def _open_hsc_z(self):
+        """The tile's :class:`HscZBand`, ``None`` for a fit in r alone and
+        where the tile has no coadd or one with too few galaxies to be aligned."""
         from shapepipe.utilities.hsc import TooFewMatches
 
         if self._hsc_z_path is None:
             return None
-        if not os.path.exists(self._hsc_z_path):
-            self._w_log.info(
-                f"HSC z band: no coadd at {self._hsc_z_path};"
-                + " every object fitted on its epochs alone"
-            )
-            return None
         try:
-            hsc_z = HscZBand(self._hsc_z_path, self._tile_cat_path, ra, dec)
+            hsc_z = HscZBand(self._hsc_z_path)
         except TooFewMatches as err:
             self._w_log.info(
-                f"HSC z band: {self._hsc_z_path} can't be aligned: {err}"
-                + " Every object fitted on its epochs alone"
+                f"HSC z band: every object fitted on its epochs alone: {err}"
             )
             return None
         self._w_log.info(
@@ -927,7 +906,7 @@ class Ngmix:
             return
         objects = cKDTree(grid.plane(tile_cat.ra, tile_cat.dec))
         patches = chunk_rows(N_PATCHES, self._id_obj_min, self._id_obj_max)
-        hsc_z = self._open_hsc_z(*grid.sky(grid.xy[patches]))
+        hsc_z = self._open_hsc_z()
         for start in range(0, len(patches), PATCH_BATCH):
             batch = patches[start:start + PATCH_BATCH]
             ra, dec = grid.sky(grid.xy[batch])

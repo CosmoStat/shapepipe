@@ -96,7 +96,7 @@ outputs:
       tiles. Galaxies are detected and measured on these, and their primary-header HISTORY
       cards list the exposures each stack was built from, which is where the exposure list
       comes from. Read by tile_get_images (config_tile_Git.ini), then tile_uncompress, tile_find_exposures
-      and tile_detect. Version: "DR6", nothing finer. Fir fetched each file with vcp and recorded
+      and tile_photometry. Version: "DR6", nothing finer. Fir fetched each file with vcp and recorded
       its SHA-256 after the fetch (INPUTS.json of each batch); Nibi symlinked a local mirror
       (/project/def-mjhudson/unions-wl/tiles), whose agreement with CADC is not recorded.
       No file is checked against an upstream checksum.

@@ -259,7 +259,7 @@ NGMIX_SNR_2P
 NGMIX_SNR_NOSHEAR
 
 # magnitudes
-# From detection on the tile (tile_detect).
+# From detection on the tile (tile_photometry).
 MAG_AUTO
 MAGERR_AUTO
 MAG_WIN

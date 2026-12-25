@@ -100,9 +100,9 @@ COMPLETENESS = {
 
     # --- tile post ---
     "tile_merge_headers": {"merge_headers_runner": dict(expect=1)},
-    "tile_detect":        {"tile_detection_runner": dict(expect=1)},
-    # Tractor's table, and frostz's where the rule gives it photo-z to fit too.
-    "tile_tractor":       {"tractor_runner":        dict(expect=1)},
+    # sexcat, plus tractor_phot when SP_TRACTOR_BANDS is set, plus frostz_sed
+    # when SP_FROSTZ_BUNDLE is set.
+    "tile_photometry":    {"tile_photometry_runner": dict(expect=1)},
     "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
     "tile_vignets": {
         "fitted": {
@@ -176,8 +176,12 @@ def check_counts(stage, run_dir):
                     if tok.strip() and tok.strip().upper() != "NONE"
                 )
                 expect = 40 * (1 + n_ci)
-        elif stage == "tile_tractor":
-            expect = 2 if os.environ.get("SP_FROSTZ_BUNDLE") else 1
+        elif stage == "tile_photometry":
+            expect = 1
+            if os.environ.get("SP_TRACTOR_BANDS"):
+                expect += 1
+                if os.environ.get("SP_FROSTZ_BUNDLE"):
+                    expect += 1
         details.append((runner, n, expect, warn))
         if not warn and n < expect:
             ok = False
@@ -202,8 +206,7 @@ STAGE_DIR = {
     "exp_weightmask":      ("exp",  "run_sp_exp_Wm"),
     "exp_psf":             ("exp",  "run_sp_exp_SxSePsf"),
     "tile_merge_headers":  ("tile", "run_sp_tile_Mh_exp"),
-    "tile_detect":         ("tile", "run_sp_tile_Sx"),
-    "tile_tractor":        ("tile", "run_sp_tile_Tr"),
+    "tile_photometry":     ("tile", "run_sp_tile_Ph"),
     "tile_aperture":       ("tile", "run_sp_tile_Ap"),
     "tile_vignets":        ("tile", "run_sp_tile_PiViVi"),
     "tile_ngmix":          ("tile", "run_sp_tile_ngmix_Ng${SP_NGMIX_CHUNK}u"),
@@ -305,11 +308,13 @@ def build_manifest(stage, run_dir, unit):
                 "reasons": scrape_reasons(stage_dir, runner),
             })
     # A tile without a PSF star keeps its shapes and has no photometry.
-    if ok and stage == "tile_tractor":
+    if ok and stage == "tile_photometry" and os.environ.get("SP_TRACTOR_BANDS"):
         from shapepipe.modules.tractor_package.calibration import (
             read_tractor_parquet,
         )
-        (table,) = stage_dir.glob("tractor_runner/output/tractor_phot-*.parquet")
+        (table,) = stage_dir.glob(
+            "tile_photometry_runner/output/tractor_phot-*.parquet"
+        )
         if not read_tractor_parquet(table)[1]["n_psf_stars_sel"]:
             short = True
             manifest["failures"].append({

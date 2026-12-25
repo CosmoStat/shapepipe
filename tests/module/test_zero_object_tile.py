@@ -20,7 +20,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolato
 from shapepipe.modules.ngmix_runner import ngmix_runner
 from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import MergeSep
 from shapepipe.modules.make_cat_runner import make_cat_runner
-from shapepipe.modules.tile_detection_runner import tile_detection_runner
+from shapepipe.modules.tile_photometry_runner import tile_photometry_runner
 from shapepipe.pipeline.config import CustomParser
 from tests.module.test_sextractor_post_process import (
     _make_ccd_wcs, _write_exposure_headers,
@@ -70,24 +70,24 @@ def test_zero_object_tile_modules_and_publication(
     _write_exposure_headers(npy)
     merge_headers([[str(npy)]], str(tmp_path), tile_number=number)
     headers = str(tmp_path / f"log_exp_headers{number}.sqlite")
-    detected = output("run_sp_tile_Sx", "tile_detection_runner")
+    detected = output("run_sp_tile_Ph", "tile_photometry_runner")
     _, header = _make_ccd_wcs(0)
     header["HISTORY"] = f"input image {exp}p.fits"
     image, weight = str(tmp_path / "image.fits"), str(tmp_path / "weight.fits")
     fits.writeto(image, np.zeros((100, 100), np.float32), header)
     fits.writeto(weight, np.ones((100, 100), np.float32), header)
     config = CustomParser()
-    config.read(scripts.parent / "config/cfis/config_tile_Sx.ini")
+    config.read(scripts.parent / "config/cfis/config_tile_Ph.ini")
     for name, value in dict(
             SP_PSF="fake", SP_CONFIG=str(scripts.parent / "config/cfis"),
-            SP_CCD_SIZE="0,100,0,100").items():
+            SP_RUN=str(run), SP_CCD_SIZE="0,100,0,100").items():
         monkeypatch.setenv(name, value)
-    tile_detection_runner(
+    tile_photometry_runner(
         [image, weight, headers, ""], {"output": str(detected)}, number, config,
-        "TILE_DETECTION_RUNNER", log,
+        "TILE_PHOTOMETRY_RUNNER", log,
     )
     cat = detected / f"sexcat{number}.fits"
-    manifest("tile_detect")
+    manifest("tile_photometry")
     with fits.open(cat) as hdus:
         assert len(hdus["EPOCH_0"].data) == 0
         assert len(hdus["LDAC_OBJECTS"].data) == 0

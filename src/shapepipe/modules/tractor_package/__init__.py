@@ -6,7 +6,7 @@ GAaP baseline on the shared 10,000 x 10,000 UNIONS TAN tile grid
 
 :Parent modules:
 
-- ``sextractor_runner`` (``det_cat`` tile catalogue)
+- ``tile_photometry_runner``
 
 :Input: Tile detection catalogue and multi-band coadd FITS images/weights
 

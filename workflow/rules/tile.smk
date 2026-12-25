@@ -1,11 +1,10 @@
 """One tile, from its exposures to its catalogue:
 
-    tile_exp_forest -> tile_merge_headers -> tile_detect -> tile_tractor
-                                                         -> tile_vignets -> tile_ngmix x N
+    tile_exp_forest -> tile_merge_headers -> tile_photometry -> tile_vignets -> tile_ngmix x N
                        -> tile_merge_cats -> tile_make_cat -> tile_aperture
 
-tile_tractor runs with tractor.bands, tile_aperture with photo-z and aperture_photometry
-(config.yaml).
+tile_photometry finds the objects and, with tractor.bands, fits Tractor and frostz;
+tile_aperture runs with photo-z and aperture_photometry (config.yaml).
 
 A tile waits for the manifests of its exposures. ShapePipe finds their files through the
 "forest", a directory of links per tile (build_forest.py), which is $SP_EXP.
@@ -43,7 +42,7 @@ rule tile_exp_forest:
         "{params.cmd} --forest {output.forest}"
 
 # Merge single-exposure WCS headers into the tile-level sqlite
-# (log_exp_headers-<IDra>-<IDdec>.sqlite, which Sx / PiViVi / ngmix consume).
+# (log_exp_headers-<IDra>-<IDdec>.sqlite, which Ph / PiViVi / ngmix consume).
 # Reads headers-*.npy through the forest -> the split manifests are the edge.
 rule tile_merge_headers:
     input:
@@ -64,153 +63,29 @@ rule tile_merge_headers:
     shell:
         sp_shell("tile_merge_headers", "config_tile_Mh_exp.ini")
 
-DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
-                 "mh": rules.tile_merge_headers.output.manifest,
-                 "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json"}
+PHOTOMETRY_STAGE_INPUTS = {
+    "uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
+    "mh": rules.tile_merge_headers.output.manifest,
+    "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json",
+}
 # The filters are made from the exposures' fitted PSFs.
 if PSF_MODEL == "fitted":
-    DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
-    DETECT_INPUTS["psf"] = tile_exp_psf
+    PHOTOMETRY_STAGE_INPUTS["forest"] = rules.tile_exp_forest.output.forest
+    PHOTOMETRY_STAGE_INPUTS["psf"] = tile_exp_psf
 
 
-def detect_env():
-    """tile_detect's exports: which PSF models to read, the Gaia stars and, for
-    image simulations (their trimmed CCDs), the epoch-membership CCD bounds."""
-    env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
-    if INPUT_TYPE == "image_sims":
-        env["SP_CCD_SIZE"] = run_config.IMAGE_SIMS_CCD_SIZE
-    if GAIA_STAR_CAT:
-        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
-    if GAIA_BINARY_CAT:
-        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
-    return env
-
-
-rule tile_detect:
-    input:
-        **DETECT_INPUTS
-    output:
-        manifest = f"{TILE_DIR}/manifests/tile_detect.json"
-    log:
-        f"{TILE_DIR}/logs/tile_detect.json"
-    params:
-        pre = lambda wc: unit_pre(
-            "tile_detect", wc.tile, env=detect_env(),
-            forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
-    priority: 240
-    threads: 4
-    retries: 1
-    resources:
-        mem_mb = lambda wc, attempt: 8000 * attempt,
-    shell:
-        # Tractor and the apertures read data's r image in inputs.tiles, but a simulated
-        # tile's only here: a simulation names it differently there.
-        sp_shell(
-            "tile_detect", "config_tile_Sx.ini",
-            post=(
-                'if [ $rc -eq 0 ]; then\n'
-                '  rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"\n'
-                'fi\n'
-                if config["clean"] and INPUT_TYPE == "data" else ""
-            ),
-        )
-
-
-if TRACTOR_PHOTOMETRY:
-
-    def photometry_env(tile):
-        """Environment exports shared by config_tile_Tr.ini and config_tile_Ap.ini."""
-        env = {
-            "SP_TRACTOR_BAND_DIRS": ",".join(TRACTOR_CFG["band_dirs"]),
-            "SP_TRACTOR_BANDS": ",".join(TILE_BANDS[tile]),
-            "SP_TRACTOR_DUST_MAP": str(TRACTOR_CFG.get("dust_map") or ""),
-        }
-        if FROSTZ_PHOTOZ:
-            env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
-        return env
-
-    # Processes fitting the tile, photo-z's threads included. On a GPU the JAX server
-    # fits it, and two threads load its bands.
-    TRACTOR_THREADS = 2 if JAX_SERVER else 8
-
-    rule tile_tractor:
-        input:
-            det = rules.tile_detect.output.manifest,
-        output:
-            manifest = f"{TILE_DIR}/manifests/tile_tractor.json",
-            phot = f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet",
-            **({"sed": f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet"}
-               if FROSTZ_PHOTOZ else {}),
-        log:
-            f"{TILE_DIR}/logs/tile_tractor.json"
-        params:
-            pre = lambda wc: unit_pre(
-                "tile_tractor", wc.tile, env=photometry_env(wc.tile)
-            ),
-            parquet = lambda wc: tractor_phot(wc.tile),
-            frostz_pq = lambda wc: frostz_sed(wc.tile) if FROSTZ_PHOTOZ else "",
-        priority: 40 * TRACTOR_THREADS
-        threads: TRACTOR_THREADS
-        resources:
-            # 12 to 13 GB with eight processes.
-            mem_mb = lambda wc, attempt: 15000 * attempt,
-        shell:
-            sp_shell("tile_tractor", "config_tile_Tr.ini", batch="1",
-                     post="if [ $rc -eq 0 ]; then\n"
-                          '  cp -f "{params.parquet}" "{output.phot}"\n'
-                          + ('  cp -f "{params.frostz_pq}" "{output.sed}"\n'
-                             if FROSTZ_PHOTOZ else "")
-                          + "fi\n")
-
-
-# The tables tile_make_cat joins to the catalogue. tile_vignets and tile_ngmix read the
-# galaxies' colours in them, where the PSF has a colour term.
-PHOTOMETRY_INPUTS = {
-    **({"tractor": rules.tile_tractor.output.manifest}
-       if TRACTOR_PHOTOMETRY else {}),
-}
-
-
-def _exposure_reader_env(tile):
-    """What a stage exports to read the exposures' images and PSF models."""
+def photometry_env(tile):
+    """What Tractor and frostz read, on the coadds (config_tile_Ph.ini) and on each
+    image (config_tile_Ap.ini)."""
     env = {}
-    if PSF_GALAXIES_HELD_OUT:
-        env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
-    if CHROMATIC_PSF:
-        env["SP_CHROMATIC_PSF"] = "True"
-        if FROSTZ_PHOTOZ:
-            env["SP_FROSTZ_SED"] = frostz_sed(tile)
-        if TRACTOR_CFG.get("dust_map"):
-            env["SP_DUST_MAP"] = str(TRACTOR_CFG["dust_map"])
-    if EXPOSURE_MASKING == "weightmask":
-        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    if TRACTOR_PHOTOMETRY:
+        env["SP_TRACTOR_BAND_DIRS"] = ",".join(TRACTOR_CFG["band_dirs"])
+        env["SP_TRACTOR_BANDS"] = ",".join(TILE_BANDS[tile])
+        env["SP_TRACTOR_DUST_MAP"] = str(TRACTOR_CFG.get("dust_map") or "")
+    if FROSTZ_PHOTOZ:
+        env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
     return env
 
-
-# The PSF of each exposure at each galaxy.
-rule tile_vignets:
-    input:
-        sx     = rules.tile_detect.output.manifest,
-        forest = rules.tile_exp_forest.output.forest,
-        split  = tile_exp_split,
-        psf    = tile_exp_psf,
-        fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
-        **PHOTOMETRY_INPUTS,
-    output:
-        manifest = f"{TILE_DIR}/manifests/tile_vignets.json",
-    log:
-        f"{TILE_DIR}/logs/tile_vignets.json"
-    params:
-        pre = lambda wc: unit_pre(
-            "tile_vignets", wc.tile,
-            forest=forest_dir(wc.tile),
-            env=_exposure_reader_env(wc.tile)),
-    priority: 240
-    threads: 8
-    resources:
-        mem_mb = lambda wc, attempt: 8000 * attempt,
-    shell:
-        sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini")
 
 def tile_has_z(tile):
     """Whether `tile` reads an HSC z coadd when HSC_Z_DIR is set."""
@@ -233,13 +108,113 @@ def tile_hsc_z_dir(tile):
     return HSC_Z_DIR if tile_has_z(tile) else f"{tile_dir(tile)}/no_hsc_z"
 
 
+def detect_env():
+    """What the search reads: the Gaia stars and, for image simulations (their
+    trimmed CCDs), the epoch-membership CCD bounds."""
+    env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
+    if INPUT_TYPE == "image_sims":
+        env["SP_CCD_SIZE"] = run_config.IMAGE_SIMS_CCD_SIZE
+    if GAIA_STAR_CAT:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
+    if GAIA_BINARY_CAT:
+        env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
+    return env
+
+
+# Processes fitting the tile, photo-z's threads included. On a GPU the JAX server
+# fits it, and two threads load its bands; without Tractor, four threads detect.
+PHOTOMETRY_THREADS = (2 if JAX_SERVER else 8) if TRACTOR_PHOTOMETRY else 4
+
+
+# The r search, Subaru z for the shapes, and with tractor.bands Tractor and frostz.
+rule tile_photometry:
+    input:
+        **PHOTOMETRY_STAGE_INPUTS
+    output:
+        manifest = f"{TILE_DIR}/manifests/tile_photometry.json",
+        **({"phot": f"{PROD_TILE_DIR}/tractor_phot-{{tile}}.parquet"}
+           if TRACTOR_PHOTOMETRY else {}),
+        **({"sed": f"{PROD_TILE_DIR}/frostz_sed-{{tile}}.parquet"}
+           if FROSTZ_PHOTOZ else {}),
+    log:
+        f"{TILE_DIR}/logs/tile_photometry.json"
+    params:
+        pre = lambda wc: unit_pre(
+            "tile_photometry", wc.tile,
+            env={**detect_env(), **photometry_env(wc.tile),
+                 "SP_HSC_Z_DIR": tile_hsc_z_dir(wc.tile)},
+            forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
+        parquet = lambda wc: tractor_phot(wc.tile),
+        frostz_pq = lambda wc: frostz_sed(wc.tile),
+    priority: 60 * PHOTOMETRY_THREADS
+    threads: PHOTOMETRY_THREADS
+    retries: 1
+    resources:
+        # 12 to 13 GB with Tractor's eight processes.
+        mem_mb = lambda wc, attempt: (15000 if TRACTOR_PHOTOMETRY else 8000) * attempt,
+    shell:
+        # The apertures read data's r image in inputs.tiles, but a simulated tile's
+        # only here: a simulation names it differently there.
+        sp_shell(
+            "tile_photometry", "config_tile_Ph.ini", batch="1",
+            post="".join(
+                f"[ $rc -ne 0 ] || {command}\n" for command, wanted in (
+                    ('cp -f "{params.parquet}" "{output.phot}"', TRACTOR_PHOTOMETRY),
+                    ('cp -f "{params.frostz_pq}" "{output.sed}"', FROSTZ_PHOTOZ),
+                    ('rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"',
+                     config["clean"] and INPUT_TYPE == "data"),
+                ) if wanted),
+        )
+
+
+def _exposure_reader_env(tile):
+    """What a stage exports to read the exposures' images and PSF models."""
+    env = {}
+    if PSF_GALAXIES_HELD_OUT:
+        env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
+    if CHROMATIC_PSF:
+        env["SP_CHROMATIC_PSF"] = "True"
+        if FROSTZ_PHOTOZ:
+            env["SP_FROSTZ_SED"] = frostz_sed(tile)
+        if TRACTOR_CFG.get("dust_map"):
+            env["SP_DUST_MAP"] = str(TRACTOR_CFG["dust_map"])
+    if EXPOSURE_MASKING == "weightmask":
+        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
+    return env
+
+
+# The PSF of each exposure at each galaxy.
+rule tile_vignets:
+    input:
+        ph     = rules.tile_photometry.output.manifest,
+        forest = rules.tile_exp_forest.output.forest,
+        split  = tile_exp_split,
+        psf    = tile_exp_psf,
+        fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
+    output:
+        manifest = f"{TILE_DIR}/manifests/tile_vignets.json",
+    log:
+        f"{TILE_DIR}/logs/tile_vignets.json"
+    params:
+        pre = lambda wc: unit_pre(
+            "tile_vignets", wc.tile,
+            forest=forest_dir(wc.tile),
+            env=_exposure_reader_env(wc.tile)),
+    priority: 240
+    threads: 8
+    resources:
+        mem_mb = lambda wc, attempt: 8000 * attempt,
+    shell:
+        sp_shell("tile_vignets", f"config_tile_PiViVi_{PSF_MODEL}.ini")
+
+
 # Detection and shapes on each metacalibrated image, in chunks of the tile's sky, from the
 # exposures themselves. Each chunk writes a directory of its own, and merge_sep_cats finds
 # chunks 2 to N from the path of the first.
 rule tile_ngmix:
     input:
         vignets  = rules.tile_vignets.output.manifest,
-        sx       = rules.tile_detect.output.manifest,
+        ph       = rules.tile_photometry.output.manifest,
     output:
         manifest = f"{TILE_DIR}/manifests/tile_ngmix_{{chunk}}.json",
         chunkdir = temp(directory(f"{TILE_DIR}/output/run_sp_tile_ngmix_Ng{{chunk}}u")),
@@ -304,7 +279,7 @@ rule tile_make_cat:
         vignets = rules.tile_vignets.output.manifest,
         ms    = rules.tile_merge_cats.output.manifest,
         exp_maps = tile_exp_maps,
-        **PHOTOMETRY_INPUTS,
+        ph    = rules.tile_photometry.output.manifest,
     output:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",

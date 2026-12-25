@@ -1,4 +1,4 @@
-"""Tests for ``shapepipe.modules.tractor_package`` and ``tractor_runner``."""
+"""Tests for ``shapepipe.modules.tractor_package`` and ``tile_photometry_runner``."""
 
 from __future__ import annotations
 
@@ -31,8 +31,8 @@ from shapepipe.modules.tractor_package.constants import (
     NPAR,
     PRIOR_SIG,
 )
+from shapepipe.modules.tile_photometry_runner import tile_photometry_runner
 from shapepipe.modules.tractor_package.tractor import TractorPhotometry
-from shapepipe.modules.tractor_runner import tractor_runner
 
 
 def _gaussian_psf(
@@ -667,7 +667,7 @@ def test_streaming_stamp_extraction_and_blend_priority():
 def test_end_to_end_tractor_runner_and_parquet_contract(
     tmp_path: Path, monkeypatch
 ):
-    """Run tractor_runner end-to-end on synthetic FITS tiles."""
+    """Run TractorPhotometry end-to-end on synthetic FITS tiles."""
     pytest.importorskip("pyarrow")
     monkeypatch.setenv("SP_THREADS", "1")
     rng = np.random.default_rng(55)
@@ -740,38 +740,28 @@ def test_end_to_end_tractor_runner_and_parquet_contract(
         ]
     ).writeto(det_path)
 
-    class _Cfg(configparser.ConfigParser):
-        def getexpanded(self, sec, opt):
-            return self.get(sec, opt)
-
-    cfg = _Cfg()
-    cfg["TRACTOR_RUNNER"] = {
-        "BAND_DIRS": str(tile_dir),
-        "BANDS": "r,i",
-        "BACKEND": "cpu",
-    }
-
     # A band the tile lacks stops it before anything is measured.
-    cfg["ALL_BANDS"] = {**cfg["TRACTOR_RUNNER"], "bands": "g,r,i"}
     with pytest.raises(FileNotFoundError, match="123.456 has no g-band image"):
-        tractor_runner(
-            [str(det_path)],
-            {"output": str(out_dir)},
-            "-123-456",
-            cfg,
-            "ALL_BANDS",
-            logging.getLogger("test_tractor"),
-        )
+        TractorPhotometry(
+            det_cat_path=det_path,
+            tile_id="-123-456",
+            band_dirs=[tile_dir],
+            output_path=out_dir / "tractor_phot-123-456.parquet",
+            bands=("g", "r", "i"),
+            backend="cpu",
+            w_log=logging.getLogger("test_tractor"),
+        ).process()
     assert not list(out_dir.iterdir())
 
-    tractor_runner(
-        [str(det_path)],
-        {"output": str(out_dir)},
-        "-123-456",
-        cfg,
-        "TRACTOR_RUNNER",
-        logging.getLogger("test_tractor"),
-    )
+    TractorPhotometry(
+        det_cat_path=det_path,
+        tile_id="-123-456",
+        band_dirs=[tile_dir],
+        output_path=out_dir / "tractor_phot-123-456.parquet",
+        bands=("r", "i"),
+        backend="cpu",
+        w_log=logging.getLogger("test_tractor"),
+    ).process()
 
     out_pq = out_dir / "tractor_phot-123-456.parquet"
     assert out_pq.exists()
@@ -832,9 +822,38 @@ def _runner_config(**options):
         def getexpanded(self, sec, opt):
             return self.get(sec, opt)
 
+    kernel = Path(__file__).resolve().parents[2] / "workflow/config/cfis/gauss_3.0_7x7.conv"
     cfg = _Cfg()
-    cfg["TRACTOR_RUNNER"] = options
+    cfg["TILE_PHOTOMETRY_RUNNER"] = {
+        "PSF_MODEL": "fake",
+        "KERNEL_FILE": str(kernel),
+        "THRESHOLD": "1.0",
+        "MIN_AREA": "3",
+        "SKY_MESH": "64",
+        "SKY_FILTER": "3",
+        "PSF_FILTERED_THRESHOLD": "4.0",
+        "GAIA_STAR_CAT": "",
+        "CCD_SIZE": "0,128,0,128",
+        **options,
+    }
     return cfg
+
+
+def _tile_photometry_inputs(tmp_path):
+    """Return input_file_list for tile_photometry_runner on a synthetic r tile."""
+    from sqlitedict import SqliteDict
+
+    headers = tmp_path / "log_exp_headers-123-456.sqlite"
+    with SqliteDict(str(headers), autocommit=True):
+        pass
+    exp_numbers = tmp_path / "exp_numbers-123-456.txt"
+    exp_numbers.write_text("")
+    return [
+        str(tmp_path / "CFIS.123.456.r.fits"),
+        str(tmp_path / "CFIS.123.456.r.weight.fits"),
+        str(headers),
+        str(exp_numbers),
+    ]
 
 
 @pytest.mark.parametrize("server", [False, True])
@@ -843,23 +862,62 @@ def test_a_tile_without_psf_stars_warns_and_says_so_in_its_metadata(
     from shapepipe.modules.jax_psf_package import gpu_server
     from shapepipe.modules.make_cat_package.make_cat import save_tile_table
 
-    det = _starless_tile(tmp_path, 3)
+    _starless_tile(tmp_path, 3)
+    inputs = _tile_photometry_inputs(tmp_path)
+    prep_dir = tmp_path / "prepared"
     if server:
         monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
         monkeypatch.setattr(
             gpu_server, "submit_to_server",
             lambda _sock, req: gpu_server._dispatch_request(req))
     log = logging.getLogger("test_tractor")
-    tractor_runner(
-        [str(det)], {"output": str(tmp_path)}, "-123-456",
-        _runner_config(BAND_DIRS=str(tmp_path), BANDS="r"),
-        "TRACTOR_RUNNER", log)
+    tile_photometry_runner(
+        inputs, {"output": str(tmp_path)}, "-123-456",
+        _runner_config(
+            BAND_DIRS=str(tmp_path), BANDS="r", PREPARED_DIR=str(prep_dir)
+        ),
+        "TILE_PHOTOMETRY_RUNNER", log)
     (warning,) = [r for r in caplog.records if r.levelname == "WARNING"]
     assert "tile 123.456 has no PSF star" in warning.getMessage()
+    tbl, _ = calibration.read_tractor_parquet(
+        tmp_path / "tractor_phot-123-456.parquet")
     attrs = save_tile_table(
-        {"NUMBER": np.arange(1, 4)},
+        {"NUMBER": np.arange(1, len(tbl["OBJECT_ID"]) + 1)},
         str(tmp_path / "tractor_phot-123-456.parquet"), "-123-456", log)
     assert attrs == {"PHOTOMETRY_BANDS": "", "PHOTOMETRY_PSF_STARS": 0}
+
+
+@pytest.mark.parametrize("server", [False, True])
+def test_z_that_cant_be_aligned_still_has_photometry(tmp_path, monkeypatch, server):
+    """Too few galaxies align z for the shapes; Tractor reads it all the same."""
+    from shapepipe.modules.jax_psf_package import gpu_server
+    from shapepipe.utilities.hsc import HscCoadd, TooFewMatches
+
+    _starless_tile(tmp_path, 3)
+    grid = fits.getheader(tmp_path / "CFIS.123.456.r.fits")
+    noise = np.random.default_rng(2).normal(size=(128, 128)).astype(np.float32)
+    fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.ImageHDU(noise, grid),
+        fits.ImageHDU(np.zeros((128, 128), np.int32), fits.Header({"MP_BAD": 0})),
+        fits.ImageHDU(np.ones((128, 128), np.float32)),
+    ]).writeto(tmp_path / tile.band_filenames("123.456", "z")[0])
+    if server:
+        monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
+        monkeypatch.setattr(
+            gpu_server, "submit_to_server",
+            lambda _sock, req: gpu_server._dispatch_request(req))
+    tile_photometry_runner(
+        _tile_photometry_inputs(tmp_path), {"output": str(tmp_path)}, "-123-456",
+        _runner_config(
+            BAND_DIRS=str(tmp_path), BANDS="r,z", HSC_Z_DIR=str(tmp_path),
+            PREPARED_DIR=str(tmp_path / "prepared")),
+        "TILE_PHOTOMETRY_RUNNER", logging.getLogger("test_tractor"))
+    with pytest.raises(TooFewMatches):
+        HscCoadd.load_prepared(tmp_path / "prepared" / "hsc_z.pkl")
+    table, _ = calibration.read_tractor_parquet(
+        tmp_path / "tractor_phot-123-456.parquet")
+    assert "OK_z" in table
 
 
 @pytest.mark.parametrize("backend", ["auto", "gpu"])
@@ -871,15 +929,16 @@ def test_the_server_runs_tractor_where_the_run_asked(
 
     from shapepipe.modules.jax_psf_package import gpu_server
 
-    det = _starless_tile(tmp_path, 3)
+    _starless_tile(tmp_path, 3)
+    inputs = _tile_photometry_inputs(tmp_path)
     monkeypatch.setenv("SP_JAX_SERVER", "/server.sock")
     monkeypatch.setattr(
         gpu_server, "submit_to_server",
         lambda _sock, req: gpu_server._dispatch_request(req))
-    run = lambda: tractor_runner(  # noqa: E731
-        [str(det)], {"output": str(tmp_path)}, "-123-456",
+    run = lambda: tile_photometry_runner(  # noqa: E731
+        inputs, {"output": str(tmp_path)}, "-123-456",
         _runner_config(BAND_DIRS=str(tmp_path), BANDS="r", BACKEND=backend),
-        "TRACTOR_RUNNER", logging.getLogger("test_tractor"))
+        "TILE_PHOTOMETRY_RUNNER", logging.getLogger("test_tractor"))
     if backend == "gpu" and jax.default_backend() != "gpu":
         with pytest.raises(RuntimeError, match="no JAX GPU device"):
             run()
@@ -914,19 +973,15 @@ def test_negative_failure_injections(tmp_path: Path):
             tmp_path / "bad.parquet", {"OBJECT_ID": np.array([1])}
         )
 
-    class _Cfg(configparser.ConfigParser):
-        def getexpanded(self, sec, opt):
-            return self.get(sec, opt)
-
-    cfg = _Cfg()
-    cfg["TRACTOR_RUNNER"] = {"BAND_DIRS": ""}
+    _starless_tile(tmp_path, 3)
+    inputs = _tile_photometry_inputs(tmp_path)
     with pytest.raises(ValueError, match="BAND_DIRS"):
-        tractor_runner(
-            ["dummy.fits"],
+        tile_photometry_runner(
+            inputs,
             {"output": str(tmp_path)},
             "-123-456",
-            cfg,
-            "TRACTOR_RUNNER",
+            _runner_config(BAND_DIRS="", BANDS="r"),
+            "TILE_PHOTOMETRY_RUNNER",
             logging.getLogger("test_tractor"),
         )
 
@@ -1438,12 +1493,13 @@ def test_shape_weighted_colour_gradient_deblending_and_variance():
 
 
 def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
-    """tractor_runner invokes fused frostz once and preserves FROSTZ_FLUX_MODE."""
+    """tile_photometry_runner invokes fused frostz once and preserves FROSTZ_FLUX_MODE."""
     import logging
 
-    import shapepipe.modules.tractor_runner as tr_mod
-    from shapepipe.pipeline.config import CustomParser
+    import shapepipe.modules.tile_photometry_runner as ph_mod
 
+    _starless_tile(tmp_path, 3)
+    inputs = _tile_photometry_inputs(tmp_path)
     seen = {}
 
     class _FakeTractor:
@@ -1454,24 +1510,24 @@ def test_tractor_runner_fused_frostz_respects_flux_mode(tmp_path, monkeypatch):
             seen["process_calls"] = seen.get("process_calls", 0) + 1
             return {"n_psf_stars_sel": 30}
 
-    monkeypatch.setattr(tr_mod, "TractorPhotometry", _FakeTractor)
+    monkeypatch.setattr(ph_mod, "TractorPhotometry", _FakeTractor)
+    monkeypatch.delenv("SP_JAX_SERVER", raising=False)
 
-    cfg = CustomParser()
-    cfg["TRACTOR_RUNNER"] = {
-        "BAND_DIRS": str(tmp_path),
-        "SKY": "False",
-        "FROSTZ_BUNDLE_PATH": str(tmp_path / "bundle.npz"),
-        "FROSTZ_FLUX_MODE": "tractor",
-        "FROSTZ_MIN_BANDS": "3",
-    }
     out_dir = tmp_path / "out"
     out_dir.mkdir()
-    tr_mod.tractor_runner(
-        [str(tmp_path / "sexcat-243-291.fits")],
+    ph_mod.tile_photometry_runner(
+        inputs,
         {"output": str(out_dir)},
-        "243-291",
-        cfg,
-        "TRACTOR_RUNNER",
+        "-123-456",
+        _runner_config(
+            BAND_DIRS=str(tmp_path),
+            BANDS="r",
+            SKY="False",
+            FROSTZ_BUNDLE_PATH=str(tmp_path / "bundle.npz"),
+            FROSTZ_FLUX_MODE="tractor",
+            FROSTZ_MIN_BANDS="3",
+        ),
+        "TILE_PHOTOMETRY_RUNNER",
         logging.getLogger("test"),
     )
     assert seen["process_calls"] == 1

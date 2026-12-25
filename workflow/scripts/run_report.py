@@ -15,7 +15,7 @@ from pathlib import Path
 # Stage order per level — the report's column order, and the definition of
 # "expected" (a declared unit with no manifest for one of these is not run).
 TILE_STAGES = ["tile_get_images", "tile_uncompress", "tile_find_exposures",
-               "tile_merge_headers", "tile_detect", "tile_vignets",
+               "tile_merge_headers", "tile_photometry", "tile_vignets",
                "tile_ngmix", "tile_merge_cats", "tile_make_cat"]
 EXP_STAGES = ["exp_get_images", "exp_split", "exp_psf"]
 
@@ -183,8 +183,6 @@ def print_stage_table(title, per_stage, n_units):
 def report(cfg, run_dir, index, limit=25):
     """Write run_report.json beside the index, and print its tables."""
     tile_stages, exp_stages = list(TILE_STAGES), list(EXP_STAGES)
-    if cfg["tractor"].get("bands"):
-        tile_stages.insert(tile_stages.index("tile_detect") + 1, "tile_tractor")
     if cfg["exposure_masking"] == "weightmask":
         exp_stages.insert(exp_stages.index("exp_psf"), "exp_weightmask")
     tile_exp = defaultdict(list)

@@ -103,8 +103,7 @@ r coadd header (`rules/prepare.smk`), then Pass 2 runs exposures and tiles (`rul
 | Prepare | `tile_get_images`, `tile_uncompress`, `tile_find_exposures` | link r coadd/weight, uncompress weight, list contributing exposures |
 | Exposure masks | `exp_get_images`, `exp_split`, `exp_weightmask` | split 40 CCDs; mask saturation, bleed trails, cosmic rays, satellites; calibrate inverse-variance weights |
 | PSF | `exp_psf`, `exp_persist`, `exp_maps` | detect stars, veto manual mask and Gaia DR4 binaries, fit one focal-plane pixel+colour PSF across 40 CCDs, archive `.psf` + validation tables, rasterize footprint/defect maps |
-| Tile detection | `tile_exp_forest`, `tile_merge_headers`, `tile_detect` | link tile's exposures, merge WCS headers, detect on PSF-filtered r coadd |
-| Photometry & photo-z | `tile_tractor` | multi-band Tractor fluxes (`u,g,r,i,z/z2`) and frostz photo-z + spectral moments |
+| Detection, photometry & photo-z | `tile_exp_forest`, `tile_merge_headers`, `tile_photometry` | link tile's exposures, merge WCS headers; detect on PSF-filtered r coadd, align Subaru z for the shapes, multi-band Tractor fluxes (`u,g,r,i,z/z2`), frostz photo-z + spectral moments |
 | Galaxy PSF & shapes | `tile_vignets`, `tile_ngmix` (16 chunks), `tile_merge_cats` | interpolate per-epoch PSF at galaxy positions/colours; detect and fit metacalibrated shapes (joint r+z when `hsc_z_dir` is set) |
 | Assembly & apertures | `tile_make_cat`, `tile_aperture`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | assemble per-tile catalogue with sky masks, measure per-metacal-image aperture fluxes/photo-z, merge shard catalogues |
 
@@ -121,7 +120,7 @@ Defaults and comments live in [config.yaml](config.yaml). Any unlisted key stops
 | `ngmix_backend`, `clean` | `numba` (CPU) or `jax` (GPU); keep/delete node-local work |
 
 **GPUs.** When a job has GPUs, `sp run` starts one JAX server per GPU for `exp_psf` and
-`tile_tractor`. In a kind of node under `nodes`, set GPU sbatch flags/account in `shards`, `apptainer_args: --nv`, and
+`tile_photometry`. In a kind of node under `nodes`, set GPU sbatch flags/account in `shards`, `apptainer_args: --nv`, and
 `pythonpath` pointing to `jax-cuda12-plugin[with-cuda]`. Add `ngmix_backend: jax` to run
 metacalibration on GPUs (worthwhile on H100/L40S for compute-bound sims; keep `numba` on
 CPU for download-bound survey shards).

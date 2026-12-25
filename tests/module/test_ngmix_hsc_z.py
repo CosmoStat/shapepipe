@@ -1,5 +1,7 @@
 """The HSC z band as a second band of the ngmix fit (HSC_Z_DIR)."""
 
+import pickle
+
 import galsim
 import numpy as np
 import pytest
@@ -169,20 +171,20 @@ class _Log:
     warning = error = info
 
 
-def test_a_z_coadd_without_galaxies_to_align_it_is_left_out(tmp_path, monkeypatch):
-    from shapepipe.utilities.hsc import TooFewMatches
+def test_a_tile_whose_z_coadd_is_missing_is_fitted_in_r_and_says_why(tmp_path):
+    """The tile step always writes hsc_z.pkl, so a lost one is an error."""
+    from shapepipe.modules.tractor_package.tractor import prepare_hsc_z
 
-    def too_few(*args):
-        raise TooFewMatches("Need at least 10 finite positions.")
-
-    monkeypatch.setattr(sp_ngmix, "HscZBand", too_few)
+    no_objects = dict.fromkeys(
+        ("FLAGS", "SNR_WIN", "FLUX_RADIUS", "XWIN_WORLD", "YWIN_WORLD"), np.zeros(0))
     inst = object.__new__(sp_ngmix.Ngmix)
     inst._w_log = _Log()
-    inst._tile_cat_path = "in-memory-tile"
-    inst._hsc_z_path = str(tmp_path / "WISHES.000.000.z.fits")
-    (tmp_path / "WISHES.000.000.z.fits").touch()
-    assert inst._open_hsc_z(np.zeros(1), np.zeros(1)) is None
-    assert "can't be aligned" in inst._w_log.lines[0]
+    inst._hsc_z_path = str(tmp_path / "prepared" / "hsc_z.pkl")
+    with pytest.raises(FileNotFoundError):
+        inst._open_hsc_z()
+    prepare_hsc_z(no_objects, "123.456", tmp_path, tmp_path / "prepared")
+    assert inst._open_hsc_z() is None
+    assert "no Subaru z coadd" in inst._w_log.lines[0]
 
 
 # --------------------------------------------------------------------------- #
@@ -393,3 +395,19 @@ def test_row_takes_z_accounts_for_z_psf_offset(backend):
     assert not pid.row_takes_z(
         row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(0.0, 0.0)
     )
+
+
+@pytest.mark.parametrize("name", ["WISHES.52.336.z.fits", "WISHES.052.336.z.fits"])
+def test_the_z_coadd_is_found_under_the_archives_name(tmp_path, monkeypatch, name):
+    """The tile step finds both unpadded and zero-padded names of a coadd."""
+    from shapepipe.modules.tractor_package.tractor import prepare_hsc_z
+    from shapepipe.utilities import hsc
+
+    def opened(path):
+        raise hsc.TooFewMatches(f"opened {path}")
+
+    (tmp_path / name).touch()
+    monkeypatch.setattr(hsc, "HscCoadd", opened)
+    none = {c: np.zeros(0) for c in ("FLAGS", "SNR_WIN", "FLUX_RADIUS", "XWIN_WORLD", "YWIN_WORLD")}
+    pkl = prepare_hsc_z(none, "-052-336", tmp_path, tmp_path / "prepared")
+    assert pickle.loads(pkl.read_bytes()) == f"opened {tmp_path / name}"

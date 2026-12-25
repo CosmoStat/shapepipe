@@ -25,7 +25,6 @@ from shapepipe.modules.ngmix_package.ngmix import (
     Ngmix,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import load_tile_sed
-from shapepipe.modules.tractor_package.tile import band_filenames
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
 
 
@@ -96,7 +95,7 @@ def open_exposures(
 @module_runner(
     version="0.0.1",
     input_module=[
-        "tile_detection_runner",
+        "tile_photometry_runner",
         "merge_headers_runner",
         "find_exposures_runner",
     ],
@@ -149,11 +148,7 @@ def ngmix_runner(
     if config.has_option(module_config_sec, "HSC_Z_DIR"):
         hsc_z_dir = config.getexpanded(module_config_sec, "HSC_Z_DIR").strip()
         if hsc_z_dir:
-            paths = [
-                os.path.join(hsc_z_dir, name)
-                for name in band_filenames(file_number_string, "z")
-            ]
-            hsc_z_path = next(filter(os.path.exists, paths), paths[0])
+            hsc_z_path = os.path.join(os.environ["SP_RUN"], "prepared", "hsc_z.pkl")
             w_log.info(f"HSC z coadd = {hsc_z_path}")
 
     exposures, sed = open_exposures(

@@ -468,33 +468,3 @@ def test_phased_psf_stamps_register_like_centred_ones():
         assert abs(T_p / T_c - 1) < 2e-3
     T_c, T_u = d["centred"][0][1], d["phased_unregistered"][0][1]
     assert T_u / T_c > 1.03
-
-
-@pytest.mark.parametrize("on_disk, expected", [
-    ("WISHES.52.336.z.fits", "WISHES.52.336.z.fits"),
-    ("WISHES.052.336.z.fits", "WISHES.052.336.z.fits"),
-    (None, "WISHES.52.336.z.fits"),
-])
-def test_the_hsc_z_coadd_is_found_under_the_archives_name(
-    tmp_path, monkeypatch, on_disk, expected
-):
-    """ngmix_runner finds both unpadded and zero-padded WISHES HSC z filenames."""
-    from shapepipe.modules import ngmix_runner as runner
-    from shapepipe.pipeline.config import CustomParser
-
-    if on_disk:
-        (tmp_path / on_disk).touch()
-    cfg = CustomParser()
-    cfg.read_string(
-        f"[NGMIX_RUNNER]\nMAG_ZP = 30\nCHUNK = 1\nN_CHUNKS = 1\nHSC_Z_DIR = {tmp_path}\n"
-    )
-    monkeypatch.setattr(runner, "open_exposures", lambda *a, **k: (None, None))
-    monkeypatch.setattr(
-        runner, "Ngmix", lambda *a, **k: SimpleNamespace(process=lambda: None),
-    )
-    log = _RecordingLogger()
-    runner.ngmix_runner(
-        ["sexcat.fits", "headers.sqlite", "exp_numbers.txt"],
-        {"output": str(tmp_path)}, "-052-336", cfg, "NGMIX_RUNNER", log,
-    )
-    assert f"HSC z coadd = {tmp_path / expected}" in log.messages

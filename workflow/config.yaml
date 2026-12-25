@@ -77,7 +77,7 @@ nodes:
 
 # What differs between real and simulated images. Detection, metacalibration and the
 # fitting engine are the same, but for the detection filter, which is made from the fitted
-# PSF, or round where psf_model is fake (config_tile_Sx.ini).
+# PSF, or round where psf_model is fake (config_tile_Ph.ini).
 # - psf_model: `fitted`, fitted to the exposures' stars; `fake`, read from psf_dict.
 # - exposure_masking: `weightmask` masks saturation, bleed trails, cosmic rays and satellite
 #   trails and scales the inverse-variance maps by which ngmix then weights pixels
@@ -235,7 +235,7 @@ hsc_z_dir:
 # own (.npz with ra, dec, phot_g_mean_mag), or masks none.
 gaia_star_cat:
 
-# Tractor's photometry of every detection (tractor_runner, config_tile_Tr.ini), which
+# Tractor's photometry of every detection (tile_photometry_runner, config_tile_Ph.ini), which
 # goes into the final catalogue (final_cat_tractor.param) and to tractor_phot-<tile>.parquet.
 # `tractor: {bands: }` measures no photometry, and so shapes in r alone.
 # - bands: of u, g (Subaru), r, i, z (Subaru) and z2 (Pan-STARRS). z/z2 takes, for each

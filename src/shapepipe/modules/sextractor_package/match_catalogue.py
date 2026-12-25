@@ -32,7 +32,7 @@ UNMATCHED_LABEL = -1
 # The largest NUMBER the int32 NUMBER and SEG_VIGNET columns hold.
 MAX_NUMBER = np.iinfo(np.int32).max
 
-# Carried through tile_detect into the published tile_make_cat.json manifest.
+# Carried through tile_photometry into the published tile_make_cat.json manifest.
 MATCH_HEADER = dict(
     n_sextractor="MCHNSEX", n_external="MCHNEXT", n_paired="MCHNPAIR",
     n_dropped="MCHNDROP", n_external_only="MCHNONLY",

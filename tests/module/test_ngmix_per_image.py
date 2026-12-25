@@ -447,7 +447,7 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
     class ZBand:
         offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
 
-        def __init__(self, path, cat_path, ra, dec):
+        def __init__(self, *args):
             pass
 
         def stamps(self, ra, dec, noise):

@@ -339,11 +339,11 @@ def unit_num(unit):
     return "-" + unit.replace(".", "-")
 
 def tractor_phot(tile):
-    return (f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+    return (f"{tile_dir(tile)}/output/run_sp_tile_Ph/tile_photometry_runner/output/"
             f"tractor_phot-{tile.replace('.', '-')}.parquet")
 
 def frostz_sed(tile):
-    return (f"{tile_dir(tile)}/output/run_sp_tile_Tr/tractor_runner/output/"
+    return (f"{tile_dir(tile)}/output/run_sp_tile_Ph/tile_photometry_runner/output/"
             f"frostz_sed-{tile.replace('.', '-')}.parquet")
 
 def aperture_phot(tile):
@@ -431,8 +431,8 @@ def sp_shell(stage, config_name, *, pre="", post="", batch="{threads}"):
 # sum(priority) across started jobs, so each rule's priority is its per-core
 # density times its threads: exposures use 1..12/core (exp_split 1, exp_psf 16,
 # exp_weightmask 36, exp_persist/maps/clean 80) and tiles use 20..80/core
-# (tile_ngmix 20, tile_vignets 240, tile_tractor 40*threads, tile_detect 240,
-# setup 60, tile_aperture 280, tile_merge_cats/tile_make_cat/clean_tile 80).
+# (tile_ngmix 20, tile_vignets 240, tile_photometry 60*threads, setup 60,
+# tile_aperture 280, tile_merge_cats/tile_make_cat/clean_tile 80).
 
 # Pass 1: link/uncompress tiles and discover which exposures each tile needs.
 include: "rules/prepare.smk"

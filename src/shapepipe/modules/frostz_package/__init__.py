@@ -2,7 +2,7 @@
 
 Photometric redshifts and r-band spectral moments from Tractor photometry.
 
-:Parent module: ``tractor_runner``
+:Parent module: ``tile_photometry_runner``
 
 :Input: ``tractor_phot-XXX-YYY.parquet``
 

@@ -5,7 +5,7 @@
 # extract step reads the same list; every entry must exist in that catalogue.
 #
 # This overlay has its own list: simulated tiles have no IMAFLAGS_ISO
-# (config_tile_Sx.ini: FLAG_IMAGE = False), and sp_validation's image-sim
+# (config_tile_Ph.ini: FLAG_IMAGE = False), and sp_validation's image-sim
 # extract step needs NUMBER and NGMIX_MCAL_TYPES_FAIL.
 
 # coordinates

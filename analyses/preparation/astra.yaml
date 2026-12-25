@@ -69,7 +69,7 @@ decisions:
       controller. Detection takes some of it for galaxies with g1 near -0.8. [HARDCODED] split_exp
       averages the 40 halves of each controller, and where a mean stands out fits two templates
       made from the other 19 chips to each half and subtracts them. Exposures without significant
-      pickup, and simulated ones, are split as delivered. The survey's coadds, on which tile_detection_runner
+      pickup, and simulated ones, are split as delivered. The survey's coadds, on which tile_photometry_runner
       searches, still hold the streaks. Values: readout_pickup.py::PEAK = 22.
     options:
       subtracted:

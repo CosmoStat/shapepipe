@@ -11,7 +11,7 @@
 #   sp stage  -c FILE                fetch all its images, to keep them
 #   sp run    -c FILE [ARGS...]      run its tiles as one shard, here, inside a Slurm
 #                                    allocation (scripts/allocation.py); ARGS go to
-#                                    Snakemake, such as -n or --until tile_detect
+#                                    Snakemake, such as -n or --until tile_photometry
 #   sp container pull|path|exec      the image everything runs in (scripts/container.py)
 #
 # FILE is the run config, on top of workflow/config.yaml. The image and Snakemake are kept

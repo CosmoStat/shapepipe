@@ -6,7 +6,7 @@ Per-image metadetection and multi-epoch Gaussian shape measurement.
 
 :Parent modules:
 
-- ``tile_detection_runner``
+- ``tile_photometry_runner``
 - ``merge_headers_runner``
 - ``find_exposures_runner``
 

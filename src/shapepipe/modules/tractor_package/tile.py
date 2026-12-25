@@ -279,6 +279,48 @@ def read_weight_map(weight_path: Path | str) -> np.ndarray:
                 tmp_path.unlink()
 
 
+def prepare_band_arrays(
+    img: np.ndarray,
+    ivar: np.ndarray | None,
+) -> tuple[np.ndarray, np.ndarray | None, np.ndarray]:
+    """Sanitize raw coadd image and inverse-variance arrays and return ``good``."""
+    img_f = np.asarray(img, dtype=np.float32)
+    if ivar is not None:
+        iv_f = np.asarray(ivar, dtype=np.float32).copy()
+        iv_f[~np.isfinite(iv_f) | (iv_f < 0.0)] = 0.0
+    else:
+        iv_f = None
+    good = np.isfinite(img_f) & (img_f != 0.0)
+    if iv_f is not None:
+        good &= iv_f > 0.0
+    img_out = np.where(good, img_f, 0.0).astype(np.float32)
+    if iv_f is not None:
+        iv_f = np.where(good, iv_f, 0.0).astype(np.float32)
+    return img_out, iv_f, good
+
+
+def hsc_phot_from_raw(
+    raw_im: np.ndarray,
+    raw_mk: np.ndarray,
+    raw_vr: np.ndarray,
+    mask_bits: dict[str, int],
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Build photometry ``(img, ivar, good)`` from raw HSC HDU 1-3 planes."""
+    bad = np.zeros(raw_mk.shape, dtype=bool)
+    for plane in HSC_BAD_PLANES:
+        bit = mask_bits.get(plane)
+        if bit is not None:
+            bad |= (raw_mk & (1 << int(bit))) != 0
+    iv = np.where(
+        np.isfinite(raw_vr) & (raw_vr > 0.0) & (~bad) & np.isfinite(raw_im),
+        1.0 / np.maximum(raw_vr, 1e-30),
+        0.0,
+    ).astype(np.float32)
+    img_out, iv_out, good = prepare_band_arrays(raw_im, iv)
+    assert iv_out is not None
+    return img_out, iv_out, good
+
+
 def load_band_image(
     tile: str | float | tuple[int, int],
     band: str,
@@ -309,35 +351,23 @@ def load_band_image(
     with fits.open(img_path, memmap=False) as hdul:
         if kind == "hsc":
             hdr = hdul[1].header.copy()
-            img = np.asarray(hdul[1].data, dtype=np.float32)
-            mask = hdul[2].data
-            var = np.asarray(hdul[3].data, dtype=np.float32)
-            bad = np.zeros(mask.shape, dtype=bool)
-            for plane in HSC_BAD_PLANES:
-                bit = hdul[2].header.get("MP_" + plane)
-                if bit is not None:
-                    bad |= (mask & (1 << int(bit))) != 0
-            iv = np.where(
-                np.isfinite(var) & (var > 0.0) & (~bad) & np.isfinite(img),
-                1.0 / np.maximum(var, 1e-30),
-                0.0,
-            ).astype(np.float32)
-        else:
-            idx = 0 if hdul[0].data is not None else 1
-            hdr = hdul[idx].header.copy()
-            img = np.asarray(hdul[idx].data, dtype=np.float32)
-            iv = None
-
-    if kind != "hsc" and weight_path is not None:
-        iv = read_weight_map(weight_path)
-        iv[~np.isfinite(iv) | (iv < 0.0)] = 0.0
-
-    good = np.isfinite(img) & (img != 0.0)
-    if iv is not None:
-        good &= iv > 0.0
-    img = np.where(good, img, 0.0).astype(np.float32)
-    if iv is not None:
-        iv = np.where(good, iv, 0.0).astype(np.float32)
+            mask_bits = {
+                k[3:]: int(v)
+                for k, v in hdul[2].header.items()
+                if k.startswith("MP_")
+            }
+            img, iv, good = hsc_phot_from_raw(
+                np.asarray(hdul[1].data, dtype=np.float32),
+                hdul[2].data,
+                np.asarray(hdul[3].data, dtype=np.float32),
+                mask_bits,
+            )
+            return img, iv, hdr, good
+        idx = 0 if hdul[0].data is not None else 1
+        hdr = hdul[idx].header.copy()
+        raw_im = np.asarray(hdul[idx].data, dtype=np.float32)
+    iv = read_weight_map(weight_path) if weight_path is not None else None
+    img, iv, good = prepare_band_arrays(raw_im, iv)
     return img, iv, hdr, good
 
 

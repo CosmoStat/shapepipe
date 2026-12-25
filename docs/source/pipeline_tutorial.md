@@ -136,7 +136,7 @@ single exposure — inside that unit's own directory:
 | --- | --- |
 | tile, prepare phase | `tile_get_images` → `tile_uncompress` → `tile_find_exposures` |
 | exposure | `exp_get_images` → `exp_split` → `exp_psf` → `exp_persist` → `clean_exposure` |
-| tile, compute phase | `tile_exp_forest` → `tile_merge_headers` → `tile_detect` → `tile_vignets` → `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `clean_tile` |
+| tile, compute phase | `tile_exp_forest` → `tile_merge_headers` → `tile_photometry` → `tile_vignets` → `tile_ngmix` → `tile_merge_cats` → `tile_make_cat` → `clean_tile` |
 
 Each rule calls
 
@@ -247,7 +247,8 @@ with `FLAG_IMAGE = False`.
 
 ## Detect objects on tiles and process stars on single exposures
 
-`tile_detect` detects objects on the tile with `tile_detection_runner`.
+`tile_photometry` detects objects on the tile and, in runs with photometry, fits them in every
+band with Tractor and frostz, all with `tile_photometry_runner`.
 
 `exp_psf` runs the single-exposure single-CCD chain:
 - Objects are detected with `detection_runner`.

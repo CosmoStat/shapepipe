@@ -30,7 +30,7 @@ off the shared disk.
 
 The code runs from a copy made when the job starts, so that editing the checkout
 does not reach it. Snakemake is called twice (workflow/Snakefile says why), the
-second time with any further arguments of `sp run`, such as `--until tile_detect`.
+second time with any further arguments of `sp run`, such as `--until tile_photometry`.
 With `clean: false` the work stays on the node's disk, to look at.
 
 A run starts clean, and nothing resumes inside it: a failed one starts again. A TERM

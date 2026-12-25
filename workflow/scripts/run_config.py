@@ -26,7 +26,7 @@ FROSTZ_BUNDLE = "frostz_bundle-v2-own.npz"
 GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # Bounds within which an object is on a simulated CCD (2048 x 4612 without
-# overscan, 0-based, strict; config_tile_Sx.ini holds MegaCam's DATASEC for
+# overscan, 0-based, strict; config_tile_Ph.ini holds MegaCam's DATASEC for
 # real data).
 # @sc [decision:detection.epoch_membership_ccd_bounds]
 IMAGE_SIMS_CCD_SIZE = "0,2047,0,4611"

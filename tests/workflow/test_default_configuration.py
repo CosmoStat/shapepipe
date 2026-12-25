@@ -1,6 +1,7 @@
 """What a run computes when its config names only its tiles, its inputs and its
 bands: the configuration the science tests run, on every kind of input."""
 
+import subprocess
 from types import SimpleNamespace
 
 import pytest
@@ -72,8 +73,8 @@ def test_five_bands_fit_the_psf_with_colours(plan, photometry, colours):
 
 def test_photometry_runs_eight_processes(plan, photometry, colours):
     _, jobs, _ = plan(**photometry, gaia_colour_cat=colours)
-    tractor = jobs["tile_tractor"]
-    assert "export SP_THREADS=8 " in tractor.shellcmd
+    photometry = jobs["tile_photometry"]
+    assert "export SP_THREADS=8 " in photometry.shellcmd
 
 
 @pytest.mark.parametrize("prior, fitted", [
@@ -144,7 +145,7 @@ def test_named_star_colours_ignored_warn_when_colour_term_dropped(
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
 def test_a_fitted_psf_makes_the_detection_filters(plan, mode):
     exports, _, _ = plan(mode)
-    assert exports["tile_detect"]["SP_PSF"] == "fitted"
+    assert exports["tile_photometry"]["SP_PSF"] == "fitted"
 
 
 def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
@@ -152,9 +153,21 @@ def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
     exports, jobs, log = plan("image_sims", "fake")
     assert "SP_GAIA_BINARY_CAT" not in exports["exp_psf"]
     assert "SP_PSFEX_REG_PRIOR" not in exports["exp_psf"]
-    assert '-c "$SP_CONFIG/config_tile_Sx.ini"' in jobs["tile_detect"].shellcmd
-    assert exports["tile_detect"]["SP_PSF"] == "fake"
+    assert '-c "$SP_CONFIG/config_tile_Ph.ini"' in jobs["tile_photometry"].shellcmd
+    assert exports["tile_photometry"]["SP_PSF"] == "fake"
     assert "colour" not in log
+
+
+@pytest.mark.parametrize("mode, psf", [
+    ("data", "fitted"), ("image_sims", "fitted"), ("image_sims", "fake")])
+@pytest.mark.parametrize("use_phot", [False, True])
+def test_every_rule_is_valid_bash(plan, photometry, mode, psf, use_phot):
+    _, jobs, _ = plan(
+        mode, psf, **(photometry if use_phot else {"tractor": {"bands": None}}))
+    for rule, job in jobs.items():
+        check = subprocess.run(
+            ["bash", "-n"], input=job.shellcmd, text=True, capture_output=True)
+        assert check.returncode == 0, f"{rule}: {check.stderr}"
 
 
 def test_explicit_none_opts_out_of_gaia_files_on_data(plan, photometry):

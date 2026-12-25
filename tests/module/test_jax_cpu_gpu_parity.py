@@ -647,7 +647,7 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
             class ZBand:
                 offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
 
-                def __init__(self, path, cat_path, ra, dec):
+                def __init__(self, *args):
                     pass
 
                 def stamps(self, ra, dec, noise):
