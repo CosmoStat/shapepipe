@@ -20,6 +20,8 @@ Key optimizations over the initial prototype:
 
 from __future__ import annotations
 
+import contextlib
+import fcntl
 import os
 from functools import partial
 from typing import NamedTuple
@@ -42,7 +44,9 @@ if os.environ.get("SP_JAX_CACHE_DIR"):
         "jax_compilation_cache_dir",
         os.environ["SP_JAX_CACHE_DIR"],
     )
-    jax.config.update("jax_persistent_cache_min_compile_time_secs", 1.0)
+    jax.config.update("jax_persistent_cache_enable_xla_caches", "all")
+    jax.config.update("jax_persistent_cache_min_compile_time_secs", 0.0)
+    jax.config.update("jax_persistent_cache_min_entry_size_bytes", 0)
 
 from .constants import (  # noqa: E402
     DX_MAX_PIX,
@@ -50,6 +54,7 @@ from .constants import (  # noqa: E402
     N_MAX,
     N_MIN,
     NPAR,
+    PIX_SCALE,
     PRIOR_SIG,
     RE_MAX_PIX,
     RE_MIN_PIX,
@@ -89,6 +94,41 @@ LAMBDA_STOP = 1e6
 MAX_STEPS = 40
 
 _COMPILED_GAAP: dict[tuple, object] = {}
+_COMPILED_CACHE_KEYS: set[tuple[str, str]] = set()
+
+
+@contextlib.contextmanager
+def _compile_lock(key: str):
+    """Serialize first-time compilation per shape key across processes sharing
+    ``SP_JAX_CACHE_DIR``.
+
+    JAX's unbounded ``LRUCache`` writes cache entries directly without locking
+    or atomic rename; taking a per-key ``flock`` on the first call for each
+    shape prevents concurrent workers from reading truncated entries or
+    duplicating compilation while keeping distinct shapes compiling in parallel.
+    """
+    cache_dir = os.environ.get("SP_JAX_CACHE_DIR", "").strip()
+    tag = (cache_dir, key)
+    if not cache_dir or tag in _COMPILED_CACHE_KEYS:
+        yield
+        return
+    lock_dir = os.path.join(cache_dir, ".locks")
+    try:
+        os.makedirs(lock_dir, exist_ok=True)
+        fd = open(os.path.join(lock_dir, f"{key}.lock"), "a+b")
+    except OSError:
+        _COMPILED_CACHE_KEYS.add(tag)
+        yield
+        return
+    try:
+        fcntl.flock(fd.fileno(), fcntl.LOCK_EX)
+        yield
+    finally:
+        try:
+            fcntl.flock(fd.fileno(), fcntl.LOCK_UN)
+        finally:
+            fd.close()
+        _COMPILED_CACHE_KEYS.add(tag)
 
 
 def fft_size(stamp_s: int) -> int:
@@ -454,9 +494,18 @@ def _trial(state, scene, psf_k, tables, sky, one_by_one=False) -> State:
     )
 
     n_src, n_bands = len(theta), len(scene.data)
-    templates = _each_source(
-        _template_one, scene.active, theta, scene, psf_k, tables, one_by_one
-    ).reshape(n_src, n_bands, -1)
+    if one_by_one:
+        need_draw = scene.active & (first | scene.free)
+        drawn = _each_source(
+            _template_one, need_draw, theta, scene, psf_k, tables, True
+        ).reshape(n_src, n_bands, -1)
+        templates = jnp.where(
+            need_draw[:, None, None], drawn, state.templates
+        )
+    else:
+        templates = _each_source(
+            _template_one, scene.active, theta, scene, psf_k, tables, False
+        ).reshape(n_src, n_bands, -1)
     flux, gram, resid, chi2b = _solve_fluxes(
         *_augment_sky(templates, scene.active, sky),
         scene.data.reshape(n_bands, -1),
@@ -483,20 +532,61 @@ def _slopes(state, scene, psf_k, tables, sky, one_by_one=False) -> State:
     """The derivatives at the state's shapes, the fluxes following at their best."""
     n_src, n_bands = len(state.theta), len(scene.data)
     n_shape = n_src * NPAR
-    jac = _each_source(
-        _gradient_one, scene.active & scene.free, state.theta, scene, psf_k,
-        tables, one_by_one,
-    ).reshape(n_src, NPAR, n_bands, -1)
-    jac = jac * state.flux.T[:n_src, None, :, None]
-    jac = jac.reshape(n_shape, n_bands, -1)
-    jac_w = jac * scene.ivar.reshape(n_bands, -1)
-    light, _ = _augment_sky(state.templates, scene.active, sky)
+    n_pix = scene.data.shape[1] * scene.data.shape[2]
+    sw = jnp.sqrt(jnp.maximum(scene.ivar.reshape(n_bands, -1), 0.0))
+    used = scene.active & scene.free
 
-    cross = jnp.einsum("ibp,kbp->bki", jac_w, light).astype(jnp.float64)
+    def one_src(args):
+        u, th_k, x0_k, y0_k, pt_k, fl_k = args
+
+        def work():
+            g = (
+                _gradient_one(
+                    th_k, x0_k, y0_k, pt_k, psf_k, *_grid(tables)
+                )
+                .reshape(NPAR, n_bands, n_pix)
+                .transpose(1, 0, 2)
+            )
+            return g * (fl_k[:, None, None] * sw[:, None, :])
+
+        return jax.lax.cond(
+            u,
+            work,
+            lambda: jnp.zeros((n_bands, NPAR, n_pix), dtype=jnp.float32),
+        )
+
+    each = jax.lax.map if one_by_one else lambda f, xs: jax.vmap(f)(xs)
+    jw_kb = each(
+        one_src,
+        (
+            used,
+            state.theta,
+            scene.x0,
+            scene.y0,
+            scene.point,
+            state.flux.T[:n_src],
+        ),
+    )
+    light, _ = _augment_sky(state.templates, scene.active, sky)
+    light_w = (light * sw[None]).transpose(1, 0, 2)
+    resid_w = state.resid * sw
+
+    def one_band(acc, band_i):
+        jw_b = jw_kb[:, band_i, :, :].reshape(n_shape, n_pix)
+        return (
+            acc + jw_b @ jw_b.T,
+            (light_w[band_i] @ jw_b.T, jw_b @ resid_w[band_i]),
+        )
+
+    hess_raw, (cross_f32, grad_b) = jax.lax.scan(
+        one_band,
+        jnp.zeros((n_shape, n_shape), dtype=jnp.float32),
+        jnp.arange(n_bands),
+    )
+    cross = cross_f32.astype(jnp.float64)
     shift = jnp.linalg.solve(state.gram.astype(jnp.float64), cross)
-    hess = jac_w.reshape(n_shape, -1) @ jac.reshape(n_shape, -1).T
-    hess = hess - jnp.einsum("bki,bkj->ij", cross, shift)
-    grad = jnp.einsum("ibp,bp->i", jac_w, state.resid)
+    hess = hess_raw - jnp.einsum("bki,bkj->ij", cross, shift)
+    grad = jnp.sum(grad_b, axis=0)
 
     prior = (scene.free[:, None] / _PRIOR_SIG**2).reshape(-1)
     return state._replace(
@@ -674,7 +764,7 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor, raw_ivar=None):
     sw_flux, sw_var = _shape_weighted_one(
         state.theta[0], scene.x0[0], scene.y0[0], scene.point[0], psf_k, resid,
         flux, templates[0], light, used, cov, ivar, kx, ky, stamp_s, fft_n,
-        jnp.where(sig_floor > 0.0, sig_floor, 0.7 / 0.1857),
+        jnp.where(sig_floor > 0.0, sig_floor, 0.7 / PIX_SCALE),
         ivar_raw=noise_ivar_flat,
     )
     # GAaP sums the sky-subtracted stamp, using the fitted scene model on
@@ -946,6 +1036,7 @@ def fit_scenes(
     sig_floor: float = 0.0,
     start: np.ndarray | None = None,
     model_err: np.ndarray | float = 0.0,
+    pix_scale: float = PIX_SCALE,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes of ``K`` sources on a GPU or a CPU.
 
@@ -994,9 +1085,17 @@ def fit_scenes(
         jax.device_put(tables, dev),
         on_device(sky, bool),
     )
-    sig_floor = on_device(sig_floor, np.float32)
+    sig_floor_val = (
+        float(sig_floor) if float(sig_floor) > 0.0 else 0.7 / float(pix_scale)
+    )
+    sig_floor = on_device(sig_floor_val, np.float32)
 
     if chunk == 1:
+        me_key = f"model_err_{dev.platform}_{n_bands}_{stamp_s}"
+        fit_key = (
+            f"fit_{dev.platform}_{psf_k.shape[0]}_{n_bands}"
+            f"_{stamp_s}_{x0.shape[1]}"
+        )
         fits = []
         for i in range(n_scenes):
             th_i, sc_i = jax.device_put(
@@ -1004,22 +1103,27 @@ def fit_scenes(
             )
             raw_iv_i = sc_i.ivar
             if model_err[i] > 0.0:
-                sc_i = sc_i._replace(
-                    ivar=_apply_model_error(sc_i.data, raw_iv_i, model_err[i])
-                )
-            fits.append(
-                jax.tree.map(
-                    lambda x: x[None],
-                    jax.device_get(
-                        _fit_alone(
-                            th_i, sc_i, raw_iv_i, n_iter, sig_floor, *shared
+                with _compile_lock(me_key):
+                    sc_i = sc_i._replace(
+                        ivar=_apply_model_error(
+                            sc_i.data, raw_iv_i, model_err[i]
                         )
-                    ),
+                    )
+            with _compile_lock(fit_key):
+                fit_i = jax.device_get(
+                    _fit_alone(
+                        th_i, sc_i, raw_iv_i, n_iter, sig_floor, *shared
+                    )
                 )
-            )
+            fits.append(jax.tree.map(lambda x: x[None], fit_i))
     else:
         # Always the same number of scenes, for which the code is compiled.
         room = room_for(chunk)
+        me_key = f"model_err_bat_{dev.platform}_{n_bands}_{stamp_s}_{room}"
+        fit_key = (
+            f"fit_bat_{dev.platform}_{psf_k.shape[0]}_{n_bands}"
+            f"_{stamp_s}_{x0.shape[1]}_{chunk}"
+        )
         fits = []
         for first in range(0, n_scenes, room):
             def fill(x):
@@ -1031,13 +1135,15 @@ def fit_scenes(
             th_b, sc_b = jax.tree.map(fill, (theta, scenes))
             raw_iv_b = sc_b.ivar
             if model_err.any():
-                sc_b = sc_b._replace(ivar=_apply_model_error(
-                    sc_b.data, raw_iv_b, fill(model_err)[:, None, None, None]
+                with _compile_lock(me_key):
+                    sc_b = sc_b._replace(ivar=_apply_model_error(
+                        sc_b.data, raw_iv_b, fill(model_err)[:, None, None, None]
+                    ))
+            with _compile_lock(fit_key):
+                fits += jax.device_get(_fit_together(
+                    th_b, sc_b, raw_iv_b,
+                    min(n_scenes - first, room), n_iter, sig_floor, chunk, *shared,
                 ))
-            fits += jax.device_get(_fit_together(
-                th_b, sc_b, raw_iv_b,
-                min(n_scenes - first, room), n_iter, sig_floor, chunk, *shared,
-            ))
     return {
         k: np.concatenate([fit[k] for fit in fits])[:n_scenes]
         for k in fits[0]

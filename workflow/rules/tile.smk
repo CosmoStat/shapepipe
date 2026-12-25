@@ -82,6 +82,7 @@ def photometry_env(tile):
         env["SP_TRACTOR_BAND_DIRS"] = ",".join(TRACTOR_CFG["band_dirs"])
         env["SP_TRACTOR_BANDS"] = ",".join(TILE_BANDS[tile])
         env["SP_TRACTOR_DUST_MAP"] = str(TRACTOR_CFG.get("dust_map") or "")
+        env["SP_JAX_CACHE_DIR"] = f"{RUN_DIR}/.jax-cache"
     if FROSTZ_PHOTOZ:
         env["SP_FROSTZ_BUNDLE"] = FROSTZ_BUNDLE
     return env

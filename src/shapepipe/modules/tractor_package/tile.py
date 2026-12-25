@@ -24,6 +24,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
+from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import binary_closing, gaussian_filter, label, median_filter
 from scipy.spatial import cKDTree
 
@@ -379,6 +380,48 @@ def load_band_image(
     return img, iv, hdr, good
 
 
+def read_band_header(
+    tile: str | float | tuple[int, int],
+    band: str,
+    search_dirs: Iterable[str | Path],
+    sp_run: str | Path | None = None,
+    weightless: Iterable[str] = (),
+) -> tuple[fits.Header, tuple[int, int]]:
+    """Read only the science FITS header and ``(height, width)`` for one band."""
+    img_path, _, kind = find_band_files(
+        tile, band, search_dirs, sp_run=sp_run, weightless=weightless
+    )
+    with fits.open(img_path, memmap=False) as hdul:
+        if kind == "hsc":
+            hdu = hdul[1]
+        else:
+            hdu = hdul[0] if hdul[0].header.get("NAXIS", 0) >= 2 else hdul[1]
+        hdr = hdu.header.copy()
+        shape = (
+            int(hdr.get("ZNAXIS2", hdr["NAXIS2"])),
+            int(hdr.get("ZNAXIS1", hdr["NAXIS1"])),
+        )
+    return hdr, shape
+
+
+def pixel_scale_arcsec(hdr: fits.Header) -> float:
+    """Return the coadd's geometric-mean pixel scale [arcsec / pix] from its WCS.
+
+    Falls back to :data:`PIX_SCALE` when ``hdr`` carries no celestial WCS scale.
+    """
+    try:
+        wcs = WCS(hdr, naxis=2)
+        if not wcs.has_celestial:
+            return float(PIX_SCALE)
+        scales = proj_plane_pixel_scales(wcs) * 3600.0
+    except Exception:
+        return float(PIX_SCALE)
+    geom = float(np.sqrt(scales[0] * scales[1]))
+    if not np.isfinite(geom) or geom <= 0.0:
+        return float(PIX_SCALE)
+    return geom
+
+
 def same_grid(hdr0: fits.Header, hdr1: fits.Header) -> bool:
     """Return True if two FITS headers share the exact same TAN pixel grid."""
     for key in ("NAXIS1", "NAXIS2"):
@@ -410,7 +453,55 @@ def pixel_xy(
 
 
 _MESH_STATS_NUMBA = None
+_BLOCK_SUM_NUMBA = None
 _MESH_STATS_LOCK = threading.Lock()
+
+
+def _get_block_sum_numba():
+    """Compile (once, thread-safely) the nogil Numba kernel for 5x5 block stats."""
+    global _BLOCK_SUM_NUMBA
+    if _BLOCK_SUM_NUMBA is not None:
+        return _BLOCK_SUM_NUMBA
+    with _MESH_STATS_LOCK:
+        if _BLOCK_SUM_NUMBA is not None:
+            return _BLOCK_SUM_NUMBA
+        from numba import njit
+
+        use_cache = bool(
+            os.environ.get("NUMBA_CACHE_DIR")
+            or os.access(os.path.dirname(os.path.abspath(__file__)), os.W_OK)
+        )
+
+        @njit(nogil=True, cache=use_cache)
+        def _block_sum_kernel(img, sky, nblock):
+            ny = img.shape[0] // nblock
+            nx = img.shape[1] // nblock
+            blk = np.empty((ny, nx), dtype=np.float32)
+            gblk = np.empty((ny, nx), dtype=np.bool_)
+            for iy in range(ny):
+                y0 = iy * nblock
+                for ix in range(nx):
+                    x0 = ix * nblock
+                    acc = np.float32(0.0)
+                    ok = True
+                    for dy in range(nblock):
+                        r = y0 + dy
+                        for dx in range(nblock):
+                            c = x0 + dx
+                            acc += np.float32(img[r, c])
+                            if not sky[r, c]:
+                                ok = False
+                    blk[iy, ix] = acc
+                    gblk[iy, ix] = ok
+            return blk, gblk
+
+        _block_sum_kernel(
+            np.zeros((5, 5), dtype=np.float32),
+            np.ones((5, 5), dtype=np.bool_),
+            5,
+        )
+        _BLOCK_SUM_NUMBA = _block_sum_kernel
+        return _BLOCK_SUM_NUMBA
 
 
 def _get_mesh_stats_numba():
@@ -627,14 +718,10 @@ def calibrate_band(
     }
 
     nblock = 5
-    hh = (img_sub.shape[0] // nblock) * nblock
-    ww = (img_sub.shape[1] // nblock) * nblock
-    blk = img_sub[:hh, :ww].reshape(hh // nblock, nblock, ww // nblock, nblock)
-    blk = blk.sum(axis=(1, 3))
-    gblk = (
-        sky[:hh, :ww]
-        .reshape(hh // nblock, nblock, ww // nblock, nblock)
-        .all(axis=(1, 3))
+    blk, gblk = _get_block_sum_numba()(
+        np.ascontiguousarray(img_sub, dtype=np.float32),
+        np.ascontiguousarray(sky, dtype=np.bool_),
+        nblock,
     )
     _, sb = mesh_stats(blk, gblk, cell=max(cell // nblock, 8))
     ratio = sb / (nblock * sig[: sb.shape[0], : sb.shape[1]])

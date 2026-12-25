@@ -2150,3 +2150,201 @@ def test_a_saturated_star_is_measured_by_its_wings():
     star, _ = fit_tile_arrays(**fit, point=lost)
     assert star["re_arcsec"][0] == 0.0
     np.testing.assert_allclose(star["flux"][0, 0], 2e5, rtol=0.02)
+
+
+def test_pixel_scale_from_coadd_header_and_fallback(tmp_path):
+    """pixel_scale_arcsec reads WCS scale from the coadd header and falls back
+    to PIX_SCALE when no celestial WCS is present; TractorPhotometry uses it."""
+    pytest.importorskip("pyarrow")
+    assert tile.pixel_scale_arcsec(fits.Header()) == pytest.approx(PIX_SCALE)
+
+    custom_scale = 0.25
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crpix = [64.0, 64.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-custom_scale, 0.0], [0.0, custom_scale]]) / 3600.0
+    hdr = wcs.to_header()
+    assert tile.pixel_scale_arcsec(hdr) == pytest.approx(custom_scale, rel=1e-6)
+
+    rng = np.random.default_rng(17)
+    ny, nx = 128, 128
+    psf = _gaussian_psf(21, 2.0)
+    psf_k = jax_backend.precompute_psf_k(psf[None], jax_backend.fft_size(32))
+    img = rng.normal(0.0, 0.2, (ny, nx)).astype(np.float32)
+    th = np.array([[0.0, 0.0, np.log(2.5), 1.2, 0.0, 0.0]], dtype=np.float32)
+    stamp = _render_scene(
+        th, np.array([[800.0]], dtype=np.float32), [16.0], [16.0], psf_k, 32
+    )[0]
+    img[48:80, 48:80] += stamp
+    iv = np.full((ny, nx), 25.0, dtype=np.float32)
+
+    fits.PrimaryHDU(data=img, header=hdr).writeto(
+        tmp_path / "CFIS.254.287.r.fits"
+    )
+    fits.PrimaryHDU(data=iv, header=hdr).writeto(
+        tmp_path / "CFIS.254.287.r.weight.fits"
+    )
+
+    ra, dec = wcs.all_pix2world([64.0], [64.0], 0)
+    det_path = tmp_path / "det.npz"
+    np.savez(
+        det_path,
+        XWIN_WORLD=ra,
+        YWIN_WORLD=dec,
+        MAG_AUTO=np.array([20.5]),
+        FLUX_RADIUS=np.array([3.2]),
+        FLAGS=np.array([0], dtype=np.int32),
+    )
+    out_pq = tmp_path / "tractor_phot-254-287.parquet"
+    meta = TractorPhotometry(
+        det_cat_path=det_path,
+        tile_id="254.287",
+        band_dirs=[tmp_path],
+        output_path=out_pq,
+        bands=("r",),
+        backend="cpu",
+    ).process(
+        psf_override={"r": np.repeat(psf[None], tile.PSF_CELLS**2, axis=0)}
+    )
+
+    assert meta["pix_scale_arcsec"] == pytest.approx(custom_scale, rel=1e-6)
+    import pyarrow.parquet as pq
+
+    tbl = pq.read_table(out_pq)
+    assert float(tbl["TRACTOR_RE"][0].as_py()) == pytest.approx(
+        2.5 * custom_scale, rel=0.15
+    )
+    assert meta["band_info"]["r"]["psf_fwhm_med"] == pytest.approx(
+        tile.psf_fwhm_pix(psf) * custom_scale, rel=1e-5
+    )
+
+
+def test_fixed_neighbor_template_cache_matches_vmap():
+    """Skipping _template_one for fixed (free=False) neighbours in CPU
+    one_by_one mode and band-by-band _slopes match batched vmap parity."""
+    rng = np.random.default_rng(101)
+    stamp_s = 32
+    fft_n = jax_backend.fft_size(stamp_s)
+    psfs = np.stack([_gaussian_psf(21, s) for s in (1.7, 2.1, 2.5)])
+    psf_k = jax_backend.precompute_psf_k(psfs[None], fft_n)
+    x0 = np.array([[15.5, 22.0]], dtype=np.float32)
+    y0 = np.array([[16.0, 17.5]], dtype=np.float32)
+    th_true = np.array(
+        [
+            [0.2, -0.1, np.log(2.2), 1.5, 0.1, -0.05],
+            [0.0, 0.0, np.log(1.8), 1.2, 0.0, 0.0],
+        ],
+        dtype=np.float32,
+    )
+    img = _render_scene(
+        th_true,
+        np.array([[700.0, 900.0, 1100.0], [300.0, 350.0, 400.0]], np.float32),
+        x0[0],
+        y0[0],
+        psf_k[0],
+        stamp_s,
+    )
+    data = (img + rng.normal(0.0, 0.5, img.shape).astype(np.float32))[None]
+    ivar = np.full_like(data, 4.0)
+    th0 = np.array(
+        [
+            [
+                [0.0, 0.0, np.log(1.9), 1.2, 0.0, 0.0],
+                [0.0, 0.0, np.log(1.8), 1.2, 0.0, 0.0],
+            ]
+        ],
+        dtype=np.float32,
+    )
+    active = np.array([[True, True]])
+    free = np.array([[True, False]])
+    point = np.zeros_like(active)
+    pidx = np.zeros(1, dtype=np.int32)
+
+    out_one = jax_backend.fit_scenes(
+        data, ivar, psf_k, pidx, x0, y0, th0, point, active, free=free,
+        n_iter=15, chunk=1,
+    )
+    out_bat = jax_backend.fit_scenes(
+        data, ivar, psf_k, pidx, x0, y0, th0, point, active, free=free,
+        n_iter=15, chunk=8,
+    )
+    np.testing.assert_allclose(out_one["flux"], out_bat["flux"], rtol=1e-5, atol=1e-4)
+    np.testing.assert_allclose(
+        out_one["flux_var_tot"], out_bat["flux_var_tot"], rtol=1e-4
+    )
+    np.testing.assert_allclose(out_one["theta"], out_bat["theta"], atol=1e-5)
+
+
+def test_block_sum_numba_matches_numpy():
+    """Numba 5x5 block reduction in calibrate_band matches NumPy reshape."""
+    rng = np.random.default_rng(9)
+    img = rng.normal(0.0, 2.0, (53, 57)).astype(np.float32)
+    sky = rng.random((53, 57)) > 0.1
+    blk, gblk = tile._get_block_sum_numba()(img, sky, 5)
+    ref_blk = img[:50, :55].reshape(10, 5, 11, 5).sum(axis=(1, 3))
+    ref_gblk = sky[:50, :55].reshape(10, 5, 11, 5).all(axis=(1, 3))
+    np.testing.assert_allclose(blk, ref_blk, rtol=1e-6, atol=1e-6)
+    np.testing.assert_array_equal(gblk, ref_gblk)
+
+
+def test_compile_cache_concurrent_workers_no_warning(tmp_path):
+    """Concurrent workers sharing an empty SP_JAX_CACHE_DIR compile cleanly
+    without truncated-entry warnings and return identical fits."""
+    import os
+    import subprocess
+    import sys
+
+    cache_dir = tmp_path / "jax-cache"
+    cache_dir.mkdir()
+    script = """
+import os, sys, warnings
+import numpy as np
+from shapepipe.modules.tractor_package import jax_backend
+
+rng = np.random.default_rng(7)
+s = 32
+psf = np.exp(-0.5 * ((np.arange(15) - 7)[:, None]**2 + (np.arange(15) - 7)[None, :]**2) / 4.0)
+psf = (psf / psf.sum()).astype(np.float32)
+psf_k = jax_backend.precompute_psf_k(psf[None, None], jax_backend.fft_size(s))
+data = rng.normal(0.0, 0.5, (2, 1, s, s)).astype(np.float32)
+data[:, 0, 12:20, 12:20] += 50.0
+ivar = np.full_like(data, 4.0)
+x0 = np.full((2, 1), 16.0, np.float32)
+y0 = np.full((2, 1), 16.0, np.float32)
+th0 = np.tile(np.array([0.0, 0.0, np.log(2.0), 1.2, 0.0, 0.0], np.float32), (2, 1, 1))
+active = np.ones((2, 1), bool)
+point = np.zeros((2, 1), bool)
+pidx = np.zeros(2, np.int32)
+out = jax_backend.fit_scenes(
+    data, ivar, psf_k, pidx, x0, y0, th0, point, active, n_iter=8, chunk=1, model_err=0.05
+)
+print(f"FLUX={out['flux'][0, 0]:.6f}")
+"""
+    env = {
+        **os.environ,
+        "SP_JAX_CACHE_DIR": str(cache_dir),
+        "JAX_PLATFORMS": "cpu",
+        "XLA_FLAGS": "--xla_cpu_multi_thread_eigen=false intra_op_parallelism_threads=1",
+        "OMP_NUM_THREADS": "1",
+    }
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", script],
+            env=env,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+    results = [p.communicate(timeout=120) for p in procs]
+    fluxes = []
+    for p, (out, err) in zip(procs, results):
+        assert p.returncode == 0, f"worker failed: {err}"
+        assert "Error reading persistent compilation cache entry" not in err, err
+        assert "incomplete or truncated stream" not in err, err
+        line = [ln for ln in out.splitlines() if ln.startswith("FLUX=")][0]
+        fluxes.append(line)
+    assert len(set(fluxes)) == 1
+    assert any(p.name.endswith("-cache") for p in cache_dir.iterdir())

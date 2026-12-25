@@ -233,6 +233,7 @@ def fit_tile_arrays(
     model_err: float = MODEL_ERR_FRAC,
     flags: np.ndarray | None = None,
     point: np.ndarray | None = None,
+    pix_scale: float = PIX_SCALE,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
@@ -331,8 +332,8 @@ def fit_tile_arrays(
             fwhms = [f for f in fwhms if np.isfinite(f) and f > 0.0]
             if fwhms:
                 band_sig_med.append(float(np.median(fwhms)) / 2.35482005)
-        sig_psf_max = max(band_sig_med) if band_sig_med else (0.7 / PIX_SCALE)
-        sw_sig_floor = float(max(1.15 * sig_psf_max, 0.5 / PIX_SCALE))
+        sig_psf_max = max(band_sig_med) if band_sig_med else (0.7 / pix_scale)
+        sw_sig_floor = float(max(1.15 * sig_psf_max, 0.5 / pix_scale))
     else:
         sw_sig_floor = float(sig_floor)
 
@@ -425,7 +426,7 @@ def fit_tile_arrays(
         sig_w = np.minimum(
             np.sqrt(
                 (fr_clean[idx] / m / 1.1774) ** 2
-                + (0.7 / (PIX_SCALE * m)) ** 2
+                + (0.7 / (pix_scale * m)) ** 2
             ),
             bucket.S / 6.0,
         )
@@ -448,6 +449,7 @@ def fit_tile_arrays(
             sig_w=sig_w.astype(np.float32),
             sig_floor=sw_sig_floor / m,
             model_err=model_errs[idx],
+            pix_scale=pix_scale,
         )
 
     def _fit(rows, sky, store):
@@ -465,6 +467,21 @@ def fit_tile_arrays(
             parts += [(b, loc[i : i + size]) for i in range(0, len(loc), size)]
         # The slowest scenes first, so that no worker is left with them.
         parts.sort(key=lambda p: -(buckets[p[0]].S ** 2) * buckets[p[0]].K)
+        if use_mp and len(parts) > 1:
+            # Dispatch one part per distinct (S, K) bucket first so workers
+            # populate distinct XLA cache entries in parallel instead of
+            # queueing behind one bucket's compile lock on a cold run.
+            first_per_bucket = []
+            rest = []
+            seen_sk = set()
+            for p in parts:
+                sk = (buckets[p[0]].S, buckets[p[0]].K)
+                if sk not in seen_sk:
+                    seen_sk.add(sk)
+                    first_per_bucket.append(p)
+                else:
+                    rest.append(p)
+            parts = first_per_bucket + rest
 
         def _fit_part(p):
             bucket = buckets[p[0]]
@@ -511,7 +528,7 @@ def fit_tile_arrays(
 
         th_t = res["theta"][:, 0]
         out["re_arcsec"][idx] = np.where(
-            point[idx], 0.0, np.exp(th_t[:, 2]) * PIX_SCALE * bucket.bin
+            point[idx], 0.0, np.exp(th_t[:, 2]) * pix_scale * bucket.bin
         )
         out["sersic_n"][idx] = th_t[:, 3]
         out["g1"][idx] = th_t[:, 4]
@@ -604,7 +621,7 @@ def fit_tile_arrays(
     ):
         out[k] = np.where(ok_mask, out[k], np.nan).astype(np.float32)
 
-    out["sw_sig_floor_arcsec"] = np.float32(sw_sig_floor * PIX_SCALE)
+    out["sw_sig_floor_arcsec"] = np.float32(sw_sig_floor * pix_scale)
     return out, eng_name
 
 
@@ -813,39 +830,32 @@ class TractorPhotometry:
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
-        grid: dict[str, np.ndarray] = {}
 
-        def _load_and_prep(band_name: str):
-            if band_name in self.preloaded:
-                raw_im, raw_iv, hdr_b = self.preloaded[band_name]
-                img_b, iv_b, good_b = tile.prepare_band_arrays(raw_im, raw_iv)
-            elif band_name in coadds:
-                coadd = coadds[band_name]
-                hdr_b = coadd.wcs_header.copy()
-                img_b, iv_b, good_b = tile.hsc_phot_from_raw(
-                    coadd.image, coadd.mask, coadd.variance, coadd.mask_bits
-                )
-            else:
-                img_b, iv_b, hdr_b, good_b = tile.load_band_image(
-                    self.tile_id, band_name, self.band_dirs, sp_run=self.sp_run,
-                    weightless=self.weightless_bands,
-                )
-            if not grid:  # the first band sets the grid of all
-                x, y = tile.pixel_xy(hdr_b, ra, dec)
-                grid.update(x=x, y=y, clear=tile.clear_of_objects(
-                    img_b.shape, x, y, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
-                ))
-            img_c, iv_c, inf = tile.calibrate_band(
-                img_b, iv_b, good_b, inplace=True, clear=grid["clear"]
+        # Read band 0's header alone to establish the tile WCS grid, pixel scale,
+        # and object-free sky mask so every band loads and calibrates in parallel.
+        b0 = bands_loaded[0]
+        if b0 in self.preloaded:
+            raw_im0, _, hdr0 = self.preloaded[b0]
+            height, width = raw_im0.shape
+        elif b0 in coadds:
+            hdr0 = coadds[b0].wcs_header.copy()
+            height, width = coadds[b0].image.shape
+        else:
+            hdr0, (height, width) = tile.read_band_header(
+                self.tile_id, b0, self.band_dirs, sp_run=self.sp_run,
+                weightless=self.weightless_bands,
             )
-            del good_b
-            return band_name, img_c, iv_c, hdr_b, inf
+        pix_scale = tile.pixel_scale_arcsec(hdr0)
+        x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
+        clear = tile.clear_of_objects(
+            (height, width), x_pix, y_pix, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
+        )
 
         def _build_psf_for_band(b, img_c, iv_c, inf):
             if psf_override is not None and b in psf_override:
                 psf_b = np.asarray(psf_override[b], dtype=np.float32)
                 fw = np.array(
-                    [tile.psf_fwhm_pix(p) * PIX_SCALE for p in psf_b]
+                    [tile.psf_fwhm_pix(p) * pix_scale for p in psf_b]
                 )
                 inf["psf_source"] = "override"
                 inf["psf_wing_corr"] = 1.0
@@ -864,7 +874,7 @@ class TractorPhotometry:
                     inf["coverage"] = float((iv_c > 0.0).mean())
                     return None
                 fw = np.array(
-                    [tile.psf_fwhm_pix(p) * PIX_SCALE for p in psf_b]
+                    [tile.psf_fwhm_pix(p) * pix_scale for p in psf_b]
                 )
                 inf["psf_source"] = "empirical_stack"
                 inf["psf_stars"] = len(x_used)
@@ -877,55 +887,81 @@ class TractorPhotometry:
             return psf_b
 
         n_avail = len(bands_loaded)
-        # Load band 0 first to determine tile dimensions and WCS grid, then
-        # allocate the contiguous stacks and fill remaining bands concurrently
-        # in place without holding a duplicate copy of every band in host RAM.
-        first = _load_and_prep(bands_loaded[0])
-        _, img0, iv0, hdr0, inf0 = first
-        height, width = img0.shape
         img_stack = np.empty((n_avail, height, width), dtype=np.float32)
         ivar_stack = np.empty((n_avail, height, width), dtype=np.float32)
-        img_stack[0] = img0
-        ivar_stack[0] = iv0
-        band_info[bands_loaded[0]] = inf0
-        del first, img0, iv0
 
         def _load_into_slot(slot: int):
             bn = bands_loaded[slot]
-            item = _load_and_prep(bn)
-            _, ic, ivc, hdr_b, infb = item
-            if not tile.same_grid(hdr0, hdr_b):
+            if bn in self.preloaded:
+                raw_im, raw_iv, hdr_b = self.preloaded[bn]
+                img_b, iv_b, good_b = tile.prepare_band_arrays(raw_im, raw_iv)
+            elif bn in coadds:
+                coadd = coadds[bn]
+                hdr_b = coadd.wcs_header.copy()
+                img_b, iv_b, good_b = tile.hsc_phot_from_raw(
+                    coadd.image, coadd.mask, coadd.variance, coadd.mask_bits
+                )
+            else:
+                img_b, iv_b, hdr_b, good_b = tile.load_band_image(
+                    self.tile_id, bn, self.band_dirs, sp_run=self.sp_run,
+                    weightless=self.weightless_bands,
+                )
+            if slot > 0 and not tile.same_grid(hdr0, hdr_b):
                 raise ValueError(
                     f"Band {bn} WCS grid differs from {bands_loaded[0]}"
                 )
+            ic, ivc, infb = tile.calibrate_band(
+                img_b, iv_b, good_b, inplace=True, clear=clear
+            )
+            del good_b
             img_stack[slot] = ic
             ivar_stack[slot] = ivc
             del ic, ivc
             return bn, infb
 
-        n_io_workers = min(4, n_avail, threads.claimed())
+        n_io_workers = min(n_avail, max(1, threads.claimed()))
         if n_avail > 1 and n_io_workers > 1:
-            with ThreadPoolExecutor(
-                max_workers=min(n_io_workers, n_avail - 1)
-            ) as pool:
-                for bn, infb in pool.map(_load_into_slot, range(1, n_avail)):
+            with ThreadPoolExecutor(max_workers=n_io_workers) as pool:
+                for bn, infb in pool.map(_load_into_slot, range(n_avail)):
                     band_info[bn] = infb
         else:
-            for slot in range(1, n_avail):
+            for slot in range(n_avail):
                 bn, infb = _load_into_slot(slot)
                 band_info[bn] = infb
 
+        del clear
         if "r" in bands_loaded:
             r = bands_loaded.index("r")
-            r_light = tile.smooth_light(img_stack[r], ivar_stack[r])
-            for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
-                if bn in tile.LONE_BANDS:
-                    tile.mask_lone_light(
-                        ivb, tile.smooth_light(ib, ivb), r_light, img=ib
+            lone_slots = [
+                s for s, bn in enumerate(bands_loaded) if bn in tile.LONE_BANDS
+            ]
+            sm_slots = [r, *lone_slots]
+            if len(sm_slots) > 1 and n_io_workers > 1:
+                with ThreadPoolExecutor(
+                    max_workers=min(n_io_workers, len(sm_slots))
+                ) as pool:
+                    lights = dict(
+                        zip(
+                            sm_slots,
+                            pool.map(
+                                lambda s: tile.smooth_light(
+                                    img_stack[s], ivar_stack[s]
+                                ),
+                                sm_slots,
+                            ),
+                        )
                     )
+            else:
+                lights = {
+                    s: tile.smooth_light(img_stack[s], ivar_stack[s])
+                    for s in sm_slots
+                }
+            r_light = lights[r]
+            for s in lone_slots:
+                tile.mask_lone_light(
+                    ivar_stack[s], lights[s], r_light, img=img_stack[s]
+                )
 
-        x_pix, y_pix = grid["x"], grid["y"]
-        del grid["clear"]
         stars, fr_star = tile.select_stars(
             cat["MAG_AUTO"],
             cat["FLUX_RADIUS"],
@@ -1053,6 +1089,7 @@ class TractorPhotometry:
             n_workers=self.n_workers,
             flags=cat["FLAGS"],
             point=point,
+            pix_scale=pix_scale,
         )
         fit_sec = time.perf_counter() - t_fit
 
@@ -1093,6 +1130,7 @@ class TractorPhotometry:
 
         metadata: dict[str, Any] = {
             "tile": tile.tile_name_dot(self.tile_id),
+            "pix_scale_arcsec": float(pix_scale),
             "bands_present": bands_measured,
             "band_zp": {b: BAND_ZP[b] for b in BANDS},
             "dust_source": dust_source,
