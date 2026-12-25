@@ -194,4 +194,5 @@ Check out its commit; that checkout's own README and examples say how to run it.
 - **Exposures and tiles are deleted when nothing needs them** (`clean`), after
   their products are in `products_dir`.
 - `logs/sp.log` ends with what failed and why, and `products/index/run_report.json` has all
-  of it. `CONTRACTS` holds the rules that `workflow/` must keep.
+  of it. When a block runs again, the failed attempt's log stays as `logs/sp-<job>.log`.
+- `CONTRACTS` holds the rules that `workflow/` must keep.
