@@ -433,9 +433,7 @@ def decide(filt_out, sig_out, filt_ex, sig_ex):
     islands, _ = ndimage.label(filt_ex > NSIG_EXIST * sig_ex, structure=_EIGHT)
     large = np.bincount(islands.ravel()) >= MIN_AREA
     large[0] = False
-    labels, _, status = choice.choose(
-        seg, np.zeros(seg.max()), large[islands], filt_ex, subpixel=False
-    )
+    labels, _, status = choice.choose(seg, np.zeros(seg.max()), large[islands], filt_ex)
     return labels, dict(enumerate(status.tolist(), start=1))
 
 
