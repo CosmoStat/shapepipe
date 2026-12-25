@@ -1,40 +1,34 @@
 """DIFFERENTIABLE JAX PSF RENDERING, LIE DERIVATIVES, AND ADAPTIVE MOMENTS.
 
-Provides bucket-padded, GPU/CPU-vectorized JAX primitives shared across the
-standalone non-affine (Rung 2) and PSFEx-based (Rung 1) pixel PSF fitters:
-- Boundary-safe separable Lanczos-a native-pixel resampling (matching PSFEx
-  ``vignet_resample`` at ``a=3`` and high-order ``a=7`` for standalone fits),
+Provides bucket-padded GPU/JAX primitives for the standalone non-affine pixel
+PSF fit:
+- Boundary-safe separable Lanczos-a native-pixel resampling,
 - Precomputed per-exposure 1D Lanczos matrices ``(kx, ky)`` reused across passes,
 - Zero-padded 2D FFT sub-pixel shifts and exact Lie derivatives
   ``dS/d(dx, dy, g1, g2, ln T)``,
-- Pure-JAX Hirata-Seljak adaptive moments (zero GalSim HSM failures),
+- 1D-marginal Hirata-Seljak adaptive moments (zero GalSim HSM failures),
 - Bucket-padded matrix-free Conjugate Gradient oversampled image solver,
-- Strict QR orthogonalization against the 6 affine/centroid/flux base modes.
+- Joint 40-CCD Kronecker-Fourier preconditioned CG solver for Stage 1.
 """
 
 from functools import partial
-import math
 import os
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
 import jax
 import jax.numpy as jnp
-import numpy as np
+
+from shapepipe.modules.jax_psf_package.cpu_kernels import (
+    CCD_STAR_BUCKETS as CCD_STAR_BUCKETS,
+    N_CCDS_FULL as N_CCDS_FULL,
+    STAR_BUCKETS as STAR_BUCKETS,
+    centered_real_dft_matrix as centered_real_dft_matrix,
+    next_bucket as next_bucket,
+    orthogonalize_against_base6 as orthogonalize_against_base6,
+)
 
 jax.config.update("jax_enable_x64", True)
-
-N_CCDS_FULL = 40
-STAR_BUCKETS = (512, 1024, 1536, 2048, 2304, 2560, 2816, 3072, 3328, 3584, 4096, 5120)
-CCD_STAR_BUCKETS = (48, 80, 112, 160, 224, 320)
-
-
-def next_bucket(n: int, buckets: tuple = STAR_BUCKETS) -> int:
-    """Return the smallest shape bucket >= ``n`` to eliminate per-exposure XLA recompiles."""
-    for b in buckets:
-        if n <= b:
-            return b
-    return int(((n + 255) // 256) * 256)
 
 
 def _lanczos_kernel(x: jnp.ndarray, a: int) -> jnp.ndarray:
@@ -108,31 +102,6 @@ def render_single_stamp_with_mats(
 ) -> jnp.ndarray:
     """Render one ``(n_mod, n_mod)`` model stamp at all N precomputed ``(kx, ky)`` offsets."""
     return jnp.einsum("nij,jk,nlk->nil", ky, stamp_mod, kx)
-
-
-def centered_real_dft_matrix(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Exact orthonormal centered real DFT matrix ``Q`` (n x n) for odd ``n``.
-
-    For any real 2D symmetric Fourier multiplier ``M(ky, kx) = M(-ky, kx) = M(ky, -kx)``,
-    ``Q.T @ ((Q @ X @ Q.T) * M_real) @ Q`` equals ``irfft2(rfft2(X) * M)`` to machine
-    precision, and 90-degree rotation parity is given by ``par`` (+1 even, -1 odd).
-    """
-    m = (n - 1) // 2
-    j = np.arange(n, dtype=np.float64) - m
-    Q = np.empty((n, n), dtype=np.float64)
-    freq = np.empty(n, dtype=np.int64)
-    par = np.ones(n, dtype=np.float64)
-    Q[0, :] = 1.0 / math.sqrt(n)
-    freq[0] = 0
-    scale = math.sqrt(2.0 / n)
-    for k in range(1, m + 1):
-        ang = 2.0 * math.pi * k * j / n
-        Q[2 * k - 1, :] = scale * np.cos(ang)
-        Q[2 * k, :] = scale * np.sin(ang)
-        freq[2 * k - 1] = k
-        freq[2 * k] = k
-        par[2 * k] = -1.0
-    return Q, freq, par
 
 
 @jax.jit
@@ -344,7 +313,7 @@ def solve_weighted_pixel_image_cg_with_mats(
     N, _, n_nat = residuals.shape
     n_mod = kx.shape[-1]
     r_box = min(20, n_nat // 2)
-    c0, c1 = n_nat // 2 - r_box, n_nat // 2 + r_box + 1
+    c0, c1 = max(n_nat // 2 - r_box, 0), min(n_nat // 2 + r_box + 1, n_nat)
     n_c = c1 - c0
     res_c = residuals[:, c0:c1, c0:c1]
     w_c = weights[:, c0:c1, c0:c1]
@@ -397,24 +366,125 @@ def solve_weighted_pixel_image_cg_with_mats(
     return P_sol
 
 
-def orthogonalize_against_base6(
-    stamp_mod: np.ndarray,
-    mean_model: np.ndarray,
-) -> np.ndarray:
-    """Orthogonalize a 2D stamp ``(n, n)`` against ``[mean_model, d/dx, d/dy, d/dg1, d/dg2, d/dlnT]``."""
-    n_mod = mean_model.shape[-1]
-    d_dx, d_dy, d_g1, d_g2, d_T = stamp_lie_derivatives(
-        jnp.asarray(mean_model, dtype=jnp.float64), jnp.zeros((2,), dtype=jnp.float64)
+@partial(jax.jit, static_argnums=(1, 2, 3, 4))
+def _precompute_ccd_lanczos(
+    offsets_c: jnp.ndarray,
+    n_v: int,
+    n_c: int,
+    sampling: float,
+    a: int,
+):
+    """Precompute 1D separable Lanczos matrices ``(kx_c, ky_c)`` for packed 40-CCD tensors."""
+    def _ccd_mats(off_k):
+        kx = jax.vmap(lambda dx: _resample_matrix_1d(n_v, n_c, sampling, dx, a=a))(off_k[:, 0])
+        ky = jax.vmap(lambda dy: _resample_matrix_1d(n_v, n_c, sampling, dy, a=a))(off_k[:, 1])
+        return kx, ky
+
+    return jax.vmap(_ccd_mats)(offsets_c)
+
+
+@partial(jax.jit, static_argnums=(16,))
+def _solve_joint_40ccd_pcg(
+    res_c: jnp.ndarray,
+    w_eff_c: jnp.ndarray,
+    f_c: jnp.ndarray,
+    psi_c: jnp.ndarray,
+    kx_c: jnp.ndarray,
+    ky_c: jnp.ndarray,
+    V_sh: jnp.ndarray,
+    lam_sh_sp: jnp.ndarray,
+    V_sz: jnp.ndarray,
+    lam_sz_sp: jnp.ndarray,
+    W_env: jnp.ndarray,
+    s_shape: float,
+    s_size: float,
+    W_base_real: jnp.ndarray,
+    Q_dft: jnp.ndarray,
+    par: jnp.ndarray,
+    n_v: int,
+    u_init: jnp.ndarray,
+    maxiter: int,
+):
+    """Exact Kronecker-Fourier preconditioned CG for the joint 40-CCD non-affine pixel field."""
+    inv_f = jnp.where(f_c > 1.0, 1.0 / jnp.maximum(f_c, 1.0), 0.0)
+    w_res_c = w_eff_c * (inv_f[:, :, None, None] * res_c)
+    W_env2 = W_env * W_env
+    kx_cT = jnp.swapaxes(kx_c, -2, -1)
+    ky_cT = jnp.swapaxes(ky_c, -2, -1)
+
+    def _ccd_rhs_and_diag(psi_k, kx_k, ky_k, ky_kT, w_res_k, w_eff_k):
+        adj = jnp.matmul(jnp.matmul(ky_kT, w_res_k), kx_k)
+        rhs = jnp.einsum("km,kij->mij", psi_k, adj) * W_env[None, :, :]
+        diag_k = jnp.matmul(jnp.matmul(ky_kT * ky_kT, w_eff_k), kx_k * kx_k)
+        diag = jnp.einsum("km,kij->mij", psi_k * psi_k, diag_k) * W_env2[None, :, :]
+        return rhs, diag
+
+    b, diag_data = jax.vmap(_ccd_rhs_and_diag)(psi_c, kx_c, ky_c, ky_cT, w_res_c, w_eff_c)
+
+    d_bar = jnp.maximum(0.25 * jnp.mean(jnp.max(diag_data, axis=(-2, -1))), 1e-6)
+    one_p_W = 1.0 + W_base_real
+    inv_prec_sh = 1.0 / (d_bar + (s_shape * lam_sh_sp)[:, None, None] * one_p_W[None, :, :])
+    inv_prec_sz = 1.0 / (d_bar + (s_size * lam_sz_sp)[:, None, None] * one_p_W[None, :, :])
+    same_par = 0.5 * (1.0 + par[:, None] * par[None, :])
+    par_col = par[:, None]
+    QT = Q_dft.T
+
+    def _q_fwd(x240):
+        return jnp.matmul(jnp.matmul(Q_dft, x240), QT)
+
+    def _q_inv(xh240):
+        return jnp.matmul(jnp.matmul(QT, xh240), Q_dft)
+
+    def _split_dft(xh):
+        xh_sh = 0.5 * same_par * (xh - par_col * jnp.swapaxes(xh, -2, -1))
+        return xh_sh, xh - xh_sh
+
+    def _precond(r):
+        rh = _q_fwd(r.reshape(N_CCDS_FULL * 6, n_v, n_v))
+        rh_sh, rh_sz = _split_dft(rh)
+        e_sh = (V_sh.T @ rh_sh.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v) * inv_prec_sh
+        z_sh = (V_sh @ e_sh.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        e_sz = (V_sz.T @ rh_sz.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v) * inv_prec_sz
+        z_sz = (V_sz @ e_sz.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        return _q_inv(z_sh + z_sz).reshape(N_CCDS_FULL, 6, n_v, n_v)
+
+    def _apply_spectral(x_flat, V, lam, scale):
+        return V @ ((scale * lam)[:, None] * (V.T @ x_flat))
+
+    def _ccd_data_hv(u_ccd, psi_k, kx_k, kx_kT, ky_k, ky_kT, w_eff_k):
+        dL_ccd = u_ccd * W_env[None, :, :]
+        M = jnp.einsum("km,mij->kij", psi_k, dL_ccd)
+        fwd = jnp.matmul(jnp.matmul(ky_k, M), kx_kT)
+        adj = jnp.matmul(jnp.matmul(ky_kT, w_eff_k * fwd), kx_k)
+        return jnp.einsum("km,kij->mij", psi_k, adj) * W_env[None, :, :]
+
+    def _matvec(u):
+        hv_data = jax.vmap(_ccd_data_hv)(u, psi_c, kx_c, kx_cT, ky_c, ky_cT, w_eff_c)
+        uh = _q_fwd(u.reshape(N_CCDS_FULL * 6, n_v, n_v)) * one_p_W[None, :, :]
+        uh_sh, uh_sz = _split_dft(uh)
+        p_sh = _apply_spectral(uh_sh.reshape(N_CCDS_FULL * 6, -1), V_sh, lam_sh_sp, s_shape).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        p_sz = _apply_spectral(uh_sz.reshape(N_CCDS_FULL * 6, -1), V_sz, lam_sz_sp, s_size).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        return hv_data + _q_inv(p_sh + p_sz).reshape(N_CCDS_FULL, 6, n_v, n_v)
+
+    r0 = b - _matvec(u_init)
+    z0 = _precond(r0)
+    rz0 = jnp.sum(r0 * z0)
+    b_norm = jnp.sqrt(jnp.maximum(jnp.sum(b * b), 1e-30))
+
+    def _body(state):
+        i, x, r, z, p, rz = state
+        Ap = _matvec(p)
+        pAp = jnp.sum(p * Ap)
+        alpha = jnp.where(pAp > 1e-30, rz / jnp.maximum(pAp, 1e-30), 0.0)
+        x_new = x + alpha * p
+        r_new = r - alpha * Ap
+        z_new = _precond(r_new)
+        rz_new = jnp.sum(r_new * z_new)
+        beta = jnp.where(rz > 1e-30, rz_new / jnp.maximum(rz, 1e-30), 0.0)
+        return (i + 1, x_new, r_new, z_new, z_new + beta * p, rz_new)
+
+    _, u_sol, r_fin, _, _, _ = jax.lax.while_loop(
+        lambda s: s[0] < maxiter, _body, (0, u_init, r0, z0, z0, rz0)
     )
-    basis = [
-        np.asarray(mean_model, dtype=np.float64),
-        np.asarray(d_dx, dtype=np.float64),
-        np.asarray(d_dy, dtype=np.float64),
-        np.asarray(d_g1, dtype=np.float64),
-        np.asarray(d_g2, dtype=np.float64),
-        np.asarray(d_T, dtype=np.float64),
-    ]
-    Q_base, _ = np.linalg.qr(np.stack(basis, axis=0).reshape(6, -1).T)
-    vec = np.asarray(stamp_mod, dtype=np.float64).ravel()
-    vec = vec - Q_base @ (Q_base.T @ vec)
-    return vec.reshape(n_mod, n_mod)
+    rel_res = jnp.sqrt(jnp.sum(r_fin * r_fin)) / b_norm
+    return u_sol * W_env[None, None, :, :], u_sol, rel_res
