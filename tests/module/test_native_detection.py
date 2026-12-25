@@ -296,7 +296,8 @@ def test_native_columns_through_the_catalogue(tmp_path, monkeypatch):
 
     empty = native({k: v[:0] for k, v in columns.items()}, 0 * labels)
     assert {k: len(v) for k, v in empty.items()} == dict.fromkeys(
-        ("OBJECT_ID", "PSF_DET", "BLEND_ID", "N_BLEND", "MASK_NATIVE", "STAR_FLAG"), 0
+        ("OBJECT_ID", "PSF_DET", "BLEND_ID", "N_BLEND", "MASK_NATIVE", "STAR_FLAG",
+         "GAIA_STAR"), 0
     )
 
 
