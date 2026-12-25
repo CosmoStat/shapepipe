@@ -24,7 +24,7 @@ import numpy as np
 from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
-from scipy.ndimage import median_filter
+from scipy.ndimage import binary_closing, gaussian_filter, label, median_filter
 from scipy.spatial import cKDTree
 
 from shapepipe.utilities.hsc import wishes_z_names
@@ -36,6 +36,14 @@ from .constants import BANDS, EXT_COEFF, NPSF, PIX_SCALE
 PSF_CELLS: int = 10
 PSF_STARS: int = 20
 PSF_SNR: float = 30.0
+
+# Light that one band alone sees (:func:`mask_lone_light`): the bands it is
+# looked for in, the side of a cell [pixels], and the smallest patch [cells],
+# 140 square arcsec. The patches in u are its uneven sky: without u there, the
+# photo-z are no better.
+LONE_BANDS: tuple[str, ...] = ("g", "i", "z", "z2")
+LONE_CELL: int = 10
+LONE_AREA: int = 40
 
 HSC_BAD_PLANES: tuple[str, ...] = (
     "BAD",
@@ -623,6 +631,45 @@ def calibrate_band(
         info["ivar"] = "weight_map"
         info["ivar_scale"] = scale
     return img_sub, iv_cal, info
+
+
+def smooth_light(img: np.ndarray, ivar: np.ndarray) -> np.ndarray:
+    """A calibrated band in cells of ``LONE_CELL`` pixels, over its own scatter.
+
+    Smoothed by one cell; NaN where more than half of a cell has no data.
+    """
+    n = LONE_CELL
+    rows, cols = (side // n for side in img.shape)
+
+    def cells(a):
+        a = a[: rows * n, : cols * n].reshape(rows, n, cols, n)
+        return a.mean(axis=(1, 3), dtype=np.float64)
+
+    seen = cells(ivar > 0.0)
+    has = seen > 0.5
+    light = np.where(has, cells(img * (ivar > 0.0)) / np.maximum(seen, 0.5), 0.0)
+    weight = gaussian_filter(has.astype(float), 1.0)
+    light = np.where(has, gaussian_filter(light, 1.0) / np.maximum(weight, 0.1), np.nan)
+    scatter = 1.4826 * np.nanmedian(np.abs(light - np.nanmedian(light)))
+    return light / max(scatter, 1e-30)
+
+
+def mask_lone_light(ivar: np.ndarray, light: np.ndarray, r_light: np.ndarray):
+    """Give a band zero weight, in place, on patches of light that r lacks.
+
+    Satellite trails, ghosts and the halos of bright stars differ from one
+    survey's coadd to the next. A patch is at least ``LONE_AREA`` connected
+    cells above 3 in the band and below 1.5 in r (:func:`smooth_light`), more
+    than a galaxy covers. Most galaxies that lie on a patch are masked with it:
+    r sees them, which leaves holes in the patch, and the small ones are closed.
+    """
+    pieces, _ = label((light > 3.0) & (r_light < 1.5), np.ones((3, 3)))
+    area = np.bincount(pieces.ravel())
+    area[0] = 0
+    patch = (area >= LONE_AREA)[pieces]
+    patch |= binary_closing(patch, iterations=3)
+    rows, cols = (LONE_CELL * side for side in patch.shape)
+    ivar[:rows, :cols][patch.repeat(LONE_CELL, 0).repeat(LONE_CELL, 1)] = 0.0
 
 
 def select_stars(

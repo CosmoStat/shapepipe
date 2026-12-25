@@ -482,6 +482,29 @@ def test_the_light_of_faint_galaxies_is_not_taken_for_sky():
     assert left["all"] < -0.03
 
 
+def test_a_trail_that_r_lacks_gets_zero_weight_and_galaxies_keep_theirs():
+    """A trail in g is masked with the galaxy on it; a galaxy beside it, one
+    that g alone sees, and the noise are not."""
+    rng = np.random.default_rng(3)
+    side = 1200
+    g, r = rng.normal(0.0, 1.0, (2, side, side)).astype(np.float32)
+    g[600:640, 100:1100] += 1.0
+    yy, xx = np.mgrid[-30:31, -30:31]
+    galaxy = 4.0 * np.exp(-np.hypot(xx, yy) / 4.0)
+    for x, y, in_r in ((500, 620, 1), (500, 300, 1), (800, 300, 0)):
+        g[y - 30 : y + 31, x - 30 : x + 31] += galaxy
+        r[y - 30 : y + 31, x - 30 : x + 31] += in_r * galaxy
+    ivar = np.ones_like(g)
+    ivar[:, 900:920] = 0.0
+    tile.mask_lone_light(
+        ivar, tile.smooth_light(g, ivar), tile.smooth_light(r, np.ones_like(r))
+    )
+    assert (ivar[605:635, 130:880] == 0.0).mean() > 0.99
+    ivar[580:660] = 1.0
+    ivar[:, 900:920] = 1.0
+    assert np.all(ivar == 1.0)
+
+
 @pytest.mark.parametrize("backend, n_workers", [("cpu", 1), ("cpu", 2)])
 @pytest.mark.parametrize("sky, sky_refit_sigma", [(False, 5.0), (True, None)])
 def test_a_fitted_sky_leaves_the_gaap_fluxes(

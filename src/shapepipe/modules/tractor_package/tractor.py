@@ -755,6 +755,13 @@ class TractorPhotometry:
                 bn, infb = _load_into_slot(slot)
                 band_info[bn] = infb
 
+        if "r" in bands_loaded:
+            r = bands_loaded.index("r")
+            r_light = tile.smooth_light(img_stack[r], ivar_stack[r])
+            for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
+                if bn in tile.LONE_BANDS:
+                    tile.mask_lone_light(ivb, tile.smooth_light(ib, ivb), r_light)
+
         x_pix, y_pix = grid["x"], grid["y"]
         del grid["clear"]
         stars, fr_star = tile.select_stars(
