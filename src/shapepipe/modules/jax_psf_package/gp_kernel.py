@@ -566,7 +566,7 @@ def flux_and_smooth_var_jax(
     return f_hat, var, chi2_core
 
 
-@jax.jit
+@partial(jax.jit, static_argnums=(7,))
 def schur_fisher_core3_padded(
     vignets: jnp.ndarray,
     masks: jnp.ndarray,
@@ -575,19 +575,34 @@ def schur_fisher_core3_padded(
     var: jnp.ndarray,
     offsets: jnp.ndarray,
     aperture_radius: float,
+    r_box: int = 12,
 ):
-    """Exact bucket-padded 3x3 Schur-complement Fisher ``(F3, h3)`` for ``(g1, g2, ln T)``."""
-    dS_ddx, dS_ddy, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets)
-    N, H, W = vignets.shape
-    yy, xx = jnp.mgrid[:H, :W]
-    ap = (jnp.hypot(xx - W // 2, yy - H // 2) <= aperture_radius).astype(jnp.float64)
-    w_pix = (masks.astype(jnp.float64) * ap[None, :, :]) * (f_hat[:, None, None] ** 2) / var
-    r = (vignets - f_hat[:, None, None] * s0) / jnp.maximum(f_hat[:, None, None], 1.0)
+    """Exact bucket-padded 3x3 Schur-complement Fisher ``(F3, h3)`` for ``(g1, g2, ln T)``.
 
-    U = jnp.stack([s0, dS_ddx, dS_ddy], axis=-1).reshape(N, H * W, 3)
-    J = jnp.stack([dg1, dg2, dlnT], axis=-1).reshape(N, H * W, 3)
-    wf = w_pix.reshape(N, H * W)
-    rf = r.reshape(N, H * W)
+    Uses  FFT padding (``pad=16`` -> 81 = 3^4 on 51x51 stamps) and crops the
+    pixel sums to the active ``(2*r_box+1)^2`` aperture bounding box.
+    """
+    dS_ddx, dS_ddy, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets, pad=16)
+    N, H, W = vignets.shape
+    rb = min(r_box, H // 2)
+    c0, c1 = H // 2 - rb, H // 2 + rb + 1
+    sl = slice(c0, c1)
+    n_pix = (c1 - c0) ** 2
+    yy = jnp.arange(c0, c1, dtype=jnp.float64) - (H // 2)
+    xx = jnp.arange(c0, c1, dtype=jnp.float64) - (W // 2)
+    ap = (jnp.hypot(xx[None, :], yy[:, None]) <= aperture_radius).astype(jnp.float64)
+
+    s0_c = s0[:, sl, sl]
+    vig_c = vignets[:, sl, sl]
+    msk_c = masks[:, sl, sl]
+    var_c = var[:, sl, sl]
+    w_pix = (msk_c.astype(jnp.float64) * ap[None, :, :]) * (f_hat[:, None, None] ** 2) / var_c
+    r = (vig_c - f_hat[:, None, None] * s0_c) / jnp.maximum(f_hat[:, None, None], 1.0)
+
+    U = jnp.stack([s0_c, dS_ddx[:, sl, sl], dS_ddy[:, sl, sl]], axis=-1).reshape(N, n_pix, 3)
+    J = jnp.stack([dg1[:, sl, sl], dg2[:, sl, sl], dlnT[:, sl, sl]], axis=-1).reshape(N, n_pix, 3)
+    wf = w_pix.reshape(N, n_pix)
+    rf = r.reshape(N, n_pix)
     Jw = J * wf[:, :, None]
     Uw = U * wf[:, :, None]
 

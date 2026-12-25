@@ -13,8 +13,8 @@ standalone non-affine (Rung 2) and PSFEx-based (Rung 1) pixel PSF fitters:
 """
 
 from functools import partial
+import math
 import os
-from typing import Optional
 
 os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
 
@@ -108,6 +108,41 @@ def render_single_stamp_with_mats(
 ) -> jnp.ndarray:
     """Render one ``(n_mod, n_mod)`` model stamp at all N precomputed ``(kx, ky)`` offsets."""
     return jnp.einsum("nij,jk,nlk->nil", ky, stamp_mod, kx)
+
+
+def centered_real_dft_matrix(n: int) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Exact orthonormal centered real DFT matrix ``Q`` (n x n) for odd ``n``.
+
+    For any real 2D symmetric Fourier multiplier ``M(ky, kx) = M(-ky, kx) = M(ky, -kx)``,
+    ``Q.T @ ((Q @ X @ Q.T) * M_real) @ Q`` equals ``irfft2(rfft2(X) * M)`` to machine
+    precision, and 90-degree rotation parity is given by ``par`` (+1 even, -1 odd).
+    """
+    m = (n - 1) // 2
+    j = np.arange(n, dtype=np.float64) - m
+    Q = np.empty((n, n), dtype=np.float64)
+    freq = np.empty(n, dtype=np.int64)
+    par = np.ones(n, dtype=np.float64)
+    Q[0, :] = 1.0 / math.sqrt(n)
+    freq[0] = 0
+    scale = math.sqrt(2.0 / n)
+    for k in range(1, m + 1):
+        ang = 2.0 * math.pi * k * j / n
+        Q[2 * k - 1, :] = scale * np.cos(ang)
+        Q[2 * k, :] = scale * np.sin(ang)
+        freq[2 * k - 1] = k
+        freq[2 * k] = k
+        par[2 * k] = -1.0
+    return Q, freq, par
+
+
+@jax.jit
+def resample_basis_zero_offset(
+    L_glob_40: jnp.ndarray,
+    kx_zero: jnp.ndarray,
+    ky_zero: jnp.ndarray,
+) -> jnp.ndarray:
+    """Resample the 40x6 model basis stamps ``(40, 6, n_mod, n_mod)`` once at zero offset."""
+    return jnp.einsum("ij,cmjk,lk->cmil", ky_zero[0], L_glob_40, kx_zero[0])
 
 
 @jax.jit
@@ -213,25 +248,28 @@ def model_basis_derivatives(stamp_model: jnp.ndarray, pad: int = 16) -> jnp.ndar
 
 @partial(jax.jit, static_argnums=(1,))
 def jax_adaptive_moments(stamps: jnp.ndarray, n_iter: int = 16):
-    """Pure-JAX vectorized Hirata-Seljak adaptive moments.
+    """Pure-JAX vectorized Hirata-Seljak adaptive moments using 1D marginals.
 
     Returns ``(g1, g2, T)`` where ``T = 2 * sigma_HSM^2`` in pixel^2 units and
     ``(g1, g2)`` is reduced shear, matching ``galsim.hsm.FindAdaptiveMom`` to
     < 1e-5 with zero failures.
     """
     _, H, W = stamps.shape
-    yy = (jnp.arange(H, dtype=jnp.float64) - (H // 2))[None, :, None]
-    xx = (jnp.arange(W, dtype=jnp.float64) - (W // 2))[None, None, :]
+    yy = jnp.arange(H, dtype=jnp.float64) - (H // 2)
+    xx = jnp.arange(W, dtype=jnp.float64) - (W // 2)
 
-    r2_init = xx * xx + yy * yy
-    w0 = jnp.maximum(stamps, 0.0) * (r2_init < 36.0)
-    a0 = jnp.maximum(jnp.sum(w0, axis=(1, 2)), 1e-12)
-    mx0 = jnp.sum(w0 * xx, axis=(1, 2)) / a0
-    my0 = jnp.sum(w0 * yy, axis=(1, 2)) / a0
-    dx0 = xx - mx0[:, None, None]
-    dy0 = yy - my0[:, None, None]
+    r2_mask = (xx[None, :] ** 2 + yy[:, None] ** 2) < 36.0
+    w0 = jnp.maximum(stamps, 0.0) * r2_mask[None]
+    cs0 = jnp.sum(w0, axis=1)
+    rs0 = jnp.sum(w0, axis=2)
+    a0 = jnp.maximum(jnp.sum(cs0, axis=1), 1e-12)
+    mx0 = (cs0 @ xx) / a0
+    my0 = (rs0 @ yy) / a0
+    dx0 = xx[None, :] - mx0[:, None]
+    dy0 = yy[None, :] - my0[:, None]
     sig2_0 = jnp.clip(
-        0.5 * jnp.sum(w0 * (dx0 * dx0 + dy0 * dy0), axis=(1, 2)) / a0, 0.5, 25.0
+        0.5 * (jnp.sum(cs0 * dx0 * dx0, axis=1) + jnp.sum(rs0 * dy0 * dy0, axis=1)) / a0,
+        0.5, 25.0,
     )
     init = (mx0, my0, sig2_0, sig2_0, jnp.zeros_like(sig2_0))
 
@@ -241,19 +279,24 @@ def jax_adaptive_moments(stamps: jnp.ndarray, n_iter: int = 16):
         ixx = myy / det
         iyy = mxx / det
         ixy = -mxy / det
-        dx = xx - mx[:, None, None]
-        dy = yy - my[:, None, None]
-        q = ixx[:, None, None] * dx * dx + 2.0 * ixy[:, None, None] * dx * dy + iyy[:, None, None] * dy * dy
-        W_g = jnp.exp(-0.5 * jnp.minimum(q, 80.0))
-        IW = stamps * W_g
-        A = jnp.maximum(jnp.sum(IW, axis=(1, 2)), 1e-12)
-        mx_n = jnp.clip(jnp.sum(IW * xx, axis=(1, 2)) / A, -4.0, 4.0)
-        my_n = jnp.clip(jnp.sum(IW * yy, axis=(1, 2)) / A, -4.0, 4.0)
-        dx_n = xx - mx_n[:, None, None]
-        dy_n = yy - my_n[:, None, None]
-        mxx_n = jnp.clip(2.0 * jnp.sum(IW * dx_n * dx_n, axis=(1, 2)) / A, 0.15, 100.0)
-        myy_n = jnp.clip(2.0 * jnp.sum(IW * dy_n * dy_n, axis=(1, 2)) / A, 0.15, 100.0)
-        mxy_raw = 2.0 * jnp.sum(IW * dx_n * dy_n, axis=(1, 2)) / A
+        dx = xx[None, :] - mx[:, None]
+        dy = yy[None, :] - my[:, None]
+        q = (
+            (ixx[:, None] * dx * dx)[:, None, :]
+            + (iyy[:, None] * dy * dy)[:, :, None]
+            + (2.0 * ixy)[:, None, None] * dy[:, :, None] * dx[:, None, :]
+        )
+        IW = stamps * jnp.exp(-0.5 * jnp.minimum(q, 80.0))
+        cs = jnp.sum(IW, axis=1)
+        rs = jnp.sum(IW, axis=2)
+        A = jnp.maximum(jnp.sum(cs, axis=1), 1e-12)
+        mx_n = jnp.clip((cs @ xx) / A, -4.0, 4.0)
+        my_n = jnp.clip((rs @ yy) / A, -4.0, 4.0)
+        dx_n = xx[None, :] - mx_n[:, None]
+        dy_n = yy[None, :] - my_n[:, None]
+        mxx_n = jnp.clip(2.0 * jnp.sum(cs * dx_n * dx_n, axis=1) / A, 0.15, 100.0)
+        myy_n = jnp.clip(2.0 * jnp.sum(rs * dy_n * dy_n, axis=1) / A, 0.15, 100.0)
+        mxy_raw = 2.0 * jnp.einsum("nij,ni,nj->n", IW, dy_n, dx_n) / A
         max_mxy = 0.95 * jnp.sqrt(mxx_n * myy_n)
         mxy_n = jnp.clip(mxy_raw, -max_mxy, max_mxy)
         return (mx_n, my_n, mxx_n, myy_n, mxy_n), None
@@ -279,7 +322,7 @@ def biharmonic_edge_bc(x: jnp.ndarray) -> jnp.ndarray:
     return _lap(_lap(x))
 
 
-@partial(jax.jit, static_argnums=(7, 8, 9))
+@partial(jax.jit, static_argnums=(8,))
 def solve_weighted_pixel_image_cg_with_mats(
     residuals: jnp.ndarray,
     weights: jnp.ndarray,
@@ -294,29 +337,63 @@ def solve_weighted_pixel_image_cg_with_mats(
 ) -> jnp.ndarray:
     """Matrix-free Conjugate Gradient solver for an oversampled ``(n_mod, n_mod)`` image
     using precomputed Lanczos matrices ``(kx, ky)`` and per-star weight mask ``valid``.
+
+    Crops the native aperture to ``r <= 20`` (matching caller masks), uses 2D GEMM
+    contractions, and keeps ``outer_reg`` and ``maxiter`` dynamic for single XLA compile.
     """
-    n_nat = residuals.shape[-1]
+    N, _, n_nat = residuals.shape
     n_mod = kx.shape[-1]
+    r_box = min(20, n_nat // 2)
+    c0, c1 = n_nat // 2 - r_box, n_nat // 2 + r_box + 1
+    n_c = c1 - c0
+    res_c = residuals[:, c0:c1, c0:c1]
+    w_c = weights[:, c0:c1, c0:c1]
+    kx_c = kx[:, c0:c1, :]
+    ky_c = ky[:, c0:c1, :]
+    kx_cT = jnp.swapaxes(kx_c, -2, -1)
+    ky_2d = ky_c.reshape(N * n_c, n_mod)
+
     yy, xx = jnp.mgrid[:n_mod, :n_mod]
     rr_nat = jnp.hypot(xx - n_mod // 2, yy - n_mod // 2) * sampling
     outer_w = jnp.where(rr_nat > 18.0, ((rr_nat - 18.0) / 5.0) ** 2, 0.0)
 
-    w_v = weights * valid[:, None, None]
+    w_v = w_c * valid[:, None, None]
     eff_w = w_v * (scales[:, None, None] ** 2)
     info_scale = jnp.maximum(jnp.sum(eff_w) / (n_nat * n_nat), 1.0)
     lam_lap = lap_reg * info_scale
     lam_out = outer_reg * info_scale
 
-    rhs_nat = w_v * scales[:, None, None] * residuals
-    b = jnp.einsum("nji,njk,nkl->il", ky, rhs_nat, kx)
+    rhs_nat = w_v * scales[:, None, None] * res_c
+    b = ky_2d.T @ jnp.matmul(rhs_nat, kx_c).reshape(N * n_c, n_mod)
 
     def _matvec(P):
-        fwd = jnp.einsum("nij,jk,nlk->nil", ky, P, kx)
+        t1 = (ky_2d @ P).reshape(N, n_c, n_mod)
+        fwd = jnp.matmul(t1, kx_cT)
         wf = eff_w * fwd
-        adj = jnp.einsum("nji,njk,nkl->il", ky, wf, kx)
+        t2 = jnp.matmul(wf, kx_c).reshape(N * n_c, n_mod)
+        adj = ky_2d.T @ t2
         return adj + lam_lap * biharmonic_edge_bc(P) + lam_out * outer_w * P + 1e-8 * info_scale * P
 
-    P_sol, _ = jax.scipy.sparse.linalg.cg(_matvec, b, maxiter=maxiter, tol=1e-6)
+    x0 = jnp.zeros((n_mod, n_mod), dtype=jnp.float64)
+    rs0 = jnp.sum(b * b)
+    tol2 = (1e-6 * 1e-6) * jnp.maximum(rs0, 1e-30)
+
+    def _cond(state):
+        i, _, _, _, rs = state
+        return (i < maxiter) & (rs > tol2)
+
+    def _body(state):
+        i, x, r, p, rs = state
+        Ap = _matvec(p)
+        pAp = jnp.sum(p * Ap)
+        alpha = jnp.where(pAp > 1e-30, rs / jnp.maximum(pAp, 1e-30), 0.0)
+        x_n = x + alpha * p
+        r_n = r - alpha * Ap
+        rs_n = jnp.sum(r_n * r_n)
+        beta = jnp.where(rs > 1e-30, rs_n / jnp.maximum(rs, 1e-30), 0.0)
+        return (i + 1, x_n, r_n, r_n + beta * p, rs_n)
+
+    _, P_sol, _, _, _ = jax.lax.while_loop(_cond, _body, (0, x0, b, b, rs0))
     return P_sol
 
 

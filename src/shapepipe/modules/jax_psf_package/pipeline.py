@@ -52,13 +52,12 @@ from shapepipe.modules.jax_psf_package.optics_prior import (
 )
 from shapepipe.modules.jax_psf_package.render import (
     N_CCDS_FULL,
-    jax_adaptive_moments,
     model_basis_derivatives,
-    render_ccd_basis_with_mats,
     render_stage2_with_mats,
 )
 from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
+    _basis_moments_chunked,
     fit_2d_bf_stamp_stage1,
     fit_rung2_stage1,
     prepare_stage2_inputs,
@@ -224,8 +223,8 @@ def jax_nonaffine_star_fields(
     if int(np.sum(tr_base_s1)) < 20:
         return {}
 
-    exp = without_leftover_sky(exp, cfg, tr_base_s1)
-    s1 = fit_rung2_stage1(exp, cfg, tr_base_s1)
+    exp, pre = without_leftover_sky(exp, cfg, tr_base_s1, _return_pre=True)
+    s1 = fit_rung2_stage1(exp, cfg, tr_base_s1, pre=pre)
     L_glob_40 = s1["L_glob_40"]
     s0_s1 = s1["s0_s1"]
     sampling, a = s1["sampling"], s1["lanczos_a"]
@@ -265,16 +264,11 @@ def jax_nonaffine_star_fields(
         node_fx[sl], node_fy[sl] = cx + uc * R.LX, cy + vc * R.LY
         node_psi_fp[sl] = R.ortho_design(uc, vc)
     optics_prior = load_optics_prior(cfg.optics_prior_path) if cfg.use_shared_optics else None
-    kx_zn = jnp.broadcast_to(s1["kx_zero"], (n_nodes_tot, n_nat, n_mod))
-    ky_zn = jnp.broadcast_to(s1["ky_zero"], (n_nodes_tot, n_nat, n_mod))
-    node_nat = render_ccd_basis_with_mats(
-        L_glob_40, jnp.asarray(node_ccd_arr), jnp.asarray(node_psi_fp), kx_zn, ky_zn
-    )
-    g1_n, g2_n, T_n = jax_adaptive_moments(node_nat)
+    g1_n, g2_n, T_n = _basis_moments_chunked(st2["L_nat_40"], node_ccd_arr, node_psi_fp)
     node_base_theta_all = np.column_stack([
-        np.asarray(g1_n) - g1_ref,
-        np.asarray(g2_n) - g2_ref,
-        np.log(np.clip(np.asarray(T_n) / T_ref, 0.25, 4.0)),
+        g1_n - g1_ref,
+        g2_n - g2_ref,
+        np.log(np.clip(T_n / T_ref, 0.25, 4.0)),
     ])
 
     # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).

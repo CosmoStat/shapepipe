@@ -67,6 +67,7 @@ from shapepipe.modules.jax_psf_package.render import (
     N_CCDS_FULL,
     STAR_BUCKETS,
     _resample_matrix_1d,
+    centered_real_dft_matrix,
     fourier_shift_2d,
     jax_adaptive_moments,
     model_basis_derivatives,
@@ -77,6 +78,7 @@ from shapepipe.modules.jax_psf_package.render import (
     render_lanczos_batch,
     render_single_stamp_with_mats,
     render_stage2_with_mats,
+    resample_basis_zero_offset,
     solve_weighted_pixel_image_cg_with_mats,
     stamp_lie_derivatives,
 )
@@ -140,96 +142,132 @@ def _ellipticity_part_jax(x: jnp.ndarray) -> jnp.ndarray:
     return 0.25 * (x - r1 + r2 - r3)
 
 
-@partial(jax.jit, static_argnums=(16, 17, 18, 19))
-def _solve_joint_40ccd_pcg(
-    res_c: jnp.ndarray,
-    w_eff_c: jnp.ndarray,
-    f_c: jnp.ndarray,
-    psi_c: jnp.ndarray,
+_Q_DFT_CACHE = {}
+
+
+def _get_real_dft(n_v: int):
+    if n_v not in _Q_DFT_CACHE:
+        Q, freq, par = centered_real_dft_matrix(n_v)
+        _Q_DFT_CACHE[n_v] = (jnp.asarray(Q), freq, jnp.asarray(par))
+    return _Q_DFT_CACHE[n_v]
+
+
+@partial(jax.jit, static_argnums=(1, 2, 3, 4))
+def _precompute_ccd_lanczos(
     offsets_c: jnp.ndarray,
-    V_sh: jnp.ndarray,
-    lam_sh_sp: jnp.ndarray,
-    V_sz: jnp.ndarray,
-    lam_sz_sp: jnp.ndarray,
-    W_env: jnp.ndarray,
-    s_shape: float,
-    W_fft_shape: jnp.ndarray,
-    s_size: float,
-    W_fft_size: jnp.ndarray,
-    u_init: jnp.ndarray,
-    valid_c: jnp.ndarray,
     n_v: int,
+    n_c: int,
     sampling: float,
     a: int,
-    maxiter: int,
 ):
-    """Exact Kronecker-Fourier preconditioned CG for the joint 40-CCD non-affine pixel field."""
-    n_c = res_c.shape[-1]
-
+    """Precompute 1D separable Lanczos matrices ``(kx_c, ky_c)`` for packed 40-CCD tensors."""
     def _ccd_mats(off_k):
         kx = jax.vmap(lambda dx: _resample_matrix_1d(n_v, n_c, sampling, dx, a=a))(off_k[:, 0])
         ky = jax.vmap(lambda dy: _resample_matrix_1d(n_v, n_c, sampling, dy, a=a))(off_k[:, 1])
         return kx, ky
 
-    kx_c, ky_c = jax.vmap(_ccd_mats)(offsets_c)
+    return jax.vmap(_ccd_mats)(offsets_c)
 
+
+@partial(jax.jit, static_argnums=(20,))
+def _solve_joint_40ccd_pcg(
+    res_c: jnp.ndarray,
+    w_eff_c: jnp.ndarray,
+    f_c: jnp.ndarray,
+    psi_c: jnp.ndarray,
+    kx_c: jnp.ndarray,
+    ky_c: jnp.ndarray,
+    V_sh: jnp.ndarray,
+    lam_sh_sp: jnp.ndarray,
+    d_inv_sh: jnp.ndarray,
+    U_sh: jnp.ndarray,
+    V_sz: jnp.ndarray,
+    lam_sz_sp: jnp.ndarray,
+    d_inv_sz: jnp.ndarray,
+    U_sz: jnp.ndarray,
+    W_env: jnp.ndarray,
+    s_shape: float,
+    s_size: float,
+    W_base_real: jnp.ndarray,
+    Q_dft: jnp.ndarray,
+    par: jnp.ndarray,
+    n_v: int,
+    u_init: jnp.ndarray,
+    maxiter: int,
+):
+    """Exact Kronecker-Fourier preconditioned CG for the joint 40-CCD non-affine pixel field.
+
+    Uses the centered orthonormal real DFT ``Q_dft`` (avoiding prime-length FFTs), fused
+    spin-2/non-spin-2 splitting, low-rank Woodbury spatial precision in ``_matvec``,
+    precomputed CCD Lanczos matrices, and dynamic ``maxiter`` for single XLA compilation.
+    """
     inv_f = jnp.where(f_c > 1.0, 1.0 / jnp.maximum(f_c, 1.0), 0.0)
     w_res_c = w_eff_c * (inv_f[:, :, None, None] * res_c)
     W_env2 = W_env * W_env
+    kx_cT = jnp.swapaxes(kx_c, -2, -1)
+    ky_cT = jnp.swapaxes(ky_c, -2, -1)
 
-    def _ccd_rhs_and_diag(psi_k, kx_k, ky_k, w_res_k, w_eff_k):
-        tmp = jnp.einsum("kpi,kpq->kiq", ky_k, w_res_k)
-        adj = jnp.einsum("kiq,kqj->kij", tmp, kx_k)
+    def _ccd_rhs_and_diag(psi_k, kx_k, ky_k, ky_kT, w_res_k, w_eff_k):
+        adj = jnp.matmul(jnp.matmul(ky_kT, w_res_k), kx_k)
         rhs = jnp.einsum("km,kij->mij", psi_k, adj) * W_env[None, :, :]
-        tmp_d = jnp.einsum("kpi,kpq->kiq", ky_k * ky_k, w_eff_k)
-        diag_k = jnp.einsum("kiq,kqj->kij", tmp_d, kx_k * kx_k)
+        diag_k = jnp.matmul(jnp.matmul(ky_kT * ky_kT, w_eff_k), kx_k * kx_k)
         diag = jnp.einsum("km,kij->mij", psi_k * psi_k, diag_k) * W_env2[None, :, :]
         return rhs, diag
 
-    b, diag_data = jax.vmap(_ccd_rhs_and_diag)(psi_c, kx_c, ky_c, w_res_c, w_eff_c)
+    b, diag_data = jax.vmap(_ccd_rhs_and_diag)(psi_c, kx_c, ky_c, ky_cT, w_res_c, w_eff_c)
 
     d_bar = jnp.maximum(0.25 * jnp.mean(jnp.max(diag_data, axis=(-2, -1))), 1e-6)
-    eig_sh = lam_sh_sp[:, None, None] * (s_shape + W_fft_shape)[None, :, :]
-    eig_sz = lam_sz_sp[:, None, None] * (s_size + W_fft_size)[None, :, :]
-    inv_prec_sh = 1.0 / (d_bar + eig_sh)
-    inv_prec_sz = 1.0 / (d_bar + eig_sz)
+    one_p_W = 1.0 + W_base_real
+    inv_prec_sh = 1.0 / (d_bar + (s_shape * lam_sh_sp)[:, None, None] * one_p_W[None, :, :])
+    inv_prec_sz = 1.0 / (d_bar + (s_size * lam_sz_sp)[:, None, None] * one_p_W[None, :, :])
+    same_par = 0.5 * (1.0 + par[:, None] * par[None, :])
+    par_col = par[:, None]
+    QT = Q_dft.T
 
-    def _apply_kron_fourier(x_40, V, mult_k):
-        x_eig = jnp.einsum("ba,bij->aij", V, x_40.reshape(N_CCDS_FULL * 6, n_v, n_v))
-        F_eig = jnp.fft.rfft2(x_eig, axes=(-2, -1))
-        y_eig = jnp.fft.irfft2(F_eig * mult_k, s=(n_v, n_v), axes=(-2, -1))
-        return jnp.einsum("ab,bij->aij", V, y_eig).reshape(N_CCDS_FULL, 6, n_v, n_v)
+    def _q_fwd(x240):
+        return jnp.matmul(jnp.matmul(Q_dft, x240), QT)
+
+    def _q_inv(xh240):
+        return jnp.matmul(jnp.matmul(QT, xh240), Q_dft)
+
+    def _split_dft(xh):
+        xh_sh = 0.5 * same_par * (xh - par_col * jnp.swapaxes(xh, -2, -1))
+        return xh_sh, xh - xh_sh
 
     def _precond(r):
-        r_sh = _ellipticity_part_jax(r)
-        r_sz = r - r_sh
-        z_sh = _ellipticity_part_jax(_apply_kron_fourier(r_sh, V_sh, inv_prec_sh))
-        z_sz = _apply_kron_fourier(r_sz, V_sz, inv_prec_sz)
-        return z_sh + (z_sz - _ellipticity_part_jax(z_sz))
+        rh = _q_fwd(r.reshape(N_CCDS_FULL * 6, n_v, n_v))
+        rh_sh, rh_sz = _split_dft(rh)
+        e_sh = (V_sh.T @ rh_sh.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v) * inv_prec_sh
+        z_sh = (V_sh @ e_sh.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        e_sz = (V_sz.T @ rh_sz.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v) * inv_prec_sz
+        z_sz = (V_sz @ e_sz.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        return _q_inv(z_sh + z_sz).reshape(N_CCDS_FULL, 6, n_v, n_v)
 
-    def _ccd_data_hv(u_ccd, psi_k, kx_k, ky_k, w_eff_k):
+    def _apply_spectral(x_flat, V, lam, scale):
+        return V @ ((scale * lam)[:, None] * (V.T @ x_flat))
+
+    def _ccd_data_hv(u_ccd, psi_k, kx_k, kx_kT, ky_k, ky_kT, w_eff_k):
         dL_ccd = u_ccd * W_env[None, :, :]
         M = jnp.einsum("km,mij->kij", psi_k, dL_ccd)
-        fwd = jnp.einsum("kpi,kiq->kpq", ky_k, jnp.einsum("kij,kqj->kiq", M, kx_k))
-        wf = w_eff_k * fwd
-        adj = jnp.einsum("kiq,kqj->kij", jnp.einsum("kpi,kpq->kiq", ky_k, wf), kx_k)
+        fwd = jnp.matmul(jnp.matmul(ky_k, M), kx_kT)
+        adj = jnp.matmul(jnp.matmul(ky_kT, w_eff_k * fwd), kx_k)
         return jnp.einsum("km,kij->mij", psi_k, adj) * W_env[None, :, :]
 
     def _matvec(u):
-        hv_data = jax.vmap(_ccd_data_hv)(u, psi_c, kx_c, ky_c, w_eff_c)
-        u_sh = _ellipticity_part_jax(u)
-        u_sz = u - u_sh
-        p_sh = _ellipticity_part_jax(_apply_kron_fourier(u_sh, V_sh, eig_sh))
-        p_sz = _apply_kron_fourier(u_sz, V_sz, eig_sz)
-        return hv_data + p_sh + (p_sz - _ellipticity_part_jax(p_sz))
+        hv_data = jax.vmap(_ccd_data_hv)(u, psi_c, kx_c, kx_cT, ky_c, ky_cT, w_eff_c)
+        uh = _q_fwd(u.reshape(N_CCDS_FULL * 6, n_v, n_v)) * one_p_W[None, :, :]
+        uh_sh, uh_sz = _split_dft(uh)
+        p_sh = _apply_spectral(uh_sh.reshape(N_CCDS_FULL * 6, -1), V_sh, lam_sh_sp, s_shape).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        p_sz = _apply_spectral(uh_sz.reshape(N_CCDS_FULL * 6, -1), V_sz, lam_sz_sp, s_size).reshape(N_CCDS_FULL * 6, n_v, n_v)
+        return hv_data + _q_inv(p_sh + p_sz).reshape(N_CCDS_FULL, 6, n_v, n_v)
 
     r0 = b - _matvec(u_init)
     z0 = _precond(r0)
     rz0 = jnp.sum(r0 * z0)
     b_norm = jnp.sqrt(jnp.maximum(jnp.sum(b * b), 1e-30))
 
-    def _cg_step(carry, _):
-        x, r, z, p, rz = carry
+    def _body(state):
+        i, x, r, z, p, rz = state
         Ap = _matvec(p)
         pAp = jnp.sum(p * Ap)
         alpha = jnp.where(pAp > 1e-30, rz / jnp.maximum(pAp, 1e-30), 0.0)
@@ -238,10 +276,10 @@ def _solve_joint_40ccd_pcg(
         z_new = _precond(r_new)
         rz_new = jnp.sum(r_new * z_new)
         beta = jnp.where(rz > 1e-30, rz_new / jnp.maximum(rz, 1e-30), 0.0)
-        return (x_new, r_new, z_new, z_new + beta * p, rz_new), None
+        return (i + 1, x_new, r_new, z_new, z_new + beta * p, rz_new)
 
-    (u_sol, r_fin, _, _, _), _ = jax.lax.scan(
-        _cg_step, (u_init, r0, z0, z0, rz0), None, length=maxiter
+    _, u_sol, r_fin, _, _, _ = jax.lax.while_loop(
+        lambda s: s[0] < maxiter, _body, (0, u_init, r0, z0, z0, rz0)
     )
     rel_res = jnp.sqrt(jnp.sum(r_fin * r_fin)) / b_norm
     return u_sol * W_env[None, None, :, :], u_sol, rel_res
@@ -256,7 +294,7 @@ def _get_spatial_prior_eig(
     fp_poly_rms: float,
     fp_poly_deg: int = 8,
 ):
-    """Precompute and cache exact eigendecompositions ``(V, 1/w)`` of 240x240 spatial priors."""
+    """Precompute and cache eigendecompositions and Woodbury factors of 240x240 spatial priors."""
     key = (tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms), int(fp_poly_deg))
     if key in _SPATIAL_PRIOR_CACHE:
         return _SPATIAL_PRIOR_CACHE[key]
@@ -273,14 +311,25 @@ def _get_spatial_prior_eig(
     Phi = np.concatenate(modes, axis=0) * float(fp_poly_rms)
     K_fp = Phi @ Phi.T
 
-    def _eig_inv(ccd_rms):
+    def _eig_and_woodbury(ccd_rms):
         c0, l0, q0 = ccd_rms
-        rms = np.tile([c0, l0, l0, q0, q0, q0], N_CCDS_FULL)
-        P = K_fp + np.diag(rms**2) + 1e-10 * np.eye(N_CCDS_FULL * 6)
+        d_diag = np.tile([c0, l0, l0, q0, q0, q0], N_CCDS_FULL) ** 2 + 1e-10
+        P = K_fp + np.diag(d_diag)
         w, V = np.linalg.eigh(0.5 * (P + P.T))
-        return jnp.asarray(V, dtype=jnp.float64), jnp.asarray(1.0 / np.maximum(w, 1e-12), dtype=jnp.float64)
+        # Exact Woodbury: (D + Phi Phi^T)^{-1} = D^{-1} - U U^T with U = D^{-1} Phi L_W^{-T}
+        d_inv = 1.0 / d_diag
+        Dinv_Phi = d_inv[:, None] * Phi
+        W_mat = np.eye(Phi.shape[1], dtype=np.float64) + Phi.T @ Dinv_Phi
+        L_w = np.linalg.cholesky(0.5 * (W_mat + W_mat.T))
+        U = np.linalg.solve(L_w, Dinv_Phi.T).T
+        return (
+            jnp.asarray(V, dtype=jnp.float64),
+            jnp.asarray(1.0 / np.maximum(w, 1e-12), dtype=jnp.float64),
+            jnp.asarray(d_inv, dtype=jnp.float64),
+            jnp.asarray(U, dtype=jnp.float64),
+        )
 
-    out = (*_eig_inv(ccd_rms_shape), *_eig_inv(ccd_rms_size))
+    out = (*_eig_and_woodbury(ccd_rms_shape), *_eig_and_woodbury(ccd_rms_size))
     _SPATIAL_PRIOR_CACHE[key] = out
     return out
 
@@ -331,20 +380,21 @@ def _calibrate_pixel_priors(P0_var: np.ndarray, sigma_psf_nat: float, cfg: Rung2
     )
     Z_sz = float(np.sum((dlnT_np[core_cal] ** 2) / E_raw[core_cal]))
 
-    ky = np.fft.fftfreq(n_v, d=cfg.sampling)[:, None]
-    kx = np.fft.rfftfreq(n_v, d=cfg.sampling)[None, :]
+    Q_dft, freq, par = _get_real_dft(n_v)
     bw = cfg.fft_eta * max(float(sigma_psf_nat), 0.8)
-    otf_pen = np.expm1(np.minimum(2.0 * (np.pi * bw) ** 2 * (kx * kx + ky * ky), 20.0))
-    W_base = np.minimum(cfg.kappa_fft * otf_pen, float(cfg.fft_wmax))
+    f_phys = freq.astype(np.float64) / (n_v * cfg.sampling)
+    otf_pen = np.expm1(np.minimum(2.0 * (np.pi * bw) ** 2 * (f_phys[:, None] ** 2 + f_phys[None, :] ** 2), 20.0))
+    W_base_real = np.minimum(cfg.kappa_fft * otf_pen, float(cfg.fft_wmax))
 
     s_sh = float(1.0 / (cfg.prior_scale_shape * max(Z_sh, 1e-20)))
     s_sz = float(1.0 / (cfg.prior_scale_size * max(Z_sz, 1e-20)))
     return (
         jnp.asarray(W_env, dtype=jnp.float64),
         s_sh,
-        jnp.asarray(s_sh * W_base, dtype=jnp.float64),
         s_sz,
-        jnp.asarray(s_sz * W_base, dtype=jnp.float64),
+        jnp.asarray(W_base_real, dtype=jnp.float64),
+        Q_dft,
+        par,
     )
 
 
@@ -435,8 +485,8 @@ def _pack_ccd_tensors(
     )
 
 
-def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
-    """Exposure-mean PSF ``P0`` on the oversampled grid, with the padded arrays it is fitted from."""
+def _prepare_padded_arrays(exp: ExposureData, cfg: Rung2NonAffineConfig) -> dict:
+    """Build padded exposure arrays and precomputed 1D Lanczos matrices once per exposure."""
     n_nat = exp.stamp_size
     sampling = float(cfg.sampling)
     a = int(cfg.lanczos_a)
@@ -447,7 +497,6 @@ def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndar
     N = exp.n_stars
     N_pad = next_bucket(N, STAR_BUCKETS)
 
-    vig_pad = np.zeros((N_pad, n_nat, n_nat), dtype=np.float64)
     msk_pad = np.zeros((N_pad, n_nat, n_nat), dtype=bool)
     sky_var_pad = np.ones(N_pad, dtype=np.float64)
     inv_gain_pad = np.full(N_pad, 1.0 / float(np.median(exp.gain)), dtype=np.float64)
@@ -455,7 +504,6 @@ def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndar
     ccd_pad = np.zeros(N_pad, dtype=np.int32)
     psi_pad = np.zeros((N_pad, 6), dtype=np.float64)
 
-    vig_pad[:N] = exp.vignets.astype(np.float64)
     msk_pad[:N] = exp.masks
     sky_var_pad[:N] = exp.sky_std**2
     inv_gain_pad[:N] = 1.0 / exp.gain
@@ -463,56 +511,73 @@ def _fit_mean_psf(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndar
     ccd_pad[:N] = exp.ccd
     psi_pad[:N] = R.ortho_design(exp.u_fp, exp.v_fp)
 
-    vig_j = jnp.asarray(vig_pad)
-    msk_j = jnp.asarray(msk_pad)
-    sky_var_j = jnp.asarray(sky_var_pad)
-    inv_gain_j = jnp.asarray(inv_gain_pad)
     off_j = jnp.asarray(off_pad)
-    ccd_j = jnp.asarray(ccd_pad)
-    psi_j = jnp.asarray(psi_pad)
-
-    # Precompute 1D separable Lanczos matrices ONCE for all N_pad stars (reused 5x!)
     kx_all, ky_all = precompute_lanczos_1d(off_j, n_mod, n_nat, sampling, a)
     kx_zero, ky_zero = precompute_lanczos_1d(jnp.zeros((1, 2), dtype=jnp.float64), n_mod, n_nat, sampling, a)
+    yy, xx = np.mgrid[:n_nat, :n_nat]
+    ap20 = jnp.asarray((np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 20.0).astype(np.float64))
+    alpha_all = 1.0 / (1.0 + (np.clip(exp.snr, 1.0, 2000.0) * cfg.star_floor_s1) ** 2)
 
-    # Stage 1a: Exposure-mean oversampled PSF P_0 (zero PSFEx)
+    return dict(
+        sampling=sampling, lanczos_a=a, n_nat=n_nat, n_mod=n_mod, N_pad=N_pad,
+        msk_j=jnp.asarray(msk_pad), sky_var_j=jnp.asarray(sky_var_pad),
+        inv_gain_j=jnp.asarray(inv_gain_pad), off_j=off_j,
+        ccd_j=jnp.asarray(ccd_pad), psi_j=jnp.asarray(psi_pad),
+        kx_all=kx_all, ky_all=ky_all, kx_zero=kx_zero, ky_zero=ky_zero,
+        alpha_all=alpha_all, ap20=ap20,
+    )
+
+
+def _fit_mean_psf(
+    exp: ExposureData,
+    cfg: Rung2NonAffineConfig,
+    tr_base: np.ndarray,
+    pre: Optional[dict] = None,
+) -> dict:
+    """Exposure-mean PSF ``P0`` on the oversampled grid, with the padded arrays it is fitted from."""
+    base = _prepare_padded_arrays(exp, cfg) if pre is None else pre
+    N, n_nat, n_mod, N_pad = exp.n_stars, base["n_nat"], base["n_mod"], base["N_pad"]
+    sampling, a = base["sampling"], base["lanczos_a"]
+
+    vig_pad = np.zeros((N_pad, n_nat, n_nat), dtype=np.float64)
+    vig_pad[:N] = exp.vignets.astype(np.float64)
+    vig_j = jnp.asarray(vig_pad)
+
     P0_init = jnp.asarray(_initial_mean_psf_fast(exp, tr_base, sampling, n_mod, a), dtype=jnp.float64)
-    s0_init = render_single_stamp_with_mats(P0_init, kx_all, ky_all)
-    f_hat, var, chi2_init = flux_and_smooth_var_jax(vig_j, msk_j, s0_init, sky_var_j, inv_gain_j)
+    s0_init = render_single_stamp_with_mats(P0_init, base["kx_all"], base["ky_all"])
+    f_hat, var, chi2_init = flux_and_smooth_var_jax(
+        vig_j, base["msk_j"], s0_init, base["sky_var_j"], base["inv_gain_j"]
+    )
 
     f_np = np.asarray(f_hat)[:N]
     chi2_init_np = np.asarray(chi2_init)[:N]
     tr_p0_ok = tr_base & (f_np > 100.0) & np.isfinite(chi2_init_np)
     r2_cut = np.percentile(chi2_init_np[tr_p0_ok], 92) if np.any(tr_p0_ok) else 1e6
-    alpha_all = 1.0 / (1.0 + (np.clip(exp.snr, 1.0, 2000.0) * cfg.star_floor_s1) ** 2)
     val_p0 = np.zeros(N_pad, dtype=np.float64)
-    val_p0[:N] = (tr_p0_ok & (chi2_init_np <= r2_cut)).astype(np.float64) * alpha_all
+    val_p0[:N] = (tr_p0_ok & (chi2_init_np <= r2_cut)).astype(np.float64) * base["alpha_all"]
 
-    yy, xx = np.mgrid[:n_nat, :n_nat]
-    ap20 = jnp.asarray((np.hypot(xx - n_nat // 2, yy - n_nat // 2) <= 20.0).astype(np.float64))
-    w_p0 = (msk_j.astype(jnp.float64) * ap20[None]) / var
-
+    w_p0 = (base["msk_j"].astype(jnp.float64) * base["ap20"][None]) / var
     P0 = solve_weighted_pixel_image_cg_with_mats(
-        vig_j, w_p0, f_hat, kx_all, ky_all, jnp.asarray(val_p0),
+        vig_j, w_p0, f_hat, base["kx_all"], base["ky_all"], jnp.asarray(val_p0),
         cfg.lap_reg_p0, cfg.outer_reg_p0, sampling, cfg.n_cg_p0,
     )
-    p0_nat0 = render_single_stamp_with_mats(P0, kx_zero, ky_zero)
+    p0_nat0 = render_single_stamp_with_mats(P0, base["kx_zero"], base["ky_zero"])
     p0_sum = float(jnp.sum(p0_nat0))
     P0 = P0 / max(p0_sum, 1e-12)
-
-    return dict(
-        P0=P0, p0_nat=p0_nat0 / max(p0_sum, 1e-12), sampling=sampling, lanczos_a=a, n_nat=n_nat, n_mod=n_mod,
-        N_pad=N_pad, vig_j=vig_j, msk_j=msk_j, sky_var_j=sky_var_j, inv_gain_j=inv_gain_j, off_j=off_j,
-        ccd_j=ccd_j, psi_j=psi_j, kx_all=kx_all, ky_all=ky_all, kx_zero=kx_zero, ky_zero=ky_zero,
-        alpha_all=alpha_all, ap20=ap20,
-    )
+    return dict(base, P0=P0, p0_nat=p0_nat0 / max(p0_sum, 1e-12), vig_j=vig_j)
 
 
 # @sc [decision:star_selection_psf.psf_star_background]
 SKY_MIN_RADIUS = 18.0  # native px: where a star's leftover sky is measured
 
 
-def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> ExposureData:
+def without_leftover_sky(
+    exp: ExposureData,
+    cfg: Rung2NonAffineConfig,
+    tr_base: np.ndarray,
+    *,
+    _return_pre: bool = False,
+):
     """The exposure with each star's leftover sky taken off its stamp.
 
     The sky is the star's own: the 3-sigma clipped mean, beyond
@@ -522,7 +587,8 @@ def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: 
     flux over the exposure's fitted stars gives it, and it stays in the stamp.
     The sky does not depend on how the image's background was made.
     """
-    m = _fit_mean_psf(exp, cfg, tr_base)
+    pre = _prepare_padded_arrays(exp, cfg)
+    m = _fit_mean_psf(exp, cfg, tr_base, pre=pre)
     N = exp.n_stars
     model = render_single_stamp_with_mats(m["P0"], m["kx_all"], m["ky_all"])
     flux, _, _ = flux_and_smooth_var_jax(m["vig_j"], m["msk_j"], model, m["sky_var_j"], m["inv_gain_j"])
@@ -544,18 +610,24 @@ def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: 
         off = np.abs(level - wing * flux - const)
         use = pool & (off < 4.0 * np.median(off[use]))
     sky = sky - wing * flux[:, None, None]
-    return replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
+    out_exp = replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
+    return (out_exp, pre) if _return_pre else out_exp
 
 
-def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.ndarray) -> dict:
+def fit_rung2_stage1(
+    exp: ExposureData,
+    cfg: Rung2NonAffineConfig,
+    tr_base: np.ndarray,
+    *,
+    pre: Optional[dict] = None,
+) -> dict:
     """Run Stage 1 of standalone zero-PSFEx non-affine 40-CCD pixel PSF (``P_0`` + ``L_glob_40``).
 
     Returns padded exposure arrays, precomputed Lanczos ``(kx, ky)``, ``L_glob_40``,
-    ``P0``, Stage-1 native predictions ``s0_s1``, ``f_hat``, ``var``, ``chi2_s1``,
-    ``base_theta_np``, and Stage-1 diagnostics.
+    ``P0``, Stage-1 native predictions ``s0_s1``, and Stage-1 diagnostics.
     """
     t0 = time.time()
-    m = _fit_mean_psf(exp, cfg, tr_base)
+    m = _fit_mean_psf(exp, cfg, tr_base, pre=pre)
     P0, sampling, a, n_nat, n_mod, N_pad = (m[k] for k in ("P0", "sampling", "lanczos_a", "n_nat", "n_mod", "N_pad"))
     vig_j, msk_j, sky_var_j, inv_gain_j = (m[k] for k in ("vig_j", "msk_j", "sky_var_j", "inv_gain_j"))
     off_j, ccd_j, psi_j, ap20 = (m[k] for k in ("off_j", "ccd_j", "psi_j", "ap20"))
@@ -582,10 +654,10 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
 
     # Stage 1b: Joint 40-CCD Bayesian non-affine pixel field Delta L_{c,m}
     P0_np = np.asarray(P0)
-    W_env, s_sh, W_fft_sh, s_sz, W_fft_sz = _calibrate_pixel_priors(
+    W_env, s_sh, s_sz, W_base_real, Q_dft, par = _calibrate_pixel_priors(
         P0_np[v_start:v_end, v_start:v_end], sigma_psf_nat, cfg
     )
-    V_sh, lam_sh_sp, V_sz, lam_sz_sp = _get_spatial_prior_eig(
+    V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz = _get_spatial_prior_eig(
         cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms, cfg.fp_poly_deg_s1
     )
 
@@ -595,14 +667,15 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
     tr_s1_idx = np.flatnonzero(tr_base & (f_np > 100.0) & np.all(np.isfinite(var_np), axis=(1, 2)))
 
     rob_w_s1 = np.ones(len(tr_s1_idx), dtype=np.float64)
-    res_c, w_eff_c, f_c, psi_c, off_c, valid_c = _pack_ccd_tensors(
+    res_c, w_eff_c, f_c, psi_c, off_c, _ = _pack_ccd_tensors(
         exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
     )
+    kx_c, ky_c = _precompute_ccd_lanczos(off_c, n_v, n_c, sampling, a)
     u_zero = jnp.zeros((N_CCDS_FULL, 6, n_v, n_v), dtype=jnp.float64)
     dL_1, u_1, rel_res_1 = _solve_joint_40ccd_pcg(
-        res_c, w_eff_c, f_c, psi_c, off_c,
-        V_sh, lam_sh_sp, V_sz, lam_sz_sp, W_env, s_sh, W_fft_sh, s_sz, W_fft_sz,
-        u_zero, valid_c, n_v, sampling, a, cfg.n_pcg_pass1,
+        res_c, w_eff_c, f_c, psi_c, kx_c, ky_c,
+        V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz,
+        W_env, s_sh, s_sz, W_base_real, Q_dft, par, n_v, u_zero, cfg.n_pcg_pass1,
     )
 
     L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
@@ -636,13 +709,13 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
     L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
     s0_p0_np = np.asarray(render_single_stamp_with_mats(P0, kx_all, ky_all))[:N]
 
-    res_c2, w_eff_c2, f_c2, psi_c2, off_c2, valid_c2 = _pack_ccd_tensors(
+    res_c2, w_eff_c2, f_c2, psi_c2, _, _ = _pack_ccd_tensors(
         exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
     )
     dL_2, _, rel_res_2 = _solve_joint_40ccd_pcg(
-        res_c2, w_eff_c2, f_c2, psi_c2, off_c2,
-        V_sh, lam_sh_sp, V_sz, lam_sz_sp, W_env, s_sh, W_fft_sh, s_sz, W_fft_sz,
-        u_1_warm, valid_c2, n_v, sampling, a, cfg.n_pcg_pass2,
+        res_c2, w_eff_c2, f_c2, psi_c2, kx_c, ky_c,
+        V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz,
+        W_env, s_sh, s_sz, W_base_real, Q_dft, par, n_v, u_1_warm, cfg.n_pcg_pass2,
     )
 
     L_glob_40 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_2)
@@ -727,6 +800,38 @@ def fit_2d_bf_stamp_stage1(
     return bf_2d_ortho, x_bar
 
 
+def _basis_moments_chunked(
+    L_nat_40: jnp.ndarray,
+    ccd: np.ndarray,
+    psi: np.ndarray,
+    chunk_size: int = 256,
+) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
+    """Compute adaptive moments of linear combinations of ``L_nat_40`` in fixed chunks.
+
+    Avoids materializing ``(N, 6, H, W)`` or ``(6840, H, W)`` stamp tensors and keeps a
+    single fixed XLA batch shape across star and grid-node evaluations.
+    """
+    n = len(ccd)
+    H, W = int(L_nat_40.shape[-2]), int(L_nat_40.shape[-1])
+    L_np = np.asarray(L_nat_40)
+    g1_out = np.empty(n, dtype=np.float64)
+    g2_out = np.empty(n, dtype=np.float64)
+    T_out = np.empty(n, dtype=np.float64)
+    buf = np.zeros((chunk_size, H, W), dtype=np.float64)
+    for i0 in range(0, n, chunk_size):
+        i1 = min(i0 + chunk_size, n)
+        k = i1 - i0
+        st = np.einsum("nm,nmij->nij", psi[i0:i1], L_np[ccd[i0:i1]])
+        buf[:k] = st
+        if k < chunk_size:
+            buf[k:] = st[0]
+        g1_c, g2_c, T_c = jax_adaptive_moments(jnp.asarray(buf))
+        g1_out[i0:i1] = np.asarray(g1_c)[:k]
+        g2_out[i0:i1] = np.asarray(g2_c)[:k]
+        T_out[i0:i1] = np.asarray(T_c)[:k]
+    return g1_out, g2_out, T_out
+
+
 def prepare_stage2_inputs(
     exp: ExposureData,
     s1: dict,
@@ -739,23 +844,22 @@ def prepare_stage2_inputs(
     L_glob_40 = s1["L_glob_40"]
     P0 = s1["P0"]
     s0_s1 = s1["s0_s1"]
-    n_nat, n_mod, N_pad = s1["n_nat"], s1["n_mod"], s1["N_pad"]
+    n_nat = s1["n_nat"]
 
     f_hat, var, chi2_s1 = flux_and_smooth_var_jax(
         s1["vig_j"], s1["msk_j"], s0_s1, s1["sky_var_j"], s1["inv_gain_j"]
     )
-    kx_z_all = jnp.broadcast_to(s1["kx_zero"], (N_pad, n_nat, n_mod))
-    ky_z_all = jnp.broadcast_to(s1["ky_zero"], (N_pad, n_nat, n_mod))
-    s0_centered = render_ccd_basis_with_mats(L_glob_40, s1["ccd_j"], s1["psi_j"], kx_z_all, ky_z_all)
-    g1_b, g2_b, T_b = jax_adaptive_moments(s0_centered)
+    L_nat_40 = resample_basis_zero_offset(L_glob_40, s1["kx_zero"], s1["ky_zero"])
+    psi_np = np.asarray(s1["psi_j"])[:N]
+    g1_b, g2_b, T_b = _basis_moments_chunked(L_nat_40, exp.ccd, psi_np)
     p0_nat_c = render_single_stamp_with_mats(P0, s1["kx_zero"], s1["ky_zero"])
     g1_0, g2_0, T_0 = jax_adaptive_moments(p0_nat_c)
     g1_ref, g2_ref, T_ref = float(g1_0[0]), float(g2_0[0]), max(float(T_0[0]), 1e-6)
 
     base_theta = np.column_stack([
-        np.asarray(g1_b)[:N] - g1_ref,
-        np.asarray(g2_b)[:N] - g2_ref,
-        np.log(np.clip(np.asarray(T_b)[:N] / T_ref, 0.25, 4.0)),
+        g1_b - g1_ref,
+        g2_b - g2_ref,
+        np.log(np.clip(T_b / T_ref, 0.25, 4.0)),
     ])
     sig_psf = np.sqrt(max(T_ref / 2.0, 0.6))
     r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0))
@@ -805,7 +909,7 @@ def prepare_stage2_inputs(
     else:
         chrom_ctx = None
     return dict(
-        f_hat=f_hat, var=var, f_np=f_np, chi2_np=chi2_np,
+        f_hat=f_hat, var=var, f_np=f_np, chi2_np=chi2_np, L_nat_40=L_nat_40,
         g1_ref=g1_ref, g2_ref=g2_ref, T_ref=T_ref, r_ap=r_ap,
         base_theta=base_theta, F3_np=F3_np, h3_np=h3_np,
         good_star=good_star, geom_all=geom_all,
@@ -826,8 +930,8 @@ def fit_rung2_nonaffine_exposure(
     te_idx = np.flatnonzero(exp.reserve)
     N = exp.n_stars
 
-    exp = without_leftover_sky(exp, cfg, tr_base)
-    s1 = fit_rung2_stage1(exp, cfg, tr_base)
+    exp, pre = without_leftover_sky(exp, cfg, tr_base, _return_pre=True)
+    s1 = fit_rung2_stage1(exp, cfg, tr_base, pre=pre)
     L_glob_40 = s1["L_glob_40"]
     s0_s1 = s1["s0_s1"]
     n_mod, N_pad = s1["n_mod"], s1["N_pad"]
