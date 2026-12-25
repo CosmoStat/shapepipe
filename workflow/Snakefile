@@ -272,6 +272,11 @@ HSC_Z_DIR = config.get("hsc_z_dir") or ""
 NGMIX_BACKEND = config["ngmix_backend"]
 if NGMIX_BACKEND not in ("numba", "jax"):
     raise WorkflowError(f"Invalid ngmix_backend={NGMIX_BACKEND!r}; expected numba or jax.")
+METACAL_PSF_MIN_FWHM = float(config.get("metacal_psf_min_fwhm") or 0.0)
+if not (METACAL_PSF_MIN_FWHM >= 0.0) or METACAL_PSF_MIN_FWHM == float("inf"):
+    raise WorkflowError(
+        f"Invalid metacal_psf_min_fwhm={config.get('metacal_psf_min_fwhm')!r}; expected finite >= 0."
+    )
 # Per-pixel inverse-variance weight source for ngmix: the exposure weight maps
 # that weightmask calibrates, or, where the survey's own weights are read, the
 # background's scatter.

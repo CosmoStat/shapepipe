@@ -206,3 +206,14 @@ def test_image_sims_with_a_fitted_psf_say_which_images_it_suits(plan):
     """SKiLLS images have one PSF per CCD, which the focal-plane model cannot follow."""
     _, _, log = plan("image_sims", "psfex")
     assert "SKiLLS" in log
+
+
+def test_metacal_psf_min_fwhm_default_override_and_validation(plan):
+    """metacal_psf_min_fwhm defaults to 0.0 (off), exports to tile_ngmix when set,
+    and rejects negative values."""
+    exports, _, _ = plan("image_sims", "psfex")
+    assert exports["tile_ngmix"]["SP_METACAL_PSF_MIN_FWHM"] == "0.0"
+    exports_on, _, _ = plan("image_sims", "psfex", metacal_psf_min_fwhm=0.55)
+    assert exports_on["tile_ngmix"]["SP_METACAL_PSF_MIN_FWHM"] == "0.55"
+    with pytest.raises(WorkflowError, match="Invalid metacal_psf_min_fwhm"):
+        plan("image_sims", "psfex", metacal_psf_min_fwhm=-0.1)

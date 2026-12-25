@@ -23,6 +23,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     DEFECT_WEIGHTING,
     METACAL_NOISE,
     METACAL_PSF,
+    METACAL_PSF_MIN_FWHM,
     NGMIX_BACKEND,
     WEIGHT_SOURCE,
     WEIGHT_SOURCES,
@@ -348,6 +349,14 @@ def ngmix_runner(
         )
     w_log.info(f"METACAL_PSF = {metacal_psf}")
 
+    # Minimum per-exposure dilated target PSF FWHM [arcsec] (0.0 disables).
+    metacal_psf_min_fwhm = METACAL_PSF_MIN_FWHM
+    if config.has_option(module_config_sec, "METACAL_PSF_MIN_FWHM"):
+        raw = config.getexpanded(module_config_sec, "METACAL_PSF_MIN_FWHM").strip()
+        if raw:
+            metacal_psf_min_fwhm = float(raw)
+    w_log.info(f"METACAL_PSF_MIN_FWHM = {metacal_psf_min_fwhm}")
+
     # Metacal noise-correction scheme (optional, environment-expanded):
     # "fixnoise" (default), "fusion", or "fusion_full".
     metacal_noise = METACAL_NOISE
@@ -386,6 +395,7 @@ def ngmix_runner(
         blend_handling=blend_handling,
         dilate_neighbour=dilate_neighbour,
         metacal_psf=metacal_psf,
+        metacal_psf_min_fwhm=metacal_psf_min_fwhm,
         metacal_noise=metacal_noise,
         defect_weighting=defect_weighting,
         defect_fill=defect_fill,

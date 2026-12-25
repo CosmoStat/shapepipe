@@ -222,3 +222,92 @@ def test_a_singular_fit_fails_its_own_row(monkeypatch):
         np.array([0.3]), sp.get_prior(0.187, np.random.RandomState(1)),
     )
     assert res == {"flags": nm.FIT_FAILED, "nfev": 9}
+
+
+def test_metacal_psf_min_fwhm_floors_sharp_and_preserves_wide_exposures():
+    """Per-exposure target PSF floor widens only exposures sharper than the floor,
+    leaves default 0.0 and wider exposures bit-for-bit unchanged, and cuts sharp
+    undersampled aliasing bias."""
+    from shapepipe.modules.ngmix_package.per_image_detection import FWHM_TO_SIGMA
+
+    dim, scale = 51, 0.187
+    jmat = np.array([[-scale, 0.0], [0.0, scale]], dtype=np.float64)
+    wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale)
+    psf_sharp = galsim.Moffat(beta=2.5, fwhm=0.335).drawImage(
+        nx=dim, ny=dim, wcs=wcs, method="auto"
+    ).array.astype(np.float64)
+    psf_wide = galsim.Moffat(beta=2.5, fwhm=0.72).drawImage(
+        nx=dim, ny=dim, wcs=wcs, method="auto"
+    ).array.astype(np.float64)
+    gal = galsim.Exponential(half_light_radius=0.15)
+    im_sharp = galsim.Convolve(
+        gal, galsim.Moffat(beta=2.5, fwhm=0.335)
+    ).drawImage(nx=dim, ny=dim, wcs=wcs, method="auto").array.astype(np.float64)
+    im_wide = galsim.Convolve(
+        gal, galsim.Moffat(beta=2.5, fwhm=0.72)
+    ).drawImage(nx=dim, ny=dim, wcs=wcs, method="auto").array.astype(np.float64)
+    zero = np.zeros_like(im_sharp)
+
+    min_fwhm = 0.55
+    min_sig = min_fwhm * FWHM_TO_SIGMA
+
+    # 0.0 default is bit-for-bit identical to omitting min_sigma_target
+    ims_s0, sig_s0, nvf_s0 = nm.metacal_epoch(im_sharp, zero, psf_sharp, jmat, mode="fusion")
+    ims_s0b, sig_s0b, nvf_s0b = nm.metacal_epoch(
+        im_sharp, zero, psf_sharp, jmat, mode="fusion", min_sigma_target=0.0
+    )
+    np.testing.assert_array_equal(ims_s0, ims_s0b)
+    assert sig_s0 == sig_s0b and nvf_s0 == nvf_s0b
+    assert sig_s0 < min_sig
+
+    # Sharp exposure is floored to min_sig
+    ims_sf, sig_sf, _ = nm.metacal_epoch(
+        im_sharp, zero, psf_sharp, jmat, mode="fusion", min_sigma_target=min_sig
+    )
+    assert sig_sf == pytest.approx(min_sig, rel=1e-12)
+    assert not np.array_equal(ims_s0, ims_sf)
+
+    # Wide exposure is bit-for-bit identical under the same floor
+    ims_w0, sig_w0, nvf_w0 = nm.metacal_epoch(im_wide, zero, psf_wide, jmat, mode="fusion")
+    ims_wf, sig_wf, nvf_wf = nm.metacal_epoch(
+        im_wide, zero, psf_wide, jmat, mode="fusion", min_sigma_target=min_sig
+    )
+    assert sig_w0 > min_sig
+    np.testing.assert_array_equal(ims_w0, ims_wf)
+    assert sig_w0 == sig_wf and nvf_w0 == nvf_wf
+
+    # Noiseless aliasing m on the sharp 0.38" exposure drops by > 50% under a 0.55" floor
+    prior = sp.get_prior(scale, np.random.RandomState(42))
+    cen = (dim - 1) / 2.0
+    wt = np.full((dim, dim), 1e6, dtype=np.float64)
+
+    def measure_m(floor_fwhm):
+        g_vals, r_vals = [], []
+        for sgn in (+1.0, -1.0):
+            g_true = 0.02 * sgn
+            im_g = galsim.Convolve(
+                gal.shear(g1=g_true, g2=0.0), galsim.Moffat(beta=2.5, fwhm=0.335)
+            ).drawImage(nx=dim, ny=dim, wcs=wcs, method="auto").array.astype(np.float64)
+            obs = sp.ngmix.Observation(
+                im_g, weight=wt, noise=zero,
+                jacobian=sp.ngmix.Jacobian(row=cen, col=cen, wcs=wcs),
+                psf=sp.ngmix.Observation(
+                    psf_sharp, jacobian=sp.ngmix.Jacobian(row=cen, col=cen, wcs=wcs)
+                ),
+            )
+            ol = sp.ngmix.ObsList()
+            ol.append(obs)
+            res, reconv, _ = nm.metacal_fit(
+                ol, prior, "fusion", metacal_psf_min_fwhm=floor_fwhm
+            )
+            if floor_fwhm > 0.0:
+                assert reconv[0][0]["T"] == pytest.approx(2.0 * min_sig * min_sig, rel=1e-12)
+            g_vals.append(res["noshear"]["g"][0])
+            r_vals.append((res["1p"]["g"][0] - res["1m"]["g"][0]) / (2.0 * nm.SHEAR_STEP))
+        g_est = (g_vals[0] - g_vals[1]) / (r_vals[0] + r_vals[1])
+        return g_est / 0.02 - 1.0
+
+    m_def = measure_m(0.0)
+    m_fl = measure_m(min_fwhm)
+    assert m_def < -0.010
+    assert abs(m_fl) < 0.5 * abs(m_def)

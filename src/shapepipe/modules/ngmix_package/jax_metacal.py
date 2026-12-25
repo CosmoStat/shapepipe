@@ -713,6 +713,7 @@ def make_batched_metacal_fn(
     npad: int | None = None,
     npix: int | None = None,
     noise_table: bool = False,
+    min_sigma_target: float = 0.0,
 ):
     """Build a JIT-compiled batched MetaCal function for a stamp-size bucket.
 
@@ -749,6 +750,8 @@ def make_batched_metacal_fn(
             psf_ok = jnp.bool_(True)
         else:
             raise ValueError(f"Unsupported psf_mode={psf_mode!r}")
+        if min_sigma_target > 0.0:
+            sig_t = jnp.maximum(sig_t, jnp.asarray(min_sigma_target, dtype=sig_t.dtype))
 
         out = _metacal_single_epoch_impl(
             image=img,

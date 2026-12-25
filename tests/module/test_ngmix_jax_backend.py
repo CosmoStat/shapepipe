@@ -68,3 +68,59 @@ def test_a_fit_that_does_not_converge_has_no_values():
            "pars": np.ones((1, 1, 6)), "pars_cov": np.ones((1, 1, 6, 6)),
            "s2n": np.ones((1, 1))}
     assert fit_one(out, 0, 0) == {"flags": FIT_FAILED, "nfev": 100}
+
+
+def test_jax_matches_numba_with_metacal_psf_min_fwhm():
+    """JAX and Numba backends agree when METACAL_PSF_MIN_FWHM floors a sharp epoch."""
+    import galsim
+    from shapepipe.modules.ngmix_package.per_image_detection import FWHM_TO_SIGMA
+
+    dim, scale = 51, 0.187
+    wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale)
+    gal = galsim.Exponential(half_light_radius=0.25).shear(g1=0.12, g2=-0.05)
+    fwhms = (0.335, 0.72)
+    gals, psfs, weights, flags, jacobs = [], [], [], [], []
+    cen = (dim - 1) / 2.0
+    for fw in fwhms:
+        psf = galsim.Moffat(beta=2.5, fwhm=fw)
+        pim = psf.drawImage(nx=dim, ny=dim, wcs=wcs, method="auto").array.astype(np.float64)
+        gim = galsim.Convolve(gal, psf).drawImage(
+            nx=dim, ny=dim, wcs=wcs, method="auto"
+        ).array.astype(np.float64)
+        gals.append(gim)
+        psfs.append(pim)
+        weights.append(np.full((dim, dim), 1e4, dtype=np.float64))
+        flags.append(np.zeros((dim, dim), dtype=np.int32))
+        jacobs.append(wcs)
+
+    def build_job(seed):
+        stamp = Postage_stamp(bkg_sub=False)
+        stamp.gals, stamp.psfs = [g.copy() for g in gals], [p.copy() for p in psfs]
+        stamp.weights, stamp.flags, stamp.jacobs = (
+            [w.copy() for w in weights], [f.copy() for f in flags], [j.copy() for j in jacobs]
+        )
+        stamp.ra, stamp.dec = [150.0, 150.0], [2.0, 2.0]
+        stamp.ccd = 4
+        stamp.epoch_names = ["2000000-1", "2000001-2"]
+        rng = np.random.RandomState(seed)
+        prior = get_prior(stamp_pixel_scale(stamp.jacobs), rng)
+        return ObjectJob(seed, 0, stamp, prior, rng)
+
+    min_fwhm = 0.55
+    kwargs = dict(
+        centroid_source="hsm", blend_handling="none", metacal_noise="fusion",
+        metacal_psf="fitgauss", metacal_psf_min_fwhm=min_fwhm,
+    )
+    nb_res, nb_reconv, _ = make_backend("numba", **kwargs).fit([build_job(7)])[0]
+    jx_res, jx_reconv, _ = make_backend("jax", **kwargs).fit([build_job(7)])[0]
+    nb_def, nb_def_reconv, _ = make_backend(
+        "numba", **{**kwargs, "metacal_psf_min_fwhm": 0.0}
+    ).fit([build_job(7)])[0]
+
+    assert nb_reconv["T_psf"] > nb_def_reconv["T_psf"]
+    assert nb_reconv["T_psf"] > 2.0 * (min_fwhm * FWHM_TO_SIGMA) ** 2
+    np.testing.assert_allclose(jx_reconv["T_psf"], nb_reconv["T_psf"], rtol=1e-5)
+    for name in METACAL_TYPES:
+        assert jx_res[name]["flags"] == 0 and nb_res[name]["flags"] == 0
+        np.testing.assert_allclose(jx_res[name]["g"], nb_res[name]["g"], atol=1e-4)
+        np.testing.assert_allclose(jx_res[name]["T"], nb_res[name]["T"], rtol=1e-3)

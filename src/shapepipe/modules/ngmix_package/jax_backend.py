@@ -59,6 +59,7 @@ from .batches import (  # noqa: E402
 )
 from .jax_fitter import fit_gauss_lm_batch, make_sky_coords, psf_template_flux_init  # noqa: E402
 from .jax_metacal import SHEAR_STEP, make_batched_metacal_fn  # noqa: E402
+from .per_image_detection import FWHM_TO_SIGMA  # noqa: E402
 
 
 def _fit_psf(psfs, jacs, psf_offsets, cen_sigma, active_mask=None):
@@ -252,14 +253,20 @@ class JaxEngine:
     """
 
     def __init__(self, metacal_noise="fusion", metacal_psf="fitgauss",
-                 batch_size=512):
+                 batch_size=512, metacal_psf_min_fwhm=0.0):
         if metacal_psf not in ("fitgauss", "azgauss"):
             raise ValueError(
                 f"the jax backend supports metacal_psf fitgauss or azgauss,"
                 f" not {metacal_psf!r}"
             )
+        min_fwhm = float(metacal_psf_min_fwhm)
+        if not np.isfinite(min_fwhm) or min_fwhm < 0.0:
+            raise ValueError(
+                f"metacal_psf_min_fwhm must be finite and >= 0, not {metacal_psf_min_fwhm!r}"
+            )
         self.mode = metacal_noise
         self.psf_mode = metacal_psf
+        self.min_sigma_target = min_fwhm * FWHM_TO_SIGMA
         self.batch_size = batch_size
         self._fns = {}
 
@@ -274,6 +281,7 @@ class JaxEngine:
                     stamp_size=n, mode=self.mode, psf_mode=self.psf_mode,
                     fp32=True, step=SHEAR_STEP,
                     noise_table=program == "patches",
+                    min_sigma_target=self.min_sigma_target,
                 )
                 fn = partial(PROGRAMS[program], mcal, n_bands)
             self._fns[key] = jax.jit(fn)

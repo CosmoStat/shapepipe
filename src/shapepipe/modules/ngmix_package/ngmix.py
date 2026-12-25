@@ -146,6 +146,8 @@ METACAL_PSFS = (
 )
 # @sc [decision:shape_measurement.metacal_scheme]
 METACAL_PSF = "fitgauss"
+# Per-exposure minimum dilated target PSF FWHM [arcsec]; 0.0 disables the floor.
+METACAL_PSF_MIN_FWHM = 0.0
 
 # Engine computing metacal and the Gaussian fits, selectable with
 # NGMIX_BACKEND: "stock" runs ngmix and esheldon/metacal (the reference);
@@ -1438,6 +1440,7 @@ class Ngmix(object):
         blend_handling="noisefill",
         dilate_neighbour=1,
         metacal_psf=METACAL_PSF,
+        metacal_psf_min_fwhm=METACAL_PSF_MIN_FWHM,
         metacal_noise=METACAL_NOISE,
         defect_weighting=DEFECT_WEIGHTING,
         defect_fill=DEFECT_FILL,
@@ -1512,6 +1515,17 @@ class Ngmix(object):
                 "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
                 + f" only, not '{metacal_psf}'"
             )
+        metacal_psf_min_fwhm = float(metacal_psf_min_fwhm)
+        if not np.isfinite(metacal_psf_min_fwhm) or metacal_psf_min_fwhm < 0.0:
+            raise ValueError(
+                "METACAL_PSF_MIN_FWHM must be finite and >= 0,"
+                + f" not '{metacal_psf_min_fwhm}'"
+            )
+        if metacal_psf_min_fwhm > 0.0 and backend == "stock":
+            raise ValueError(
+                "METACAL_PSF_MIN_FWHM > 0 needs NGMIX_BACKEND = numba or jax,"
+                + f" not {backend}"
+            )
         if hsc_z_path is not None and backend not in ("numba", "jax"):
             raise ValueError(
                 f"the HSC z band needs NGMIX_BACKEND = numba or jax, not {backend}"
@@ -1555,6 +1569,7 @@ class Ngmix(object):
         self._blend_handling = blend_handling
         self._dilate_neighbour = dilate_neighbour
         self._metacal_psf = metacal_psf
+        self._metacal_psf_min_fwhm = metacal_psf_min_fwhm
         self._metacal_noise = metacal_noise
         self._defect_weighting = defect_weighting
         self._defect_fill = defect_fill
@@ -2129,6 +2144,7 @@ class Ngmix(object):
             blend_handling=self._blend_handling,
             dilate_neighbour=self._dilate_neighbour,
             metacal_psf=self._metacal_psf,
+            metacal_psf_min_fwhm=self._metacal_psf_min_fwhm,
             metacal_noise=self._metacal_noise,
             defect_weighting=self._defect_weighting,
             defect_fill=self._defect_fill,
@@ -4000,7 +4016,15 @@ class StockBackend:
         for stamp, owns in zip(stamps, owners):
             try:
                 obs = patch_observations(stamp, self._kwargs)
-                rows = named_epochs(numba_metacal.detect_patch(obs, owns), stamp)
+                rows = named_epochs(
+                    numba_metacal.detect_patch(
+                        obs, owns,
+                        metacal_psf_min_fwhm=self._kwargs.get(
+                            "metacal_psf_min_fwhm", METACAL_PSF_MIN_FWHM
+                        ),
+                    ),
+                    stamp,
+                )
             except Exception as err:
                 rows = err
             out.append(rows)
@@ -4022,11 +4046,15 @@ class JaxBackend(StockBackend):
         super().__init__(**kwargs)
         self._per_image = per_image
         self._obs_kwargs = {
-            k: v for k, v in kwargs.items() if k != "metacal_psf"
+            k: v for k, v in kwargs.items()
+            if k not in ("metacal_psf", "metacal_psf_min_fwhm")
         }
         engine = {
             "metacal_noise": kwargs.get("metacal_noise", METACAL_NOISE),
             "metacal_psf": kwargs.get("metacal_psf", METACAL_PSF),
+            "metacal_psf_min_fwhm": float(
+                kwargs.get("metacal_psf_min_fwhm", METACAL_PSF_MIN_FWHM)
+            ),
         }
         if os.environ.get("SP_NGMIX_SERVER"):
             from shapepipe.modules.ngmix_package.batches import fit_remote
@@ -4344,7 +4372,8 @@ def split_z_psf(stamp, reconv_fits, orig_fits):
 def do_per_image_metacal(
     stamp, prior, rng, rows, centroid_source="wcs",
     blend_handling="none", object_number=None, dilate_neighbour=0,
-    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+    metacal_psf=METACAL_PSF, metacal_psf_min_fwhm=METACAL_PSF_MIN_FWHM,
+    defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
     metacal_noise="fusion", backend="numba",
 ):
@@ -4395,7 +4424,8 @@ def do_per_image_metacal(
         ),
     )
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
-        gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs
+        gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs,
+        metacal_psf_min_fwhm=metacal_psf_min_fwhm,
     )
     reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
     return PerImageResult(rows=rows, reconv=reconv, orig=orig)
@@ -4404,7 +4434,8 @@ def do_per_image_metacal(
 def do_ngmix_metacal(
     stamp, prior, rng, centroid_source="wcs",
     blend_handling="noisefill", object_number=None, dilate_neighbour=0,
-    metacal_psf=METACAL_PSF, defect_weighting=DEFECT_WEIGHTING,
+    metacal_psf=METACAL_PSF, metacal_psf_min_fwhm=METACAL_PSF_MIN_FWHM,
+    defect_weighting=DEFECT_WEIGHTING,
     defect_fill=DEFECT_FILL, weight_source=WEIGHT_SOURCE,
     metacal_noise=METACAL_NOISE, backend=NGMIX_BACKEND,
 ):
@@ -4518,10 +4549,17 @@ def do_ngmix_metacal(
             object_number=object_number,
         )
         resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
-            gal_obs_list, prior, metacal_noise, z_obs
+            gal_obs_list, prior, metacal_noise, z_obs,
+            metacal_psf_min_fwhm=metacal_psf_min_fwhm,
         )
         reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
         return MetacalResult(resdict=resdict, reconv=reconv, orig=orig)
+
+    if float(metacal_psf_min_fwhm) > 0.0:
+        raise ValueError(
+            "METACAL_PSF_MIN_FWHM > 0 needs NGMIX_BACKEND = numba or jax,"
+            + f" not {backend}"
+        )
 
     runner, psf_runner = make_runners(prior, rng)
 

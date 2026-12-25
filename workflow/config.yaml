@@ -218,6 +218,12 @@ clean: true
 # @sc [decision:shape_measurement.metacal_engine]
 ngmix_backend: numba
 
+# Per-exposure floor on the metacalibration reconvolution target PSF FWHM
+# [arcsec] after shear dilation. 0.0 disables the floor so every exposure keeps
+# its own adaptive-moments fitgauss width; a positive value widens only
+# exposures sharper than the floor to damp Nyquist-aliasing shear bias.
+metacal_psf_min_fwhm: 0.0
+
 # Measure galaxies with the PSF fitted without the reserve stars, in the zero-flux
 # limit as otherwise; without it they get the fit to every star.
 # tau_2 (galaxy shapes against reserve-star residuals) sees errors of the PSF model

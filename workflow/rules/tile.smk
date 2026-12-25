@@ -227,6 +227,7 @@ rule tile_ngmix:
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
                  "SP_HSC_Z_DIR": HSC_Z_DIR,
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
+                 "SP_METACAL_PSF_MIN_FWHM": str(METACAL_PSF_MIN_FWHM),
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
                  "NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}),

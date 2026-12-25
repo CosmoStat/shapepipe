@@ -402,7 +402,7 @@ class Server:
 class ServerClient:
     """A feeder's connection to the GPU server (see :class:`Server`)."""
 
-    def __init__(self, path, metacal_noise, metacal_psf):
+    def __init__(self, path, metacal_noise, metacal_psf, metacal_psf_min_fwhm=0.0):
         # Several servers (one per GPU), colon-separated: take them in turn,
         # counted by appending a byte to a file beside the first socket.
         paths = path.split(":")
@@ -422,7 +422,8 @@ class ServerClient:
         else:
             self.conn = Client(path, family="AF_UNIX")
         self.conn.send({"metacal_noise": metacal_noise,
-                        "metacal_psf": metacal_psf})
+                        "metacal_psf": metacal_psf,
+                        "metacal_psf_min_fwhm": float(metacal_psf_min_fwhm)})
         self._rid = 0
 
     def run(self, buckets):
