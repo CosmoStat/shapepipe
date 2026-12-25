@@ -10,9 +10,11 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package.colour_term import gaia_star_spectral_moments
+from shapepipe.modules.jax_psf_package.colour_term import (
+    MEGACAM_CALIBRATED,
+    gaia_star_spectral_moments,
+)
 from shapepipe.modules.jax_psf_package.chromatic import (
-    MEGACAM_CALIBRATED_PHYS,
     REF_BLN_MEAN_PSF_STAR,
     observing_geometry,
     predict_physical_chromatic_moments,
@@ -511,7 +513,8 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             b_ln, v_dcr,
             geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], T_psf,
             xa_arcmin=fx * ARCMIN, ya_arcmin=fy * ARCMIN,
-            params=MEGACAM_CALIBRATED_PHYS,
+            params=MEGACAM_CALIBRATED,
+            g_psf=np.array([g1_true, g2_true]),
         )
         d3[:, 2] += bf_size * flux_linear_bf_coord(mag)
         mods_fp = np.stack([
@@ -551,6 +554,8 @@ def test_rung2_nonaffine_chromatic_and_standalone_psf_interpsfex_roundtrip(tmp_p
             assert hdr["JPSF_CM"] == "phys_prior"
             assert hdr["JPSF_RBL"] == pytest.approx(0.0, abs=1e-6)
             assert np.isfinite(hdr["JPSF_TZ2"])
+            assert hdr["JPSF_G1"] == pytest.approx(g1_true, abs=4e-3)
+            assert hdr["JPSF_G2"] == pytest.approx(g2_true, abs=4e-3)
             assert "STAR_FIELD" in hdul and "STAR_FIELD_STAMPS" in hdul
             sf_data = np.asarray(hdul["STAR_FIELD"].data, dtype=np.float64)
             sf_stamps = np.asarray(hdul["STAR_FIELD_STAMPS"].data, dtype=np.float64)

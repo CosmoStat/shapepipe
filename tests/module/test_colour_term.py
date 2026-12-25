@@ -374,11 +374,11 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
 def test_header_p_see_and_star_colour_table_provenance():
     """Header JPSF_PSE controls size scaling, and
     JPSF_SCT / JPSF_PSE are written and harvested by the pipeline."""
-    from shapepipe.modules.jax_psf_package.chromatic import MEGACAM_CALIBRATED_PHYS
+    from shapepipe.modules.jax_psf_package import chromatic
     from shapepipe.modules.jax_psf_package.pipeline import _write_jpsf_headers
 
+    assert chromatic.MEGACAM_CALIBRATED is MEGACAM_CALIBRATED
     assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
-    assert MEGACAM_CALIBRATED_PHYS.p_see == pytest.approx(0.84)
 
     hdr = fits.Header()
     _write_jpsf_headers(

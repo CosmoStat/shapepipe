@@ -59,6 +59,7 @@ from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     model_basis_derivatives,
     render_ccd_basis_with_mats,
+    render_lanczos_batch,
     render_single_stamp_with_mats,
     render_stage2_with_mats,
 )
@@ -168,6 +169,7 @@ def _build_ccd_meta(
     chrom_cfg: ChromaticConfig,
     chrom_ctx: Optional[dict],
     star_colour_table: str = "",
+    ccd: Optional[int] = None,
 ) -> dict:
     bf3 = s2["bf_slopes_3"]
     meta = dict(
@@ -198,6 +200,10 @@ def _build_ccd_meta(
             ref_b_ln=float(ref_b_ln),
             ref_v_dcr=float(ref_v_dcr),
         )
+        g_by_ccd = chrom_ctx.get("g_psf_by_ccd")
+        if g_by_ccd is not None and ccd is not None:
+            meta["g1_ccd"] = float(g_by_ccd[int(ccd), 0])
+            meta["g2_ccd"] = float(g_by_ccd[int(ccd), 1])
     return meta
 
 
@@ -315,14 +321,19 @@ def jax_nonaffine_star_fields(
 
     geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
     use_chrom = cfg.chromatic.mode != "none"
-    chrom_ctx = (
-        resolve_exposure_chromatic(exp, np.asarray(P0), sampling, n_nat, cfg.chromatic, lanczos_a=a)
-        if use_chrom
-        else None
-    )
-    # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).
     if use_chrom:
+        ccd_mean_nat = render_lanczos_batch(
+            L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2), dtype=jnp.float64), float(sampling), int(n_nat), int(a)
+        )
+        g1_c40, g2_c40, _ = jax_adaptive_moments(ccd_mean_nat)
+        g_ccd_40 = np.column_stack([np.asarray(g1_c40), np.asarray(g2_c40)])
+        chrom_ctx = resolve_exposure_chromatic(
+            exp, np.asarray(P0), sampling, n_nat, cfg.chromatic, lanczos_a=a, g_psf_by_ccd=g_ccd_40
+        )
+        # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).
         chrom_shift = chrom_ctx["shift"] * (np.sum(chrom_ctx["valid"]) >= 20)
+    else:
+        chrom_ctx = None
 
     ccd_deriv3_fp_j = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
     ccd_deriv3_fp = np.asarray(ccd_deriv3_fp_j)
@@ -453,6 +464,7 @@ def jax_nonaffine_star_fields(
                     chrom_cfg=cfg.chromatic,
                     chrom_ctx=chrom_ctx,
                     star_colour_table=star_colour_table,
+                    ccd=c,
                 )
 
         if use_bf_2d and which == bf_2d_pass:
@@ -564,6 +576,9 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
         hdr["JPSF_TPS"] = (round(m["T_psf"], 6), "Exposure median HSM T_psf [arcsec^2]")
         hdr["JPSF_RBL"] = (round(m.get("ref_b_ln", 0.0), 6), "Reference b_ln (644.20 nm scale) of stored PSF")
         hdr["JPSF_RVD"] = (round(m.get("ref_v_dcr", V_DCR_REF_ARCSEC2), 7), "Reference V_DCR [arcsec^2] of stored PSF")
+        if "g1_ccd" in m and "g2_ccd" in m:
+            hdr["JPSF_G1"] = (round(float(m["g1_ccd"]), 6), "CCD mean PSF g1 for seeing dilution")
+            hdr["JPSF_G2"] = (round(float(m["g2_ccd"]), 6), "CCD mean PSF g2 for seeing dilution")
 
 
 def write_jax_star_field(hdul, entry: dict) -> None:

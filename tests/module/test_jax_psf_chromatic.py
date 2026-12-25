@@ -7,9 +7,12 @@ import jax
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package.colour_term import evaluate_chromatic_3_from_header
+from shapepipe.modules.jax_psf_package.colour_term import (
+    MEGACAM_CALIBRATED,
+    evaluate_chromatic_3_from_header,
+)
 from shapepipe.modules.jax_psf_package.chromatic import (
-    MEGACAM_CALIBRATED_PHYS,
+    MEGACAM_CALIBRATED as CHROMATIC_CALIBRATED,
     REF_BLN_MEAN_PSF_STAR,
     REF_VDCR_MEAN_PSF_STAR,
     V_DCR_REF_ARCSEC2,
@@ -81,9 +84,11 @@ def test_the_reference_colour_leaves_the_psf_as_it_is():
             "JPSF_DU1": geometry["dcr_u1"],
             "JPSF_DU2": geometry["dcr_u2"],
             "JPSF_TPS": geometry["T_psf_arcsec2"],
-            "JPSF_PSE": MEGACAM_CALIBRATED_PHYS.p_see,
+            "JPSF_PSE": MEGACAM_CALIBRATED.p_see,
             "JPSF_RBL": rbl,
             "JPSF_RVD": rvd,
+            "JPSF_G1": 0.025,
+            "JPSF_G2": -0.018,
         }
 
         def shift(db, dv):
@@ -96,8 +101,8 @@ def test_the_reference_colour_leaves_the_psf_as_it_is():
         assert np.all(blue[:, 2] > 0.004)
         np.testing.assert_allclose(blue, predict_physical_chromatic_moments(
             np.full(3, rbl + 0.01), np.full(3, rvd + 5e-4), **geometry,
-            xa_arcmin=xa, ya_arcmin=ya, params=MEGACAM_CALIBRATED_PHYS,
-            b_ln_ref=rbl, v_dcr_ref=rvd), atol=1e-14)
+            xa_arcmin=xa, ya_arcmin=ya, params=MEGACAM_CALIBRATED,
+            b_ln_ref=rbl, v_dcr_ref=rvd, g_psf=np.array([0.025, -0.018])), atol=1e-14)
 
 
 def test_observing_geometry_zenith_and_parallactic_parity():
@@ -126,7 +131,7 @@ def test_brighter_fatter_slope_beside_the_colour_shift():
     geom = observing_geometry(ha_deg=25.0, dec_deg=52.0)
     shift = predict_physical_chromatic_moments(
         moms["b_ln"], moms["v_dcr_45"], geom["tan2_z"], geom["dcr_u1"], geom["dcr_u2"], 0.16,
-        params=MEGACAM_CALIBRATED_PHYS)
+        params=MEGACAM_CALIBRATED)
     slopes = np.array([1.1e-4, 0.0, -1.5e-3])
     sigma = np.array([0.0025, 0.0025, 0.008])
     y = 0.01 + shift + x_bf[:, None] * slopes + rng.normal(0.0, sigma, size=(n, 3))
@@ -165,3 +170,85 @@ def test_chromatic_header_guardrails_and_single_mean_star_source():
         assert g["dcr_u1"] == 0.0
         assert g["dcr_u2"] == 0.0
         assert g["tan2_z"] == 0.0
+
+
+def test_refraction_sign_magnitude_and_seeing_dilution():
+    """Verify single home for chromatic constants, exact sign and calibrated magnitude
+    of parallactic DCR ellipticity, and chromatic seeing dilution of achromatic g_psf."""
+    assert CHROMATIC_CALIBRATED is MEGACAM_CALIBRATED
+    # Calibrated refraction ellipticity amplitude
+    assert MEGACAM_CALIBRATED.c_dcr_ellip == pytest.approx(1.631, rel=1e-3)
+    # Atmospheric and optical size constants
+    assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
+    assert MEGACAM_CALIBRATED.c_dcr_size == pytest.approx(1.13)
+
+    # V_DCR must track magnitude-corrected b_ln (fails if V ignores magnitude)
+    from shapepipe.modules.jax_psf_package.colour_term import gaia_star_spectral_moments
+    b_br, v_br, _ = gaia_star_spectral_moments(np.array([1.2, 1.8]), mag_r=np.array([19.0, 19.0]))
+    b_fn, v_fn, _ = gaia_star_spectral_moments(np.array([1.2, 1.8]), mag_r=np.array([21.5, 21.5]))
+    assert np.all(b_fn < b_br - 0.005)
+    assert np.all(v_fn < v_br - 1.0e-4)
+    # Unmatched faint blue stars at r ~ 20.9 must also receive higher V_DCR matching their blue b_ln
+    b_unm, v_unm, ok_unm = gaia_star_spectral_moments(np.array([np.nan, np.nan]), mag_r=np.array([20.9, 22.2]))
+    assert np.all(ok_unm)
+    assert b_unm[0] > b_unm[1] + 0.005
+    assert v_unm[0] > v_unm[1] + 1.0e-4
+
+    # Pure DCR test (db = 0, dv > 0) at z = 45 deg (tan^2 z = 1), T = 0.20 arcsec^2
+    dv = 3.0e-4
+    T = 0.20
+    # On the meridian north of Maunakea (HA = 0, dec > lat): zenith is South (q = 0),
+    # so refraction stretches bluer stars along North-South (y), giving dg1 < 0, dg2 = 0.
+    g_mer = observing_geometry(ha_deg=0.0, dec_deg=19.825252 + 45.0)
+    d_mer = predict_physical_chromatic_moments(
+        np.array([0.0]), np.array([V_DCR_REF_ARCSEC2 + dv]),
+        g_mer["tan2_z"], g_mer["dcr_u1"], g_mer["dcr_u2"], T,
+    )[0]
+    expected_amp = MEGACAM_CALIBRATED.c_dcr_ellip * dv * g_mer["tan2_z"] / (2.0 * T)
+    assert d_mer[0] < 0.0
+    assert d_mer[0] == pytest.approx(-expected_amp, rel=1e-12)
+    assert d_mer[1] == pytest.approx(0.0, abs=1e-14)
+
+    # Off the meridian: projection onto zenith unit vector equals +expected_amp, 45 deg null = 0
+    g_off = observing_geometry(ha_deg=35.0, dec_deg=55.0)
+    d_off = predict_physical_chromatic_moments(
+        np.array([0.0]), np.array([V_DCR_REF_ARCSEC2 + dv]),
+        g_off["tan2_z"], g_off["dcr_u1"], g_off["dcr_u2"], T,
+    )[0]
+    amp_off = MEGACAM_CALIBRATED.c_dcr_ellip * dv * g_off["tan2_z"] / (2.0 * T)
+    along = d_off[0] * g_off["dcr_u1"] + d_off[1] * g_off["dcr_u2"]
+    cross = d_off[1] * g_off["dcr_u1"] - d_off[0] * g_off["dcr_u2"]
+    assert along == pytest.approx(amp_off, rel=1e-12)
+    assert cross == pytest.approx(0.0, abs=1e-14)
+
+    # Chromatic seeing dilution: a bluer star (db > 0) has a larger seeing disc, diluting
+    # achromatic PSF ellipticity by -p_see * g_psf * db; redder galaxies (db < 0) get more elliptical.
+    g_psf = np.array([0.04, -0.03])
+    db = 0.01
+    d_round = predict_physical_chromatic_moments(
+        np.array([db]), np.array([V_DCR_REF_ARCSEC2]), 0.0, 0.0, 0.0, T,
+    )[0]
+    d_ellip = predict_physical_chromatic_moments(
+        np.array([db]), np.array([V_DCR_REF_ARCSEC2]), 0.0, 0.0, 0.0, T, g_psf=g_psf,
+    )[0]
+    np.testing.assert_allclose(
+        d_ellip[:2] - d_round[:2], -MEGACAM_CALIBRATED.p_see * g_psf * db, atol=1e-15
+    )
+
+    # Header without JPSF_G1/JPSF_G2 applies zero dilution
+    hdr_old = {
+        "JPSF_CM": "phys_prior", "JPSF_TZ2": 0.0, "JPSF_DU1": 0.0, "JPSF_DU2": 0.0,
+        "JPSF_TPS": T, "JPSF_PSE": MEGACAM_CALIBRATED.p_see,
+        "JPSF_RBL": 0.0, "JPSF_RVD": V_DCR_REF_ARCSEC2,
+    }
+    hdr_new = {**hdr_old, "JPSF_G1": g_psf[0], "JPSF_G2": g_psf[1]}
+    ev_old = evaluate_chromatic_3_from_header(
+        hdr_old, np.array([db]), np.array([V_DCR_REF_ARCSEC2]), np.array([True]),
+        np.array([0.0]), np.array([0.0]),
+    )[0]
+    ev_new = evaluate_chromatic_3_from_header(
+        hdr_new, np.array([db]), np.array([V_DCR_REF_ARCSEC2]), np.array([True]),
+        np.array([0.0]), np.array([0.0]),
+    )[0]
+    np.testing.assert_allclose(ev_old[:2], d_round[:2], atol=1e-15)
+    np.testing.assert_allclose(ev_new[:2], d_ellip[:2], atol=1e-15)

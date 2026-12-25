@@ -830,11 +830,17 @@ def fit_rung2_nonaffine_exposure(
 
     use_chrom = cfg.chromatic.mode != "none"
     P0_np = np.asarray(P0)
-    chrom_ctx = (
-        resolve_exposure_chromatic(exp, P0_np, sampling, n_nat, cfg.chromatic, lanczos_a=a)
-        if use_chrom
-        else None
-    )
+    if use_chrom:
+        ccd_mean_nat = render_lanczos_batch(
+            L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2), dtype=jnp.float64), float(sampling), int(n_nat), int(a)
+        )
+        g1_c40, g2_c40, _ = jax_adaptive_moments(ccd_mean_nat)
+        g_ccd_40 = np.column_stack([np.asarray(g1_c40), np.asarray(g2_c40)])
+        chrom_ctx = resolve_exposure_chromatic(
+            exp, P0_np, sampling, n_nat, cfg.chromatic, lanczos_a=a, g_psf_by_ccd=g_ccd_40
+        )
+    else:
+        chrom_ctx = None
     optics_ctx = None
     if cfg.use_shared_optics:
         optics_prior = load_optics_prior(cfg.optics_prior_path)

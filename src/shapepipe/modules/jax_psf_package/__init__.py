@@ -4,8 +4,10 @@ One differentiable, Fisher-optimal PSF model of the pixels of an exposure's star
 all 40 MegaCam CCDs:
 
 - the non-affine 40-CCD pixel PSF (``rung2_nonaffine``), without PSFEx or HSM,
-- the MegaCam WFC's chromatic optics and Maunakea's differential refraction, with the
-  colours of stars and galaxies (``chromatic``, ``colour_term``),
+- the MegaCam WFC's chromatic optics, Maunakea's differential refraction, and
+  chromatic seeing dilution of achromatic PSF ellipticity, with the colours of
+  stars and galaxies (``chromatic``, ``colour_term``; calibrated constants in
+  ``colour_term.MEGACAM_CALIBRATED``),
 - exposures to PSFEx-compatible ``.psf`` files (``pipeline``).
 """
 

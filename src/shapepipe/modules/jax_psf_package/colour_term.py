@@ -99,9 +99,15 @@ FAINT_STAR_MAG_BLN = np.array(
     [0.003141, 0.002517, 0.002074, 0.001900, 0.001523, 0.009625, 0.007145, 0.005569, 0.003204, 0.001542, 0.000797, 0.000721],
     dtype=np.float64,
 )
-_FAINT_VDCR_MAG_KNOTS = np.array([19.75, 20.25, 20.75, 21.25, 21.75, 22.25], dtype=np.float64)
-_FAINT_VDCR_VALUES = np.array([0.004761, 0.004753, 0.004748, 0.004741, 0.004737, 0.004735], dtype=np.float64)
-FAINT_STAR_MAG_VDCR = np.interp(FAINT_STAR_MAG_KNOTS, _FAINT_VDCR_MAG_KNOTS, _FAINT_VDCR_VALUES)
+
+
+def _vdcr_from_bln(b_ln: np.ndarray) -> np.ndarray:
+    """Map corrected ``b_ln`` onto ``V_DCR`` along the bright-star Gaia locus."""
+    bp_eff = np.interp(b_ln, GAIA_BPRP_BLN[::-1], GAIA_BPRP_KNOTS[::-1])
+    return np.interp(bp_eff, GAIA_VDCR_BPRP_KNOTS, GAIA_BPRP_VDCR)
+
+
+FAINT_STAR_MAG_VDCR = _vdcr_from_bln(FAINT_STAR_MAG_BLN)
 
 from shapepipe.modules.jax_psf_package._galaxy_colour_tables import (
     GALAXY_MAG_BLN,
@@ -140,20 +146,27 @@ MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
 
 @dataclass(frozen=True)
 class MegacamChromaticTensor:
-    """12-parameter MegaCam WFC optical chromaticity + Maunakea DCR parameters."""
+    """12-parameter MegaCam WFC optical chromaticity and Maunakea DCR parameters.
+
+    Size constants follow the DESI-calibrated stellar colour scale; the seven
+    ellipticity constants (``c_dcr_ellip`` and ``M{1,2}_opt*``) are calibrated
+    jointly with chromatic seeing dilution (``-p_see * g_psf * d(b_ln)``) and
+    magnitude-corrected ``V_DCR(b_ln)`` on 488,316 held-out single stars across
+    2,049 UNIONS exposures.
+    """
 
     p_see: float = 0.84
     dT_opt_arcsec2: float = -0.00125
     dT_opt_x_arcsec2: float = +0.04149
     dT_opt_y_arcsec2: float = +0.03618
     c_dcr_size: float = 1.13
-    c_dcr_ellip: float = 1.13
-    M1_opt_arcsec2: float = -0.00632
-    M1_opt_x_arcsec2: float = +0.01715
-    M1_opt_y_arcsec2: float = +0.00155
-    M2_opt_arcsec2: float = -0.00179
-    M2_opt_x_arcsec2: float = -0.00735
-    M2_opt_y_arcsec2: float = +0.00717
+    c_dcr_ellip: float = 1.631
+    M1_opt_arcsec2: float = -0.00403
+    M1_opt_x_arcsec2: float = +0.01010
+    M1_opt_y_arcsec2: float = +0.00308
+    M2_opt_arcsec2: float = -0.00140
+    M2_opt_x_arcsec2: float = -0.00740
+    M2_opt_y_arcsec2: float = +0.00229
 
 
 MEGACAM_CALIBRATED = MegacamChromaticTensor()
@@ -175,14 +188,15 @@ def gaia_star_spectral_moments(
     """Map Gaia DR3 ``BP - RP`` and MegaCam ``r`` magnitude onto ``(b_ln, v_dcr_45, valid)``.
 
     Uses the DESI-calibrated 2D ``(BP - RP, r)`` table with bilinear interpolation
-    across magnitude so faint-star Gaia ``BP - RP`` Eddington bias is removed.
-    Stars without a Gaia ``BP - RP`` match that are fainter than ``faint_mag_cut``
-    receive the smooth magnitude-dependent mean for unmatched stars.
+    across magnitude so faint-star Gaia ``BP - RP`` Eddington bias is removed, and
+    maps ``V_DCR`` from the magnitude-corrected ``b_ln`` along the bright-star Gaia
+    locus for both Gaia-matched and unmatched faint stars. Stars without a Gaia
+    ``BP - RP`` match that are fainter than ``faint_mag_cut`` receive the smooth
+    magnitude-dependent mean for unmatched stars.
     """
     col = np.asarray(bp_rp, dtype=np.float64)
     has_gaia = np.isfinite(col) & (col > -1.0) & (col < 5.0)
     col_b = np.clip(np.where(has_gaia, col, 1.5), GAIA_BPRP_KNOTS[0], GAIA_BPRP_KNOTS[-1])
-    col_v = np.clip(np.where(has_gaia, col, 1.5), GAIA_VDCR_BPRP_KNOTS[0], GAIA_VDCR_BPRP_KNOTS[-1])
 
     if mag_r is None:
         b_has = np.interp(col_b, GAIA_BPRP_KNOTS, GAIA_BPRP_BLN)
@@ -214,15 +228,16 @@ def gaia_star_spectral_moments(
         b_has = (1.0 - frac) * b_lo + frac * b_hi
 
     b_ln = np.where(has_gaia, b_has, MEAN_STAR_BLN_644)
-    v_dcr = np.where(has_gaia, np.interp(col_v, GAIA_VDCR_BPRP_KNOTS, GAIA_BPRP_VDCR), MEAN_STAR_VDCR)
+    v_dcr = np.where(has_gaia, _vdcr_from_bln(b_has), MEAN_STAR_VDCR)
     valid = has_gaia.copy()
 
     if mr is not None:
         faint = (~has_gaia) & np.isfinite(mr) & (mr >= float(faint_mag_cut))
         if np.any(faint):
             mr_c = np.clip(np.where(faint, mr, FAINT_STAR_MAG_KNOTS[0]), FAINT_STAR_MAG_KNOTS[0], FAINT_STAR_MAG_KNOTS[-1])
-            b_ln = np.where(faint, np.interp(mr_c, FAINT_STAR_MAG_KNOTS, FAINT_STAR_MAG_BLN), b_ln)
-            v_dcr = np.where(faint, np.interp(mr_c, FAINT_STAR_MAG_KNOTS, FAINT_STAR_MAG_VDCR), v_dcr)
+            b_faint = np.interp(mr_c, FAINT_STAR_MAG_KNOTS, FAINT_STAR_MAG_BLN)
+            b_ln = np.where(faint, b_faint, b_ln)
+            v_dcr = np.where(faint, _vdcr_from_bln(b_faint), v_dcr)
             valid = valid | faint
 
     return b_ln, v_dcr, valid
@@ -545,22 +560,35 @@ def predict_physical_chromatic_moments(
     params: MegacamChromaticTensor = MEGACAM_CALIBRATED,
     b_ln_ref: float = 0.0,
     v_dcr_ref: float = V_DCR_REF_ARCSEC2,
+    p_see: Optional[float] = None,
+    g_psf: Optional[np.ndarray] = None,
 ) -> np.ndarray:
-    """Predict physical chromatic PSF moment shifts ``(N, 3) = (dg1, dg2, dlnT)``."""
+    """Predict physical chromatic PSF moment shifts ``(N, 3) = (dg1, dg2, dlnT)``.
+
+    Combines seeing and optical chromatic size scaling, parallactic differential
+    chromatic refraction (DCR), the MegaCam WFC chromatic ellipticity tensor, and
+    chromatic seeing dilution ``-p_see * g_psf * d(b_ln)`` when the achromatic
+    PSF ellipticity ``g_psf`` (shape ``(2,)`` or ``(N, 2)``) is supplied.
+    """
     db = np.asarray(b_ln, dtype=np.float64) - float(b_ln_ref)
     dv = np.asarray(v_dcr_45, dtype=np.float64) - float(v_dcr_ref)
     T_safe = max(float(T_psf_arcsec2), 0.03)
     x_deg = np.zeros_like(db) if xa_arcmin is None else np.asarray(xa_arcmin, dtype=np.float64) / 60.0
     y_deg = np.zeros_like(db) if ya_arcmin is None else np.asarray(ya_arcmin, dtype=np.float64) / 60.0
 
+    p_see_val = float(params.p_see if p_see is None else p_see)
     dT_opt_fp = params.dT_opt_arcsec2 + params.dT_opt_x_arcsec2 * x_deg + params.dT_opt_y_arcsec2 * y_deg
-    dlnT = (params.p_see + dT_opt_fp / T_safe) * db + params.c_dcr_size * (dv * float(tan2_z) / T_safe)
+    dlnT = (p_see_val + dT_opt_fp / T_safe) * db + params.c_dcr_size * (dv * float(tan2_z) / T_safe)
 
     dcr_e_amp = params.c_dcr_ellip * (dv * float(tan2_z) / (2.0 * T_safe))
     M1_opt_fp = params.M1_opt_arcsec2 + params.M1_opt_x_arcsec2 * x_deg + params.M1_opt_y_arcsec2 * y_deg
     M2_opt_fp = params.M2_opt_arcsec2 + params.M2_opt_x_arcsec2 * x_deg + params.M2_opt_y_arcsec2 * y_deg
     dg1 = dcr_e_amp * float(dcr_u1) + (M1_opt_fp / T_safe) * db
     dg2 = dcr_e_amp * float(dcr_u2) + (M2_opt_fp / T_safe) * db
+    if g_psf is not None:
+        g_arr = np.asarray(g_psf, dtype=np.float64)
+        dg1 = dg1 - p_see_val * g_arr[..., 0] * db
+        dg2 = dg2 - p_see_val * g_arr[..., 1] * db
     return np.column_stack([dg1, dg2, dlnT])
 
 
@@ -601,25 +629,26 @@ def evaluate_chromatic_3_from_header(
     dcr_u1 = float(hdr.get("JPSF_DU1", 0.0))
     dcr_u2 = float(hdr.get("JPSF_DU2", 0.0))
     T_safe = max(float(hdr.get("JPSF_TPS", 0.20)), 0.03)
-
-    db = np.where(valid, b - ref_b, 0.0)
-    dv = np.where(valid, v - ref_v, 0.0)
-    x_deg = np.asarray(xa_arcmin, dtype=np.float64) / 60.0
-    y_deg = np.asarray(ya_arcmin, dtype=np.float64) / 60.0
-
-    dT_opt = (
-        params.dT_opt_arcsec2
-        + params.dT_opt_x_arcsec2 * x_deg
-        + params.dT_opt_y_arcsec2 * y_deg
-    )
     p_see = float(hdr["JPSF_PSE"]) if "JPSF_PSE" in hdr else ABSENT_HEADER_P_SEE
-    dlnT = (p_see + dT_opt / T_safe) * db + params.c_dcr_size * (dv * tan2_z / T_safe)
+    g_psf = (
+        np.array([float(hdr["JPSF_G1"]), float(hdr["JPSF_G2"])], dtype=np.float64)
+        if ("JPSF_G1" in hdr and "JPSF_G2" in hdr)
+        else None
+    )
 
-    dcr_e = params.c_dcr_ellip * (dv * tan2_z / (2.0 * T_safe))
-    M1_opt = params.M1_opt_arcsec2 + params.M1_opt_x_arcsec2 * x_deg + params.M1_opt_y_arcsec2 * y_deg
-    M2_opt = params.M2_opt_arcsec2 + params.M2_opt_x_arcsec2 * x_deg + params.M2_opt_y_arcsec2 * y_deg
-    dg1 = dcr_e * dcr_u1 + (M1_opt / T_safe) * db
-    dg2 = dcr_e * dcr_u2 + (M2_opt / T_safe) * db
-
-    out = np.column_stack([dg1, dg2, dlnT])
+    out = predict_physical_chromatic_moments(
+        np.where(valid, b, ref_b),
+        np.where(valid, v, ref_v),
+        tan2_z,
+        dcr_u1,
+        dcr_u2,
+        T_safe,
+        xa_arcmin=xa_arcmin,
+        ya_arcmin=ya_arcmin,
+        params=params,
+        b_ln_ref=ref_b,
+        v_dcr_ref=ref_v,
+        p_see=p_see,
+        g_psf=g_psf,
+    )
     return np.where(valid[:, None], out, 0.0)

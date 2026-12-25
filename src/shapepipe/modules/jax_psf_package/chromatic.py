@@ -5,16 +5,18 @@ in-band spectral moments through CFHT MegaCam r.MP9602 and Maunakea
 atmospheric refraction: a physical atmospheric + MegaCam WFC optics + Maunakea DCR
 model in spectral-moment space ``(b_ln, V_DCR)``:
 
-   - Seeing & 7-year-stable fixed-quadrature WFC optics size scaling:
+   - Seeing & WFC optics size scaling:
        ``d(ln T)_see+opt = (p_see + dT_opt(x, y) / T_psf) * d(b_ln)``
    - Parallactic differential chromatic refraction (DCR):
        ``d(ln T)_dcr = c_dcr_size * d(V_DCR) * tan^2(z) / T_psf``
        ``(dg1, dg2)_dcr = c_dcr_ellip * d(V_DCR) * tan^2(z) / (2 * T_psf) * (-cos 2q, -sin 2q)``
    - Fixed-on-sky WFC optical chromatic ellipticity tensor:
        ``(dg1, dg2)_opt = (M1_opt(x, y), M2_opt(x, y)) / T_psf * d(b_ln)``
+   - Chromatic seeing dilution of the achromatic PSF ellipticity:
+       ``(dg1, dg2)_dil = -p_see * (g1_psf, g2_psf) * d(b_ln)``
    where ``b_ln = -<ln(lam / lam_0)>_r`` and ``V_DCR = Var_r[R(lam; z=45 deg)]``
    come from Gaia's colours for stars (``colour_term``) and from ``frostz``'s
-   templates for galaxies.
+   templates for galaxies. The calibrated constants live once in ``colour_term``.
 """
 
 from __future__ import annotations
@@ -35,11 +37,13 @@ from shapepipe.modules.jax_psf_package.colour_term import (
     MAUNAKEA_LAT_DEG as MAUNAKEA_LAT_DEG,
     MEAN_STAR_BLN_644 as REF_BLN_MEAN_PSF_STAR,  # noqa: F401
     MEAN_STAR_VDCR as REF_VDCR_MEAN_PSF_STAR,  # noqa: F401
+    MEGACAM_CALIBRATED as MEGACAM_CALIBRATED,
+    MegacamChromaticTensor as MegacamChromaticTensor,
     V_DCR_REF_ARCSEC2 as V_DCR_REF_ARCSEC2,
     exposure_geometry_from_header as exposure_geometry_from_header,
     observing_geometry as observing_geometry,
     parse_sexagesimal as parse_sexagesimal,
-    predict_physical_chromatic_moments as _predict_physical_chromatic_moments,
+    predict_physical_chromatic_moments as predict_physical_chromatic_moments,
 )
 
 ARCMIN: float = 0.187 / 60.0
@@ -89,48 +93,12 @@ PIVOT_G_NM: float = 475.0
 PIVOT_I_NM: float = 770.0
 
 
-@dataclass(frozen=True)
-class PhysicalChromaticParams:
-    """UNIONS-calibrated physical atmospheric + MegaCam focal-plane chromatic optics parameters."""
-
-    p_see: float = 0.78
-    dT_opt_arcsec2: float = 0.010
-    dT_opt_x_arcsec2: float = 0.0
-    dT_opt_y_arcsec2: float = 0.0
-    c_dcr_size: float = 1.13
-    c_dcr_ellip: float = 1.00
-    M1_opt_arcsec2: float = 0.0
-    M1_opt_x_arcsec2: float = 0.0
-    M1_opt_y_arcsec2: float = 0.0
-    M2_opt_arcsec2: float = 0.0
-    M2_opt_x_arcsec2: float = 0.0
-    M2_opt_y_arcsec2: float = 0.0
-
-
-# Calibrated 7-year-stable MegaCam r.MP9602 WFC chromatic tensor with seeing
-# exponent p_see=0.84 matched to the DESI-spectra-calibrated stellar b_ln scale.
-MEGACAM_CALIBRATED_PHYS = PhysicalChromaticParams(
-    p_see=0.84,
-    dT_opt_arcsec2=-0.00125,
-    dT_opt_x_arcsec2=+0.04149,
-    dT_opt_y_arcsec2=+0.03618,
-    c_dcr_size=1.13,
-    c_dcr_ellip=1.13,
-    M1_opt_arcsec2=-0.00632,
-    M1_opt_x_arcsec2=+0.01715,
-    M1_opt_y_arcsec2=+0.00155,
-    M2_opt_arcsec2=-0.00179,
-    M2_opt_x_arcsec2=-0.00735,
-    M2_opt_y_arcsec2=+0.00717,
-)
-
-
 @dataclass
 class ChromaticConfig:
     """Configuration for chromatic modelling inside JAX pixel PSF."""
 
     mode: str = "none"  # "none" | "phys_prior"
-    phys: PhysicalChromaticParams = field(default_factory=lambda: MEGACAM_CALIBRATED_PHYS)
+    phys: MegacamChromaticTensor = field(default_factory=lambda: MEGACAM_CALIBRATED)
     ref_b_ln: float = 0.0
     ref_v_dcr_45: float = V_DCR_REF_ARCSEC2
 
@@ -250,10 +218,11 @@ def resolve_exposure_chromatic(
     chrom_cfg: ChromaticConfig,
     *,
     lanczos_a: int = 3,
+    g_psf_by_ccd: Optional[np.ndarray] = None,
 ) -> dict:
     """Which stars have a colour (``valid``), the shift ``(N, 3) = (dg1, dg2, dlnT)`` of the
-    PSF with it (zero for the others), the observing geometry and the exposure-mean
-    ``T_psf`` [arcsec^2]."""
+    PSF with it (zero for the others), the observing geometry, the exposure-mean
+    ``T_psf`` [arcsec^2], and the per-CCD achromatic ``g_psf_by_ccd`` when provided."""
     N = exp.n_stars
     if exp.b_ln is not None and exp.v_dcr_45 is not None:
         b_ln = np.asarray(exp.b_ln, dtype=np.float64)
@@ -286,38 +255,16 @@ def resolve_exposure_chromatic(
         dcr_u2=float(geom.get("dcr_u2", 0.0)),
     )
     T_psf = max(float(T_px[0]) * (0.187**2), 0.03)
+    g_star = None if g_psf_by_ccd is None else np.asarray(g_psf_by_ccd, dtype=np.float64)[exp.ccd]
     shift = predict_physical_chromatic_moments(
         b_ln, v_dcr, **at, T_psf_arcsec2=T_psf, xa_arcmin=exp.xa, ya_arcmin=exp.ya,
         params=chrom_cfg.phys, b_ln_ref=chrom_cfg.ref_b_ln, v_dcr_ref=chrom_cfg.ref_v_dcr_45,
+        g_psf=g_star,
     )
-    return dict(valid=valid, shift=np.where(valid[:, None], shift, 0.0), T_psf=T_psf, **at)
-
-
-def predict_physical_chromatic_moments(
-    b_ln: np.ndarray,
-    v_dcr_45: np.ndarray,
-    tan2_z: float,
-    dcr_u1: float,
-    dcr_u2: float,
-    T_psf_arcsec2: float,
-    *,
-    xa_arcmin: Optional[np.ndarray] = None,
-    ya_arcmin: Optional[np.ndarray] = None,
-    params: PhysicalChromaticParams = PhysicalChromaticParams(),
-    b_ln_ref: float = 0.0,
-    v_dcr_ref: float = V_DCR_REF_ARCSEC2,
-) -> np.ndarray:
-    """Predict physical chromatic PSF moment shifts ``(N, 3) = (dg1, dg2, dlnT)``."""
-    return _predict_physical_chromatic_moments(
-        b_ln,
-        v_dcr_45,
-        tan2_z,
-        dcr_u1,
-        dcr_u2,
-        T_psf_arcsec2,
-        xa_arcmin=xa_arcmin,
-        ya_arcmin=ya_arcmin,
-        params=params,
-        b_ln_ref=b_ln_ref,
-        v_dcr_ref=v_dcr_ref,
+    return dict(
+        valid=valid,
+        shift=np.where(valid[:, None], shift, 0.0),
+        T_psf=T_psf,
+        g_psf_by_ccd=None if g_psf_by_ccd is None else np.asarray(g_psf_by_ccd, dtype=np.float64),
+        **at,
     )
