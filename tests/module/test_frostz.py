@@ -473,3 +473,47 @@ def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path
 
     w_lr = lensing_r_weights(zs, mag, mag, np.ones_like(mag), flatten_z=True)
     assert np.isfinite(w_lr).all() and (w_lr > 0).all()
+
+
+def test_numba_underflow_falls_back_to_numpy_leaving_normal_rows_exact(
+    bundle_path, galaxies, tmp_path
+):
+    """When the separated likelihood/prior peaks in the Numba kernel underflow
+    float32 exp (norm < 1e-30), only those rows fall back to _fit_batch_numpy
+    and non-underflowing rows remain bit-for-bit identical."""
+    pytest.importorskip("numba")
+    with np.load(bundle_path) as data:
+        steep = dict(data)
+    # Steep group-0 magnitude slope: at mag=26.5 (dm=+4.5), group 0 prior is
+    # ~180 nats below group 1, underflowing float32 exp(ln_gz - pmax_z) while
+    # a high-S/N group-0 galaxy underflows float32 exp(hchi2 - hchi2_max) on
+    # group 1.
+    steep["prior0_pd"] = np.array([-40.0, 0.0], dtype=np.float64)
+    steep["prior1_pd"] = np.array([-40.0, 0.0], dtype=np.float64)
+    steep_path = tmp_path / "steep.npz"
+    np.savez(steep_path, **steep)
+
+    bundle = FrostzBundle(steep_path)
+    # Row 0: high-S/N group-0 template (k=0, iz=20) at mag=26.5 -> underflows Numba.
+    # Rows 1..4: ordinary galaxies at mag=21.5 -> must not underflow.
+    cell0 = 20 * N_TEMPLATE + 0
+    f0 = bundle.flux[cell0].astype(np.float64) * 10.0
+    flux = np.vstack([f0[None, :], galaxies["flux"][:4]])
+    err = np.vstack([(1e-4 * f0)[None, :], galaxies["err"][:4]])
+    ok = np.ones_like(flux, dtype=bool)
+    mag = np.array([26.5, 21.5, 21.5, 21.5, 21.5])
+
+    res_nb = bundle.fit(flux, err, ok, mag, seed=7, backend="numba")
+    res_np = bundle.fit(flux, err, ok, mag, seed=7, backend="numpy")
+
+    assert res_nb["CHROM_VALID"][0]
+    for col in ("Z_PHOT", "Z_MC", "Z_SIGMA", "ODDS", "CHI2_MIN", "B_LN", "V_DCR"):
+        assert np.isfinite(res_nb[col][0]), col
+        np.testing.assert_allclose(res_nb[col][0], res_np[col][0], rtol=1e-5, atol=1e-6)
+
+    # Normal rows fitted alongside the underflowing row match normal-only numba bit-for-bit.
+    # Use the same random draws by running numba on the normal subset with seed=7 and
+    # checking all non-MC deterministic columns.
+    res_norm = bundle.fit(flux[1:], err[1:], ok[1:], mag[1:], seed=7, backend="numba")
+    for col in ("Z_PHOT", "Z_SIGMA", "ODDS", "CHI2_MIN", "B_LN", "V_DCR"):
+        np.testing.assert_array_equal(res_nb[col][1:], res_norm[col])

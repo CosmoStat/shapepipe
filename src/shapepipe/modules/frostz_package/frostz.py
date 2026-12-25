@@ -140,6 +140,7 @@ def _get_numba_kernel():
         chi2_min = np.empty(n, dtype=np.float32)
         out_bln = np.empty(n, dtype=np.float32)
         out_vdcr = np.empty(n, dtype=np.float32)
+        underflow = np.zeros(n, dtype=np.bool_)
 
         f32_min_den = np.float32(1e-30)
         f32_min_rat = np.float32(1e-5)
@@ -276,7 +277,8 @@ def _get_numba_kernel():
                     best_dens = dens
                     mode_iz = iz
 
-            if norm <= 0.0 or not math.isfinite(norm):
+            if norm < 1e-30 or not math.isfinite(norm):
+                underflow[i] = True
                 z_phot[i] = np.nan
                 z_mc[i] = np.nan
                 z_sigma[i] = np.nan
@@ -333,7 +335,7 @@ def _get_numba_kernel():
             z_mc[i] = np.float32(q_out[3])
             z_sigma[i] = np.float32(0.5 * (q_out[2] - q_out[0]))
 
-        return z_phot, z_mc, z_sigma, odds, chi2_min, out_bln, out_vdcr
+        return z_phot, z_mc, z_sigma, odds, chi2_min, out_bln, out_vdcr, underflow
 
     _NUMBA_KERNEL = _frostz_numba_kernel
     return _NUMBA_KERNEL
@@ -616,7 +618,7 @@ class FrostzBundle:
         target_threads = max(1, min(int(n_workers), numba.config.NUMBA_NUM_THREADS))
         numba.set_num_threads(target_threads)
         try:
-            z_phot, z_mc, z_sigma, odds, chi2_min, b_ln, v_dcr = kernel(
+            z_phot, z_mc, z_sigma, odds, chi2_min, b_ln, v_dcr, underflow = kernel(
                 wf,
                 ivar,
                 chi2_null,
@@ -635,7 +637,7 @@ class FrostzBundle:
             )
         finally:
             numba.set_num_threads(prev_threads)
-        return dict(
+        out = dict(
             Z_PHOT=z_phot,
             Z_MC=z_mc,
             Z_SIGMA=z_sigma,
@@ -644,6 +646,16 @@ class FrostzBundle:
             B_LN=b_ln,
             V_DCR=v_dcr,
         )
+        if np.any(underflow):
+            idx = np.flatnonzero(underflow)
+            for start in range(0, len(idx), BATCH):
+                sl = idx[start : start + BATCH]
+                fb = self._fit_batch_numpy(
+                    flux[sl], err[sl], ok[sl], mag[sl], draw[sl]
+                )
+                for key, vals in fb.items():
+                    out[key][sl] = np.asarray(vals, dtype=np.float32)
+        return out
 
     def _get_jax_state(self, platform: str):
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
