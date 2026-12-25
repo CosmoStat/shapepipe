@@ -224,6 +224,8 @@ rule tile_ngmix:
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
                  "SP_HSC_Z_DIR": HSC_Z_DIR,
+                 "SP_HSC_G_DIR": HSC_G_DIR,
+                 "SP_HSC_G_ONLY_WITHOUT_Z": HSC_G_ONLY_WITHOUT_Z,
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
@@ -234,7 +236,8 @@ rule tile_ngmix:
     resources:
         # Peaks: numba 1.3 GB, 2.3 GB with z, whose coadd each chunk reads.
         mem_mb = lambda wc, attempt: attempt * (
-            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND] + (1000 if HSC_Z_DIR else 0))
+            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND]
+            + (1000 if HSC_Z_DIR else 0) + (1000 if HSC_G_DIR else 0))
     shell:
         sp_shell("tile_ngmix", "config_tile_Ng.ini")
 

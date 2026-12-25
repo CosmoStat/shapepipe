@@ -18,6 +18,7 @@ from sqlitedict import decode as _sqlite_decode
 
 from shapepipe.modules.ngmix_package.exposures import doubles
 from shapepipe.modules.ngmix_package.ngmix import (
+    HSC_G_COLUMNS,
     HSC_Z_COLUMNS,
     PER_IMAGE_COLUMNS,
     get_mcal_flags,
@@ -749,25 +750,38 @@ class SaveCatalogue:
                     values[found] = data[col][src_idx]
                     self._add2dict(f"NGMIX_{col.upper()}_{key}", values)
 
-        # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
-        # r + z run: NGMIX_HSC_Z, NGMIX_SNR_R and NGMIX_FLUX[_ERR]_Z per
-        # metacal type, and the object's z PSF from the noshear table. Rows
-        # ngmix never fit get HSC_Z 0 and NaN elsewhere.
-        if "hsc_z" in ngmix_cat_file.get_data().dtype.names:
+        # HSC band columns (ngmix HSC_Z_DIR / HSC_G_DIR): NGMIX_SNR_R once per
+        # metacal type, plus per-band NGMIX_HSC_<B>, NGMIX_FLUX[_ERR]_<B>, and
+        # the band's PSF from the noshear table. Rows ngmix never fit get
+        # HSC_<B> 0 and NaN elsewhere.
+        ngmix_names = ngmix_cat_file.get_data().dtype.names
+        if "s2n_r" in ngmix_names:
+            for key in self._key_ends:
+                data = ngmix_cat_file.get_data(key)
+                values = np.full(n_obj, np.nan)
+                values[found] = data["s2n_r"][src_idx]
+                self._add2dict(f"NGMIX_SNR_R_{key}", values)
+        for band, band_cols in (("z", HSC_Z_COLUMNS), ("g", HSC_G_COLUMNS)):
+            flag_col = f"hsc_{band}"
+            if flag_col not in ngmix_names:
+                continue
+            B = band.upper()
             for key in self._key_ends:
                 data = ngmix_cat_file.get_data(key)
                 cols = {
-                    f"HSC_Z_{key}": "hsc_z", f"SNR_R_{key}": "s2n_r",
-                    f"FLUX_Z_{key}": "flux_z",
-                    f"FLUX_ERR_Z_{key}": "flux_err_z",
+                    f"HSC_{B}_{key}": flag_col,
+                    f"FLUX_{B}_{key}": f"flux_{band}",
+                    f"FLUX_ERR_{B}_{key}": f"flux_err_{band}",
                 }
+                if f"s2n_{band}" in data.dtype.names:
+                    cols[f"SNR_{B}_{key}"] = f"s2n_{band}" 
                 if key == "NOSHEAR":
                     cols.update({
-                        c.upper(): c for c in HSC_Z_COLUMNS
-                        if c.endswith(("orig_z", "reconv_z"))
+                        c.upper(): c for c in band_cols
+                        if c.endswith((f"orig_{band}", f"reconv_{band}"))
                     })
                 for out, col in cols.items():
-                    values = np.full(n_obj, 0 if col == "hsc_z" else np.nan)
+                    values = np.full(n_obj, 0 if col == flag_col else np.nan)
                     values[found] = data[col][src_idx]
                     self._add2dict(f"NGMIX_{out}", values)
 

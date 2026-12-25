@@ -492,3 +492,150 @@ def test_a_rejected_visit_at_the_centre_leaves_the_whole_object_in_r():
     assert sp_ngmix.z_with_footprints(z, stamp, 1) is not None
     z["psf_wrong"][25, 26] = True
     assert sp_ngmix.z_with_footprints(z, stamp, 1) is None
+
+
+
+def test_hsc_g_and_three_band_rgz_metacal_fit():
+    """3-band r+z+g fit returns 3 fluxes, both hsc_z=1 and hsc_g=1, both PSF
+    families, and quadrature S/N matching s2n_r, s2n_z, s2n_g."""
+    stamp, z = _stamp_and_z(seed=21)
+    _, g = _stamp_and_z(seed=22)
+    stamp.z = z
+    stamp.g = g
+    res, psf, _ = _fit(stamp)
+    for t in sp_ngmix.METACAL_TYPES:
+        assert res[t]["flags"] == 0
+        assert np.shape(res[t]["flux"]) == (3,)
+        assert res[t]["hsc_z"] == 1
+        assert res[t]["hsc_g"] == 1
+        assert np.isfinite(res[t]["flux_z"]) and res[t]["flux_z"] > 0
+        assert np.isfinite(res[t]["flux_g"]) and res[t]["flux_g"] > 0
+        assert np.isfinite(res[t]["s2n_r"]) and np.isfinite(res[t]["s2n_g"])
+        s2n_quad = np.hypot(res[t]["s2n_r"], np.hypot(res[t]["s2n_z"], res[t]["s2n_g"]))
+        assert np.isclose(res[t]["s2n"], s2n_quad, rtol=1e-5)
+    assert stamp.z_psf is not None and stamp.g_psf is not None
+    assert stamp.z_psf["orig"]["n_epoch"] == 1
+    assert stamp.g_psf["orig"]["n_epoch"] == 1
+    assert psf["n_epoch"] == 3
+
+
+def test_per_image_three_band_independent_rejected_visit():
+    """In per-image detection with both z and g, a rejected visit in z drops z
+    for rows on it while keeping g (r+g), and clean rows take all three (r+g+z)."""
+    stamp, z = _scene(RED_PAIR, seed=31)
+    _, g = _scene(RED_PAIR, seed=32)
+    epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
+    row_i, col_i = np.round(epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])).astype(int)
+    z["psf_wrong"][row_i, col_i] = True
+    stamp.z = z
+    stamp.g = g
+    by_type = _rows(stamp, backend="numba")
+    for t, rows in by_type.items():
+        assert len(rows) == 2
+        by_u = sorted(rows, key=lambda r: r["det_u"])
+        # Left galaxy (det_u < 0): z dropped by rejected visit, g kept (r+g)
+        assert by_u[0]["hsc_z"] == 0 and by_u[0]["hsc_g"] == 1, (t, by_u[0]["det_u"])
+        assert np.isfinite(by_u[0]["s2n_g"]) and by_u[0]["s2n_g"] > 5
+        # Right galaxy (det_u > 0): both z and g kept (r+g+z)
+        assert by_u[1]["hsc_z"] == 1 and by_u[1]["hsc_g"] == 1, (t, by_u[1]["det_u"])
+        assert np.isfinite(by_u[1]["s2n_g"]) and by_u[1]["s2n_g"] > 5
+        assert np.isfinite(by_u[1]["s2n_z"]) and by_u[1]["s2n_z"] > 5
+
+
+def test_hsc_g_fallback_when_z_is_absent_and_both_when_present(tmp_path, monkeypatch):
+    """When hsc_g_only_without_z is False, both z and g open simultaneously;
+    when True, g opens only when z is absent."""
+    from types import SimpleNamespace
+    from astropy.io import fits
+
+    stamps, gs = {}, {}
+    for obj_id in (1, 2):
+        stamps[obj_id], gs[obj_id] = _stamp_and_z(seed=10 + obj_id)
+        gs[obj_id]["psf"] = gs[obj_id]["psf"] if obj_id == 1 else None
+        stamps[obj_id].segs = [obj_id * gs[obj_id].pop("seg")] * 3
+        del gs[obj_id]["neighbour"]
+    galaxies = {str(i): {"0-1": {"OFFSET": [0.0, 0.0]}} for i in stamps}
+    opened = []
+
+    class FakeBand:
+        offset = SimpleNamespace(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=12)
+
+        def __init__(self, path, *args):
+            opened.append(path)
+
+        def stamps(self, ra, dec):
+            return iter(gs.values())
+
+    tile = SimpleNamespace(
+        obj_id=[1, 2], seg=None, rows=range(2), ra=np.zeros(2), dec=np.zeros(2),
+    )
+    monkeypatch.setattr(sp_ngmix, "Tile_cat", lambda *args, **kwargs: tile)
+    monkeypatch.setattr(sp_ngmix, "HscZBand", FakeBand)
+    monkeypatch.setattr(
+        sp_ngmix, "prepare_postage_stamps",
+        lambda vignet, obj_id, *args, **kwargs: stamps[obj_id],
+    )
+    monkeypatch.setattr(sp_ngmix.Ngmix, "log_mean_ellipticity", lambda s: None)
+    missing_z = tmp_path / "WISHES.000.000.z.fits"
+    g_path = tmp_path / "calexp-CFIS_0_0.fits"
+    g_path.touch()
+
+    inst = object.__new__(sp_ngmix.Ngmix)
+    inst._tile_cat_path = "in-memory-tile"
+    inst._vignet_cat = SimpleNamespace(
+        gal_vign_cat=galaxies, psf_vign_cat=galaxies, close=lambda: None,
+    )
+    inst._centroid_source = "wcs"
+    inst._id_obj_min = inst._id_obj_max = -1
+    inst._bkg_sub = True
+    inst._blend_handling = "noisefill"
+    inst._dilate_neighbour = 1
+    inst._metacal_psf = "fitgauss"
+    inst._metacal_noise = "fusion"
+    inst._backend = "numba"
+    inst._weight_source = "exposure_weight"
+    inst._defect_weighting = sp_ngmix.DEFECT_WEIGHTING
+    inst._defect_fill = sp_ngmix.DEFECT_FILL
+    inst._hsc_z_path = str(missing_z)
+    inst._hsc_g_path = str(g_path)
+    inst._hsc_g_only_without_z = True
+    inst._save_batch = -1
+    inst._zero_point = 30.0
+    inst._output_dir = str(tmp_path)
+    inst._file_number_string = "-000-000"
+    inst._w_log = _Log()
+
+    inst.process()
+    assert opened == [str(g_path)]
+
+    with fits.open(inst.get_output_path(str(tmp_path))) as hdul:
+        for ext in ("NOSHEAR", "1P", "1M", "2P", "2M"):
+            data = hdul[ext].data
+            assert list(data["hsc_g"]) == [1, 0]
+            assert list(data["hsc_z"]) == [0, 0]
+            assert np.isfinite(data["flux_g"][0]) and data["flux_g"][0] > 0
+            assert np.isfinite(data["s2n_g"][0]) and data["s2n_g"][0] > 0
+            assert np.isnan(data["flux_g"][1])
+            assert np.isnan(data["flux_z"]).all()
+            assert np.isfinite(data["s2n_r"]).all()
+        noshear = hdul["NOSHEAR"].data
+        assert np.isfinite(noshear["T_psf_orig_g"][0])
+        assert np.isnan(noshear["T_psf_orig_z"]).all()
+
+    # Now z exists: with hsc_g_only_without_z=True only z opens; with False both open.
+    opened.clear()
+    missing_z.touch()
+    hz, hg = inst._open_hsc_bands(np.zeros(1), np.zeros(1))
+    assert hz is not None and hg is None and opened == [str(missing_z)]
+    opened.clear()
+    inst._hsc_g_only_without_z = False
+    hz, hg = inst._open_hsc_bands(np.zeros(1), np.zeros(1))
+    assert hz is not None and hg is not None and opened == [str(missing_z), str(g_path)]
+
+
+def test_hsc_g_refuses_stock():
+    with pytest.raises(ValueError, match="HSC g band needs"):
+        sp_ngmix.Ngmix(
+            ["x"] * 6, ".", "-1-1", 30.0, "x", None,
+            metacal_noise="fusion", backend="stock", hsc_g_path="g.fits",
+        )

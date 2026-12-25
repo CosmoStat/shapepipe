@@ -92,7 +92,7 @@ def main() -> None:
 
     cfc = load_create_final_cat()
     # A process substitution, as the rule gives, can be read once.
-    params = {"param_list": cfc.read_param_file(str(args.param_file), verbose=False),
+    params = {"param_list": list(dict.fromkeys(cfc.read_param_file(str(args.param_file), verbose=False))),
               "verbose": False}
     apertures = (cfc.read_param_file(str(args.aperture_param), verbose=False)
                  if args.aperture_param else [])

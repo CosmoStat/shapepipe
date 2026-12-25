@@ -884,6 +884,29 @@ def prepare_row_for_stamp(
     return joint, n, masks, origins
 
 
+def prepare_row_for_stamp_bands(row, epochs, r_names, shape, extra_bands):
+    """Decide independently for each extra HSC band in ``extra_bands`` whether
+    ``row`` takes it, and build neighbour masks and origins for the kept epochs.
+
+    ``extra_bands`` is a sequence of ``(band, bmask, sigma, psf_wrong)`` tuples
+    corresponding to the trailing epochs of ``epochs`` after the ``len(r_names)``
+    r epochs.
+    """
+    n_r = len(r_names)
+    taken = []
+    keep_idx = list(range(n_r))
+    for k, (band, bmask, sigma, psf_wrong) in enumerate(extra_bands):
+        if row_takes_z(row, r_names, epochs[n_r + k], bmask, sigma, psf_wrong):
+            taken.append(band)
+            keep_idx.append(n_r + k)
+    row_use = dict(row, epochs=row["epochs"] | set(taken)) if taken else row
+    names = list(r_names) + taken
+    masks, origins = row_on_stamp(
+        row_use, [epochs[i] for i in keep_idx], names, shape
+    )
+    return taken, keep_idx, masks, origins
+
+
 def stamp_epochs(jac, offset, shape):
     """The :class:`Epoch` of every epoch of an :func:`.batches.obs_arrays` stamp."""
     c = (shape[0] - 1) / 2.0

@@ -1,0 +1,43 @@
+# Columns a joint CFIS r + WHIGS HSC g run adds (run config hsc_g_dir): the
+# workflow appends this list to final_cat.param when hsc_g_dir is set.
+
+# 1 where the fit includes the HSC g coadd, 0 otherwise
+NGMIX_HSC_G_1M
+NGMIX_HSC_G_1P
+NGMIX_HSC_G_2M
+NGMIX_HSC_G_2P
+NGMIX_HSC_G_NOSHEAR
+
+# matched-filter S/N of the r epochs alone (NGMIX_SNR_<TYPE> counts all fitted bands)
+NGMIX_SNR_R_1M
+NGMIX_SNR_R_1P
+NGMIX_SNR_R_2M
+NGMIX_SNR_R_2P
+NGMIX_SNR_R_NOSHEAR
+
+# matched-filter S/N of the HSC g coadd alone
+NGMIX_SNR_G_1M
+NGMIX_SNR_G_1P
+NGMIX_SNR_G_2M
+NGMIX_SNR_G_2P
+NGMIX_SNR_G_NOSHEAR
+
+# g flux per metacal type
+NGMIX_FLUX_G_1M
+NGMIX_FLUX_G_1P
+NGMIX_FLUX_G_2M
+NGMIX_FLUX_G_2P
+NGMIX_FLUX_G_NOSHEAR
+NGMIX_FLUX_ERR_G_1M
+NGMIX_FLUX_ERR_G_1P
+NGMIX_FLUX_ERR_G_2M
+NGMIX_FLUX_ERR_G_2P
+NGMIX_FLUX_ERR_G_NOSHEAR
+
+# g band PSF on the coadd and after reconvolution
+NGMIX_G1_PSF_ORIG_G
+NGMIX_G2_PSF_ORIG_G
+NGMIX_T_PSF_ORIG_G
+NGMIX_G1_PSF_RECONV_G
+NGMIX_G2_PSF_RECONV_G
+NGMIX_T_PSF_RECONV_G

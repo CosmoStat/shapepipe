@@ -268,6 +268,12 @@ NGMIX_CHUNKS = 16
 
 # Directory of WISHES HSC z coadds; set, ngmix fits CFIS r and HSC z jointly.
 HSC_Z_DIR = config.get("hsc_z_dir") or ""
+# Directory of WHIGS HSC g coadds; set, ngmix fits HSC g alongside r (and z unless hsc_g_fit == "no_z").
+HSC_G_FIT = config.get("hsc_g_fit", False)
+if HSC_G_FIT not in (False, True, "no_z"):
+    raise WorkflowError(f"Invalid hsc_g_fit={HSC_G_FIT!r}; expected false, true or 'no_z'.")
+HSC_G_DIR = config.get("hsc_g_dir") or ""
+HSC_G_ONLY_WITHOUT_Z = "1" if HSC_G_FIT == "no_z" else "0"
 NGMIX_BACKEND = config["ngmix_backend"]
 if NGMIX_BACKEND not in ("numba", "jax"):
     raise WorkflowError(f"Invalid ngmix_backend={NGMIX_BACKEND!r}; expected numba or jax.")
@@ -354,6 +360,7 @@ if not TRACTOR_PHOTOMETRY:
 FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
         ("hsc_z", HSC_Z_DIR),
+        ("hsc_g", HSC_G_DIR),
         ("per_image", True),
         ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),

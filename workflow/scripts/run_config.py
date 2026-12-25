@@ -105,10 +105,14 @@ def derive(config):
             fill(tractor, "dust_map", f"{aux}/{DUST_MAP}")
         if aux and tractor["dust_map"]:
             fill(config.setdefault("frostz", {}), "bundle", f"{aux}/{FROSTZ_BUNDLE}")
-        if data and config["ngmix_backend"] == "numba":  # the engine that fits two bands
+        if data and config["ngmix_backend"] == "numba":  # the engine that fits multiple bands
             fill(config, "hsc_z_dir", inputs.get("tiles"))
+            if config["hsc_g_fit"]:
+                fill(config, "hsc_g_dir", inputs.get("tiles"))
     if not config["hsc_z_fit"]:
         config.pop("hsc_z_dir", None)
+    if not config["hsc_g_fit"]:
+        config.pop("hsc_g_dir", None)
     if aux:
         fill(config, "gaia_star_cat", f"{aux}/{GAIA_DR3}")
         fill(config, "gaia_binary_cat", f"{aux}/{GAIA_DR4}")

@@ -289,6 +289,23 @@ def ngmix_runner(
             hsc_z_path = next(filter(os.path.exists, paths), paths[0])
             w_log.info(f"HSC z coadd = {hsc_z_path}")
 
+    # HSC_G_DIR (optional, environment-expanded): directory of WHIGS HSC g
+    # coadds (calexp-CFIS_<x>_<y>.fits). Used where no HSC z coadd is available.
+    hsc_g_path = None
+    if config.has_option(module_config_sec, "HSC_G_DIR"):
+        hsc_g_dir = config.getexpanded(module_config_sec, "HSC_G_DIR").strip()
+        if hsc_g_dir:
+            paths = [
+                os.path.join(hsc_g_dir, name)
+                for name in band_filenames(file_number_string, "g")
+            ]
+            hsc_g_path = next(filter(os.path.exists, paths), paths[0])
+            w_log.info(f"HSC g coadd = {hsc_g_path}")
+
+    hsc_g_only_without_z = config.getexpandedboolean(
+        module_config_sec, "HSC_G_ONLY_WITHOUT_Z", fallback=False
+    )
+
     exposures = sed = None
     if per_image_detection:
         exposures, sed = open_exposures(
@@ -315,6 +332,7 @@ def ngmix_runner(
             write_empty_tile_output(
                 run_dirs["output"], file_number_string, w_log, len(psf_keys),
                 hsc_z=hsc_z_path is not None,
+                hsc_g=hsc_g_path is not None,
             )
             return None, None
 
@@ -331,6 +349,7 @@ def ngmix_runner(
             write_empty_tile_output(
                 run_dirs["output"], file_number_string, w_log, len(keys),
                 hsc_z=hsc_z_path is not None,
+                hsc_g=hsc_g_path is not None,
             )
             return None, None
 
@@ -387,6 +406,8 @@ def ngmix_runner(
         weight_source=weight_source,
         backend=backend,
         hsc_z_path=hsc_z_path,
+        hsc_g_path=hsc_g_path,
+        hsc_g_only_without_z=hsc_g_only_without_z,
         exposures=exposures,
         sed=sed,
     )

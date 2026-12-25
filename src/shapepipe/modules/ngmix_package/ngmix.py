@@ -363,25 +363,43 @@ def log_run_health(w_log, count, n_fitted, n_flagged):
         )
 
 
-# Columns the HSC z band adds (Ngmix hsc_z_path): per metacal type, whether
-# the fit was joint with z, the S/N of the r epochs alone (s2n is that of both
-# bands) and the z flux; and the z band's original and reconvolution PSF shape
-# and size.
-HSC_Z_COLUMNS = [
-    'hsc_z',
+def hsc_band_columns(band):
+    """Columns an HSC coadd band adds to the ngmix catalogue."""
+    return [
+        f'hsc_{band}',
+        's2n_r',
+        f'flux_{band}',
+        f'flux_err_{band}',
+        f'g1_psf_orig_{band}',
+        f'g2_psf_orig_{band}',
+        f'T_psf_orig_{band}',
+        f'g1_psf_reconv_{band}',
+        f'g2_psf_reconv_{band}',
+        f'T_psf_reconv_{band}',
+    ]
+
+
+# Columns an HSC band adds (Ngmix hsc_z_path / hsc_g_path): per metacal type,
+# whether the fit was joint with that band, the S/N of the r epochs alone (s2n
+# is that of both bands) and the band's flux; and the band's original and
+# reconvolution PSF shape and size.
+HSC_Z_COLUMNS = hsc_band_columns('z')
+HSC_G_COLUMNS = [
+    'hsc_g',
     's2n_r',
-    'flux_z',
-    'flux_err_z',
-    'g1_psf_orig_z',
-    'g2_psf_orig_z',
-    'T_psf_orig_z',
-    'g1_psf_reconv_z',
-    'g2_psf_reconv_z',
-    'T_psf_reconv_z',
+    's2n_g',
+    'flux_g',
+    'flux_err_g',
+    'g1_psf_orig_g',
+    'g2_psf_orig_g',
+    'T_psf_orig_g',
+    'g1_psf_reconv_g',
+    'g2_psf_reconv_g',
+    'T_psf_reconv_g',
 ]
 
 
-def empty_metacal_output(hsc_z=False, per_image=False):
+def empty_metacal_output(hsc_z=False, hsc_g=False, per_image=False):
     """Empty Metacal Output.
 
     The five-HDU-shaped output dict :meth:`Ngmix.compile_results` returns
@@ -456,7 +474,10 @@ def empty_metacal_output(hsc_z=False, per_image=False):
         'g2_err_psf_reconv',
         'T_psf_reconv',
         'T_err_psf_reconv',
-    ] + (HSC_Z_COLUMNS if hsc_z else []) + (
+    ] + list(dict.fromkeys(
+        (HSC_Z_COLUMNS if hsc_z else [])
+        + (HSC_G_COLUMNS if hsc_g else [])
+    )) + (
         [*PER_IMAGE_COLUMNS, *STAMP_COLUMNS] if per_image else []
     )
     return {k: {kk: [] for kk in names2} for k in names}
@@ -523,7 +544,7 @@ def write_ngmix_fits(output_path, output_dict):
 
 
 def write_empty_tile_output(
-    output_dir, file_number_string, w_log, count, hsc_z=False,
+    output_dir, file_number_string, w_log, count, hsc_z=False, hsc_g=False,
 ):
     """Write Empty Tile Output.
 
@@ -556,7 +577,7 @@ def write_empty_tile_output(
     output_path = f"{output_dir}/ngmix{file_number_string}.fits"
     if not os.path.exists(output_path):
         write_ngmix_fits(
-            output_path, empty_metacal_output(hsc_z=hsc_z)
+            output_path, empty_metacal_output(hsc_z=hsc_z, hsc_g=hsc_g)
         )
 
 
@@ -964,6 +985,9 @@ class Postage_stamp():
         self.z = None
         self.z_psf = None
         self.z_failure = None
+        self.g = None
+        self.g_psf = None
+        self.g_failure = None
 
     def keep_epochs(self, names):
         """Drop the epochs that are not in ``names``; the defect diagnostics
@@ -1420,6 +1444,8 @@ class Ngmix(object):
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
     _hsc_z_path = None
+    _hsc_g_path = None
+    _hsc_g_only_without_z = False
     _per_image = False
 
     def __init__(
@@ -1444,6 +1470,8 @@ class Ngmix(object):
         weight_source=WEIGHT_SOURCE,
         backend=NGMIX_BACKEND,
         hsc_z_path=None,
+        hsc_g_path=None,
+        hsc_g_only_without_z=False,
         exposures=None,
         sed=None,
     ):
@@ -1512,9 +1540,10 @@ class Ngmix(object):
                 "NGMIX_BACKEND = numba implements METACAL_PSF = fitgauss"
                 + f" only, not '{metacal_psf}'"
             )
-        if hsc_z_path is not None and backend not in ("numba", "jax"):
+        if (hsc_z_path is not None or hsc_g_path is not None) and backend not in ("numba", "jax"):
+            band = "z" if hsc_z_path is not None else "g"
             raise ValueError(
-                f"the HSC z band needs NGMIX_BACKEND = numba or jax, not {backend}"
+                f"the HSC {band} band needs NGMIX_BACKEND = numba or jax, not {backend}"
             )
 
         if per_image_detection and (
@@ -1561,6 +1590,8 @@ class Ngmix(object):
         self._weight_source = weight_source
         self._backend = backend
         self._hsc_z_path = hsc_z_path
+        self._hsc_g_path = hsc_g_path
+        self._hsc_g_only_without_z = hsc_g_only_without_z
         self._per_image = per_image_detection
 
         self._w_log = w_log
@@ -1632,8 +1663,9 @@ class Ngmix(object):
         # empty_metacal_output, shared with the runner's all-empty-store
         # guards so every zero-object catalogue has the identical shape.
         hsc_z = self._hsc_z_path is not None
+        hsc_g = self._hsc_g_path is not None
         output_dict = empty_metacal_output(
-            hsc_z=hsc_z, per_image=self._per_image
+            hsc_z=hsc_z, hsc_g=hsc_g, per_image=self._per_image
         )
         names = list(output_dict.keys())
         for idx in range(len(results)):
@@ -1653,11 +1685,17 @@ class Ngmix(object):
                 # on a KeyError.
                 flux = fit.get("flux", np.nan)
                 flux_err = fit.get("flux_err", np.nan)
-                # A joint r + z fit carries one flux per band.
-                flux_z = flux_err_z = np.nan
+                # A joint r + HSC fit carries one flux per band (flux[0] is r).
+                flux_z = fit.get("flux_z", np.nan)
+                flux_err_z = fit.get("flux_err_z", np.nan)
+                flux_g = fit.get("flux_g", np.nan)
+                flux_err_g = fit.get("flux_err_g", np.nan)
                 if np.ndim(flux) > 0:
-                    flux, flux_z = flux
-                    flux_err, flux_err_z = flux_err
+                    if np.isnan(flux_z) and fit.get("hsc_z", 0) and len(flux) > 1:
+                        flux_z = flux[1]
+                        flux_err_z = flux_err[1]
+                    flux = flux[0]
+                    flux_err = flux_err[0]
                 g = np.asarray(fit.get("g", (np.nan, np.nan)))
                 g_cov = np.asarray(
                     fit.get("g_cov", np.full((2, 2), np.nan))
@@ -1742,14 +1780,22 @@ class Ngmix(object):
                         output_dict[name], fit, results[idx]
                     )
 
+                if hsc_z or hsc_g:
+                    output_dict[name]["s2n_r"].append(
+                        fit.get("s2n_r", fit.get("s2n", np.nan))
+                    )
                 if hsc_z:
                     output_dict[name]["flux_z"].append(flux_z)
                     output_dict[name]["flux_err_z"].append(flux_err_z)
                     output_dict[name]["hsc_z"].append(fit.get("hsc_z", 0))
-                    output_dict[name]["s2n_r"].append(
-                        fit.get("s2n_r", fit.get("s2n", np.nan))
-                    )
                     for key in HSC_Z_COLUMNS[4:]:
+                        output_dict[name][key].append(results[idx][key])
+                if hsc_g:
+                    output_dict[name]["s2n_g"].append(fit.get("s2n_g", np.nan))
+                    output_dict[name]["flux_g"].append(flux_g)
+                    output_dict[name]["flux_err_g"].append(flux_err_g)
+                    output_dict[name]["hsc_g"].append(fit.get("hsc_g", 0))
+                    for key in HSC_G_COLUMNS[5:]:
                         output_dict[name][key].append(results[idx][key])
 
         return output_dict
@@ -2006,6 +2052,7 @@ class Ngmix(object):
             )
 
         n_hsc_z = 0
+        n_hsc_g = 0
 
         final_res = []
         n_ngmix_fail = 0
@@ -2018,7 +2065,7 @@ class Ngmix(object):
         def fit_and_record(jobs):
             """Fit queued objects with the backend and record their results."""
             nonlocal n_ngmix_fail, n_fitted, n_flagged, count_batch
-            nonlocal saved_batch_cumul, final_res, n_hsc_z
+            nonlocal saved_batch_cumul, final_res, n_hsc_z, n_hsc_g
             results = backend.fit(jobs)
             for job, result in zip(jobs, results):
                 obj_id, i_tile, stamp = job.obj_id, job.i_tile, job.stamp
@@ -2030,12 +2077,12 @@ class Ngmix(object):
                         + f" {obj_id} epoch {epoch_name} dropped:"
                         + f" {type(err).__name__}: {err}"
                     )
-                if self._hsc_z_path is not None and stamp.z_failure is not None:
-                    self._w_log.info(
-                        f"ngmix: joint r + z fit failed for object ID={obj_id}"
-                        + f" ({type(stamp.z_failure).__name__}:"
-                        + f" {stamp.z_failure}); refitted on r"
-                    )
+                for band, fail in (("z", stamp.z_failure), ("g", stamp.g_failure)):
+                    if fail is not None:
+                        self._w_log.info(
+                            f"ngmix: joint r + {band} fit failed for object ID={obj_id}"
+                            + f" ({type(fail).__name__}: {fail}); refitted on r"
+                        )
                 if isinstance(result, Exception):
                     self._w_log.info(
                         f'ngmix failed for object ID={obj_id}.'
@@ -2086,14 +2133,25 @@ class Ngmix(object):
                         res[f"T_psf_{family}"] = psf["T_psf"]
                         res[f"T_err_psf_{family}"] = psf["T_psf_err"]
                     if self._hsc_z_path is not None:
-                        psf_z = stamp.z_psf
                         n_hsc_z += res.get("noshear", {}).get("hsc_z", 0)
+                        psf_z = stamp.z_psf
                         for family in ("reconv", "orig"):
                             psf = psf_z[family] if psf_z is not None else None
                             g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
                             res[f"g1_psf_{family}_z"] = g_psf[0]
                             res[f"g2_psf_{family}_z"] = g_psf[1]
                             res[f"T_psf_{family}_z"] = (
+                                psf["T_psf"] if psf else np.nan
+                            )
+                    if self._hsc_g_path is not None:
+                        n_hsc_g += res.get("noshear", {}).get("hsc_g", 0)
+                        psf_g = stamp.g_psf
+                        for family in ("reconv", "orig"):
+                            psf = psf_g[family] if psf_g is not None else None
+                            g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
+                            res[f"g1_psf_{family}_g"] = g_psf[0]
+                            res[f"g2_psf_{family}_g"] = g_psf[1]
+                            res[f"T_psf_{family}_g"] = (
                                 psf["T_psf"] if psf else np.nan
                             )
                     final_res.append(res)
@@ -2175,6 +2233,11 @@ class Ngmix(object):
                 f"HSC z band: {n_hsc_z} unsheared fits joint with z,"
                 + f" of {n_fitted} fitted objects"
             )
+        if self._hsc_g_path is not None:
+            self._w_log.info(
+                f"HSC g band: {n_hsc_g} unsheared fits joint with g,"
+                + f" of {n_fitted} fitted objects"
+            )
 
         if not self._per_image:
             vignet_cat.close()
@@ -2188,34 +2251,46 @@ class Ngmix(object):
         # Log mean ellipticity statistics
         self.log_mean_ellipticity()
 
-    def _open_hsc_z(self, ra, dec):
-        """The tile's :class:`HscZBand` around these positions, ``None`` without one
-        or where it covers too few galaxies to be aligned."""
+    def _open_hsc_path(self, band, path, ra, dec):
+        """Open one HSC coadd ``path`` for ``band`` around ``(ra, dec)``, or ``None``."""
         from shapepipe.utilities.hsc import TooFewMatches
 
-        if self._hsc_z_path is None:
+        if path is None:
             return None
-        if not os.path.exists(self._hsc_z_path):
+        if not os.path.exists(path):
             self._w_log.info(
-                f"HSC z band: no coadd at {self._hsc_z_path};"
+                f"HSC {band} band: no coadd at {path};"
                 + " every object fitted on its epochs alone"
             )
             return None
         try:
-            hsc_z = HscZBand(self._hsc_z_path, self._tile_cat_path, ra, dec)
+            hsc = HscZBand(path, self._tile_cat_path, ra, dec)
         except TooFewMatches as err:
             self._w_log.info(
-                f"HSC z band: {self._hsc_z_path} can't be aligned: {err}"
+                f"HSC {band} band: {path} can't be aligned: {err}"
                 + " Every object fitted on its epochs alone"
             )
             return None
         self._w_log.info(
-            f"HSC z band: {self._hsc_z_path}, galaxy-calibrated"
-            + f" offset ({hsc_z.offset.dra_arcsec * 1e3:+.1f},"
-            + f" {hsc_z.offset.ddec_arcsec * 1e3:+.1f}) mas from"
-            + f" {hsc_z.offset.n_matched} galaxies"
+            f"HSC {band} band: {path}, galaxy-calibrated"
+            + f" offset ({hsc.offset.dra_arcsec * 1e3:+.1f},"
+            + f" {hsc.offset.ddec_arcsec * 1e3:+.1f}) mas from"
+            + f" {hsc.offset.n_matched} galaxies"
         )
-        return hsc_z
+        return hsc
+
+    def _open_hsc_z(self, ra, dec):
+        """The tile's HSC z :class:`HscZBand` around these positions, or ``None``."""
+        return self._open_hsc_path("z", self._hsc_z_path, ra, dec)
+
+    def _open_hsc_bands(self, ra, dec):
+        """Open enabled HSC bands ``(hsc_z, hsc_g)`` around ``(ra, dec)``."""
+        hsc_z = self._open_hsc_z(ra, dec)
+        if self._hsc_g_only_without_z and hsc_z is not None:
+            hsc_g = None
+        else:
+            hsc_g = self._open_hsc_path("g", self._hsc_g_path, ra, dec)
+        return hsc_z, hsc_g
 
     def _tile_jobs(self, tile_cat, vignet_cat, tally):
         """An :class:`ObjectJob` for each tile row of this chunk with an epoch.
@@ -2225,13 +2300,15 @@ class Ngmix(object):
         ``emptied``), and the epochs each cut drops.
         """
         rows = chunk_rows(len(tile_cat.obj_id), self._id_obj_min, self._id_obj_max)
-        z_stamps = repeat(None)
-        if self._hsc_z_path is not None:
+        z_stamps, g_stamps = repeat(None), repeat(None)
+        if self._hsc_z_path is not None or self._hsc_g_path is not None:
             sky = [a[rows.start:rows.stop] for a in (tile_cat.ra, tile_cat.dec)]
-            hsc_z = self._open_hsc_z(*sky)
+            hsc_z, hsc_g = self._open_hsc_bands(*sky)
             if hsc_z is not None:
                 z_stamps = hsc_z.stamps(*sky)
-        for i_tile, z in zip(rows, z_stamps):
+            if hsc_g is not None:
+                g_stamps = hsc_g.stamps(*sky)
+        for i_tile, z, g in zip(rows, z_stamps, g_stamps):
             obj_id = tile_cat.obj_id[i_tile]
             tally["iterated"] += 1
 
@@ -2277,6 +2354,8 @@ class Ngmix(object):
                 self._check_central_seg_label(tile_cat.seg[i_tile], obj_id)
             if z is not None:
                 stamp.z = z_with_footprints(z, stamp, obj_id)
+            if g is not None:
+                stamp.g = z_with_footprints(g, stamp, obj_id)
             yield ObjectJob(obj_id, i_tile, stamp, *object_prior(stamp))
 
     def _patch_jobs(self, tile_cat, backend, tally):
@@ -2296,7 +2375,7 @@ class Ngmix(object):
             return
         objects = cKDTree(grid.plane(tile_cat.ra, tile_cat.dec))
         patches = chunk_rows(N_PATCHES, self._id_obj_min, self._id_obj_max)
-        hsc_z = self._open_hsc_z(*grid.sky(grid.xy[patches]))
+        hsc_z, hsc_g = self._open_hsc_bands(*grid.sky(grid.xy[patches]))
         for start in range(0, len(patches), PATCH_BATCH):
             batch = patches[start:start + PATCH_BATCH]
             ra, dec = grid.sky(grid.xy[batch])
@@ -2344,14 +2423,19 @@ class Ngmix(object):
                 ra_s, dec_s,
                 noise=lambda r, c: self._exposures.noise_at("z", r, c, STAMP_SIZE),
             )
-            for idx_group, stamp, z, i_tile, ra0, dec0 in zip(
-                groups, fitted, z_stamps, nearest, ra_s, dec_s
+            g_stamps = repeat(None) if hsc_g is None else hsc_g.stamps(
+                ra_s, dec_s,
+                noise=lambda r, c: self._exposures.noise_at("g", r, c, STAMP_SIZE),
+            )
+            for idx_group, stamp, z, g, i_tile, ra0, dec0 in zip(
+                groups, fitted, z_stamps, g_stamps, nearest, ra_s, dec_s
             ):
                 if not stamp.gals:
                     tally["no_epoch"] += 1
                     continue
                 tally["considered"] += len(stamp.gals) + len(stamp.epoch_failures)
                 stamp.z = z
+                stamp.g = g
                 for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
                     defect = defect_mask(*planes, weight_source=self._weight_source)
                     stamp.record_defects(defect, interpolated_defects(
@@ -3938,8 +4022,11 @@ def _z_obs_for(stamp, rng, blend_handling, opts, object_number=None):
 
 
 def _reset_job_without_z(job, err):
-    """Clear a failed z stamp and rebuild the object's r-only prior and RNG."""
-    job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
+    """Drop a failed HSC stamp (g first if both are present, else z) and rebuild prior and RNG."""
+    if job.stamp.g is not None:
+        job.stamp.g, job.stamp.g_psf, job.stamp.g_failure = None, None, err
+    else:
+        job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
     job.stamp.epoch_failures.clear()
     prior, rng = object_prior(job.stamp)
     return job._replace(prior=prior, rng=rng)
@@ -3970,7 +4057,7 @@ class StockBackend:
                 object_number=job.obj_id, **extra, **self._kwargs,
             )
         except Exception as err:
-            if job.stamp.z is None:
+            if job.stamp.z is None and job.stamp.g is None:
                 return err
             return self._fit(_reset_job_without_z(job, err))
 
@@ -4105,6 +4192,10 @@ class JaxBackend(StockBackend):
         out = [None] * len(jobs)
         idx, objs, cen_sigmas, z_obs_list = [], [], [], []
         for k, job in enumerate(jobs):
+            if job.stamp.g is not None:
+                raise NotImplementedError(
+                    "HSC g joint fitting requires the numba backend, not jax"
+                )
             try:
                 obs = build_observations(
                     job.stamp, job.rng, object_number=job.obj_id,
@@ -4309,6 +4400,19 @@ def build_observations(
     return gal_obs_list
 
 
+def _hsc_observation_from_dict(band_stamp, rng, blend_handling, **kwargs):
+    if band_stamp is None:
+        return None
+    d = dict(band_stamp)
+    psf_wrong = d.pop("psf_wrong")
+    obs = make_ngmix_observation(
+        rng=rng, blend_handling=blend_handling,
+        weight_source="exposure_weight", **kwargs, **d,
+    )
+    obs.update_meta_data({"psf_wrong": psf_wrong})
+    return obs
+
+
 def z_observation(stamp, rng, blend_handling, **kwargs):
     """The observation of an object's HSC z stamp (``stamp.z``), or ``None``.
 
@@ -4318,26 +4422,39 @@ def z_observation(stamp, rng, blend_handling, **kwargs):
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
-    if stamp.z is None:
-        return None
-    z = dict(stamp.z)
-    psf_wrong = z.pop("psf_wrong")
-    obs = make_ngmix_observation(
-        rng=rng, blend_handling=blend_handling,
-        weight_source="exposure_weight", **kwargs, **z,
-    )
-    obs.update_meta_data({"psf_wrong": psf_wrong})
-    return obs
+    return _hsc_observation_from_dict(stamp.z, rng, blend_handling, **kwargs)
+
+
+def _hsc_obs_for(stamp, rng, blend_handling, opts, object_number=None):
+    """Ordered ``[(band, obs), ...]`` for enabled HSC stamps on ``stamp``."""
+    kw = {
+        k: opts[k] for k in (
+            "centroid_source", "defect_weighting", "defect_fill",
+            "metacal_noise",
+        ) if k in opts
+    }
+    if blend_handling != "none":
+        if object_number is not None:
+            kw["object_number"] = object_number
+        if "dilate_neighbour" in opts:
+            kw["dilate_neighbour"] = opts["dilate_neighbour"]
+    out = []
+    for band in ("z", "g"):
+        band_stamp = getattr(stamp, band, None)
+        if band_stamp is not None:
+            out.append((band, _hsc_observation_from_dict(band_stamp, rng, blend_handling, **kw)))
+    return out
 
 
 def split_z_psf(stamp, reconv_fits, orig_fits):
-    """Epoch averages of the two PSF families; z's own go to ``stamp.z_psf``."""
-    if stamp.z is not None:
-        stamp.z_psf = {
-            "reconv": _average_psf_fits(reconv_fits[-1:]),
-            "orig": _average_psf_fits(orig_fits[-1:]),
-        }
-        reconv_fits, orig_fits = reconv_fits[:-1], orig_fits[:-1]
+    """Epoch averages of the two PSF families; HSC bands' own go to ``stamp.{z,g}_psf``."""
+    for band in ("g", "z"):
+        if getattr(stamp, band, None) is not None:
+            setattr(stamp, f"{band}_psf", {
+                "reconv": _average_psf_fits(reconv_fits[-1:]),
+                "orig": _average_psf_fits(orig_fits[-1:]),
+            })
+            reconv_fits, orig_fits = reconv_fits[:-1], orig_fits[:-1]
     return _average_psf_fits(reconv_fits), _average_psf_fits(orig_fits)
 
 
@@ -4385,7 +4502,7 @@ def do_per_image_metacal(
         defect_fill=defect_fill, weight_source=weight_source,
         metacal_noise=metacal_noise,
     )
-    z_obs = _z_obs_for(
+    hsc_obs = _hsc_obs_for(
         stamp, rng, "none",
         dict(
             centroid_source=centroid_source,
@@ -4395,7 +4512,7 @@ def do_per_image_metacal(
         ),
     )
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
-        gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs
+        gal_obs_list, fitted_epochs(stamp), prior, rows, hsc_obs=hsc_obs
     )
     reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
     return PerImageResult(rows=rows, reconv=reconv, orig=orig)
@@ -4506,7 +4623,7 @@ def do_ngmix_metacal(
     if backend == "numba":
         from shapepipe.modules.ngmix_package import numba_metacal
 
-        z_obs = _z_obs_for(
+        hsc_obs = _hsc_obs_for(
             stamp, rng, blend_handling,
             dict(
                 centroid_source=centroid_source,
@@ -4518,7 +4635,7 @@ def do_ngmix_metacal(
             object_number=object_number,
         )
         resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
-            gal_obs_list, prior, metacal_noise, z_obs
+            gal_obs_list, prior, metacal_noise, hsc_obs=hsc_obs
         )
         reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
         return MetacalResult(resdict=resdict, reconv=reconv, orig=orig)

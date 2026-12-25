@@ -59,8 +59,17 @@ def fitted_flux(cat, name, band="r"):
     """
     flux, snr = cat[f"NGMIX_FLUX_{name}"], cat[f"NGMIX_SNR_{name}"]
     snr_r = cat.get(f"NGMIX_SNR_R_{name}", snr)
-    if band == "z":
-        flux, snr = cat[f"NGMIX_FLUX_Z_{name}"], np.sqrt(snr**2 - snr_r**2)
+    if band == "g":
+        flux = cat[f"NGMIX_FLUX_G_{name}"]
+        snr = cat.get(f"NGMIX_SNR_G_{name}", np.sqrt(np.maximum(snr**2 - snr_r**2, 0.0)))
+    elif band == "z":
+        flux = cat[f"NGMIX_FLUX_Z_{name}"]
+        snr_g_sq = np.where(
+            cat.get(f"NGMIX_HSC_G_{name}", 0) == 1,
+            np.nan_to_num(cat.get(f"NGMIX_SNR_G_{name}", 0.0), nan=0.0) ** 2,
+            0.0,
+        )
+        snr = np.sqrt(np.maximum(snr**2 - snr_r**2 - snr_g_sq, 0.0))
     else:
         snr = snr_r
     size = np.maximum(cat[f"NGMIX_T_{name}"], 0)
@@ -168,11 +177,16 @@ class AperturePhotometry:
                 "OBJECT_ID", "NGMIX_SLOT", "XWIN_WORLD", "YWIN_WORLD",
                 "MAG_AUTO", "FLAGS",
             ]
-            if "NGMIX_HSC_Z_NOSHEAR" in f:
-                names += [
-                    f"NGMIX_{k}_{t.upper()}"
-                    for k in ("HSC_Z", "SNR_R", "FLUX_Z") for t in TYPES
-                ]
+            for b in ("Z", "G"):
+                if f"NGMIX_HSC_{b}_NOSHEAR" in f:
+                    extra_k = [f"HSC_{b}", "SNR_R", f"FLUX_{b}"]
+                    if f"NGMIX_SNR_{b}_NOSHEAR" in f:
+                        extra_k.append(f"SNR_{b}")
+                    names += [
+                        f"NGMIX_{k}_{t.upper()}"
+                        for k in extra_k for t in TYPES
+                    ]
+            names = list(dict.fromkeys(names))
             cat = {name: f[name][()] for name in names}
         ebv = tile.lookup_ebv(
             cat["XWIN_WORLD"], cat["YWIN_WORLD"], self.dust_map_path
@@ -194,11 +208,12 @@ class AperturePhotometry:
                 [fitted_flux(cat, name.upper()) for name in TYPES]
                 if band == "r" else list(self.measure_band(band, cat, r_light))
             )
-            if band == "z" and "NGMIX_HSC_Z_NOSHEAR" in cat:
+            if band in ("g", "z") and f"NGMIX_HSC_{band.upper()}_NOSHEAR" in cat:
+                B = band.upper()
                 measured = [
                     np.where(
-                        cat[f"NGMIX_HSC_Z_{name.upper()}"] == 1,
-                        fitted_flux(cat, name.upper(), "z"), coadd,
+                        cat[f"NGMIX_HSC_{B}_{name.upper()}"] == 1,
+                        fitted_flux(cat, name.upper(), band), coadd,
                     )
                     for name, coadd in zip(TYPES, measured)
                 ]

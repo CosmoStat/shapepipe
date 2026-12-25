@@ -286,3 +286,25 @@ def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
         if rule_name in density:
             assert density[rule_name] == density["tile_make_cat"]
     assert density["tile_make_cat"] == max(density.values())
+
+
+def test_hsc_g_fit_off_by_default_and_wired_when_enabled(tmp_path, resolve_dag):
+    """hsc_g_fit defaults to false (no SP_HSC_G_DIR, no final_cat_hsc_g.param);
+    setting hsc_g_dir exports SP_HSC_G_DIR to tile_ngmix and appends the g
+    columns to final_cat_merge."""
+    off = Campaign(tmp_path / "g-off", "data", "psfex")
+    off.write_config()
+    with resolve_dag(off) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert "export SP_HSC_G_DIR=''" in job.params.pre
+        (merge,) = dag.jobs_for("final_cat_merge")
+        assert "final_cat_hsc_g.param" not in merge.shellcmd
+
+    on = Campaign(tmp_path / "g-on", "data", "psfex")
+    on.config.update(hsc_g_dir="/hsc/g", ngmix_backend="numba")
+    on.write_config()
+    with resolve_dag(on) as dag:
+        for job in dag.jobs_for("tile_ngmix"):
+            assert "export SP_HSC_G_DIR='/hsc/g'" in job.params.pre
+        (merge,) = dag.jobs_for("final_cat_merge")
+        assert re.search(r"final_cat\.param'.*final_cat_hsc_g\.param'", merge.shellcmd)

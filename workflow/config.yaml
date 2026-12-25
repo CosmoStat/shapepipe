@@ -271,6 +271,13 @@ gaia_colour_cat:
 hsc_z_fit: true
 hsc_z_dir:
 
+# Shapes fitted with Subaru g: false (off, default), true (fit g alongside r and z
+# where present: r+g+z with z, r+g without z), or no_z (fit g only on tiles without z).
+# hsc_g_dir holds the coadds, calexp-CFIS_<x>_<y>.fits: inputs.tiles unless set, on
+# data with photometry when hsc_g_fit is enabled; a simulation names hsc_g_dir directly.
+hsc_g_fit: false
+hsc_g_dir:
+
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
 # gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its
 # own (.npz with ra, dec, phot_g_mean_mag), or masks none.
