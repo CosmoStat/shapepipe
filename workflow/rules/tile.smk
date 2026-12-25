@@ -332,7 +332,9 @@ if APERTURE_PHOTOMETRY:
             table = f"{PROD_TILE_DIR}/aperture_phot-{{tile}}.parquet",
         params:
             pre = lambda wc: unit_pre(
-                "tile_aperture", wc.tile, env=photometry_env(wc.tile)
+                "tile_aperture", wc.tile,
+                env={**photometry_env(wc.tile),
+                     **({"SP_GAIA_STAR_CAT": GAIA_STAR_CAT} if GAIA_STAR_CAT else {})},
             ),
         priority: 280
         threads: 4

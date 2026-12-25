@@ -51,6 +51,11 @@ def aperture_photometry_runner(
             if config.has_option(module_config_sec, "N_WORKERS")
             else 1
         ),
+        gaia_cat=(
+            config.getexpanded(module_config_sec, "GAIA_STAR_CAT").strip() or None
+            if config.has_option(module_config_sec, "GAIA_STAR_CAT")
+            else None
+        ),
         w_log=w_log,
     )
     out = stage.process()

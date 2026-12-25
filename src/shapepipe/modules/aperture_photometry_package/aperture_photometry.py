@@ -154,7 +154,7 @@ class AperturePhotometry:
 
     def __init__(
         self, cat_path, tile_id, band_dirs, dust_map_path, bundle_path,
-        output_path, bands=BANDS, n_workers=1, w_log=None,
+        output_path, bands=BANDS, n_workers=1, gaia_cat=None, w_log=None,
     ):
         self.cat_path = cat_path
         self.tile_id = tile_id
@@ -164,8 +164,10 @@ class AperturePhotometry:
         self.output_path = Path(output_path)
         self.bands = tuple(bands)
         self.n_workers = n_workers
+        self.gaia_cat = None if not gaia_cat else str(gaia_cat)
         self.w_log = LOGGER if w_log is None else w_log
         self.sky = {}  # what each coadd's zero was moved by [counts]
+        self._star_grid = None
 
     def process(self):
         """Measure, write the table, and return it as a dict of columns."""
@@ -176,6 +178,8 @@ class AperturePhotometry:
                 "OBJECT_ID", "NGMIX_SLOT", "XWIN_WORLD", "YWIN_WORLD",
                 "MAG_AUTO", "FLAGS",
             ]
+            if "FLUX_RADIUS" in f:
+                names.append("FLUX_RADIUS")
             hsc = [b for b in HSC_BANDS if f"NGMIX_HSC_{b.upper()}_NOSHEAR" in f]
             names += [
                 f"NGMIX_{k}_{t.upper()}" for t in TYPES
@@ -193,6 +197,7 @@ class AperturePhotometry:
         flux = np.full((len(TYPES), n, len(BANDS)), np.nan)
         err = flux.copy()
 
+        self._init_star_grid(cat)
         r_light = (
             tile.smooth_light(*self.load_coadd("r")[:2])
             if "r" in self.bands else None
@@ -243,12 +248,58 @@ class AperturePhotometry:
         self.write(out)
         return out
 
+    def _init_star_grid(self, cat):
+        """Prepare object-free masks and Gaia bright stars once on the tile WCS."""
+        self._star_grid = None
+        if not self.gaia_cat or not self.bands:
+            return
+        ref_band = "r" if "r" in self.bands else self.bands[0]
+        img0, _, header, _ = tile.load_band_image(
+            self.tile_id, ref_band, self.band_dirs
+        )
+        shape = img0.shape
+        del img0
+        s0 = cat["NGMIX_SLOT"] == 0
+        ra, dec = cat["XWIN_WORLD"][s0], cat["YWIN_WORLD"][s0]
+        if not len(ra):
+            return
+        x, y = tile.pixel_xy(header, ra, dec)
+        fr = (
+            cat["FLUX_RADIUS"][s0]
+            if "FLUX_RADIUS" in cat
+            else np.full(len(ra), 2.5, dtype=np.float64)
+        )
+        from shapepipe.modules.detection_package.native_detection import (
+            load_gaia_stars,
+        )
+
+        sra, sdec, sg = load_gaia_stars(self.gaia_cat, ra, dec)
+        keep_s = np.isfinite(sg) & (sg <= tile.STAR_SKY_GMAX)
+        sx, sy = tile.pixel_xy(header, sra[keep_s], sdec[keep_s])
+        self._star_grid = {
+            "clear": tile.clear_of_objects(shape, x, y, cat["MAG_AUTO"][s0], fr),
+            "clear_gal": tile.clear_of_galaxies(
+                shape, x, y, cat["MAG_AUTO"][s0], fr, sx, sy
+            ),
+            "sx": sx,
+            "sy": sy,
+            "sg": sg[keep_s],
+        }
+
     def load_coadd(self, band):
         """Return a coadd without its sky, its inverse variance and header."""
         image, ivar, header, good = tile.load_band_image(
             self.tile_id, band, self.band_dirs
         )
-        image, ivar, _ = tile.calibrate_band(image, ivar, good, inplace=True)
+        grid = self._star_grid
+        image, ivar, _ = tile.calibrate_band(
+            image, ivar, good, inplace=True, clear=grid["clear"] if grid else None
+        )
+        if grid:
+            image = tile.subtract_star_radial_sky(
+                image, good, grid["clear_gal"], grid["sx"], grid["sy"], grid["sg"],
+                inplace=True,
+            )
         return image, ivar, header
 
     def measure_band(self, band, cat, r_light=None):

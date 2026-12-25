@@ -663,6 +663,242 @@ def clear_of_objects(
     return clear
 
 
+# Bright-star radial halo and moat subtraction (:func:`subtract_star_radial_sky`).
+STAR_SKY_GMAX: float = 18.0
+STAR_SKY_ANNULI_ARCSEC: np.ndarray = np.array(
+    [
+        4.4, 5.8, 7.6, 10.0, 13.0, 17.0, 22.0, 28.0, 36.0,
+        46.0, 60.0, 80.0, 105.0, 135.0, 180.0,
+    ],
+    dtype=np.float64,
+)
+
+
+def clear_of_galaxies(
+    shape: tuple[int, int],
+    x: np.ndarray,
+    y: np.ndarray,
+    mag: np.ndarray,
+    flux_radius: np.ndarray,
+    star_x: np.ndarray,
+    star_y: np.ndarray,
+) -> np.ndarray:
+    """Pixels free of catalogued galaxies while keeping bright-star halos unmasked."""
+    if len(star_x) and len(x):
+        dist, _ = cKDTree(np.column_stack([star_x, star_y])).query(
+            np.column_stack([x, y])
+        )
+        keep = dist > 12.0
+    else:
+        keep = np.ones(len(x), dtype=bool)
+    return clear_of_objects(shape, x[keep], y[keep], mag[keep], flux_radius[keep])
+
+
+def _upsample_cell_centers(
+    grid: np.ndarray, out_shape: tuple[int, int], stride: int
+) -> np.ndarray:
+    """Separable float32 bilinear upsampling from ``stride x stride`` cell centers."""
+    gh, gw = grid.shape
+    oh, ow = out_shape
+    gy = np.clip((np.arange(oh, dtype=np.float32) + 0.5) / stride - 0.5, 0.0, gh - 1)
+    gx = np.clip((np.arange(ow, dtype=np.float32) + 0.5) / stride - 0.5, 0.0, gw - 1)
+    y0 = np.floor(gy).astype(np.int32)
+    x0 = np.floor(gx).astype(np.int32)
+    y1 = np.minimum(y0 + 1, gh - 1)
+    x1 = np.minimum(x0 + 1, gw - 1)
+    fy = (gy - y0)[:, None]
+    fx = (gx - x0)[None, :]
+    g32 = np.asarray(grid, dtype=np.float32)
+    rows = g32[y0] * (1.0 - fy) + g32[y1] * fy
+    return (rows[:, x0] * (1.0 - fx) + rows[:, x1] * fx).astype(np.float32)
+
+
+def _block_masked_mean(
+    img: np.ndarray, mask: np.ndarray, stride: int, min_pix: int = 5
+) -> tuple[np.ndarray, np.ndarray]:
+    """Return the masked ``stride x stride`` block mean and cell validity mask."""
+    height, width = img.shape
+    hc, wc = height // stride, width // stride
+    hh, ww = hc * stride, wc * stride
+    m = mask[:hh, :ww].reshape(hc, stride, wc, stride)
+    cnt = m.sum(axis=(1, 3), dtype=np.int16)
+    vals = np.where(m, img[:hh, :ww].reshape(hc, stride, wc, stride), 0.0)
+    tot = vals.sum(axis=(1, 3), dtype=np.float32)
+    ok = cnt >= min_pix
+    mean = np.zeros((hc, wc), dtype=np.float32)
+    mean[ok] = tot[ok] / cnt[ok]
+    return mean, ok
+
+
+def subtract_star_radial_sky(
+    img: np.ndarray,
+    good: np.ndarray,
+    clear_gal: np.ndarray,
+    sx: np.ndarray,
+    sy: np.ndarray,
+    sg: np.ndarray,
+    stride: int = 3,
+    inplace: bool = False,
+) -> np.ndarray:
+    """Subtract azimuthal-median radial halos and sky moats around bright Gaia stars.
+
+    Measures each star's radial profile brightest-to-faintest on a ``stride x stride``
+    masked block-averaged grid (0.56 arcsec/cell for ``stride=3``), anchored to its
+    local outer reference ring ``[r_outer, 1.25 * r_outer]`` so field-sky gradients
+    and mesh fluctuations are untouched. Tapers linearly to zero between 5.2 and
+    4.4 arcsec so pixels inside Tractor's 41x41 PSF stamp (r <= 3.81 arcsec) stay
+    exact zero after bilinear upsampling.
+    """
+    from shapepipe.modules.detection_package.native_detection import (
+        gaia_star_body_radius,
+    )
+
+    height, width = img.shape
+    sx = np.asarray(sx, dtype=np.float64)
+    sy = np.asarray(sy, dtype=np.float64)
+    sg = np.asarray(sg, dtype=np.float64)
+    bright = np.isfinite(sg) & (sg <= STAR_SKY_GMAX)
+    if not np.any(bright):
+        return img if inplace else img.copy()
+    sx, sy, sg = sx[bright], sy[bright], sg[bright]
+
+    r_body = np.asarray(gaia_star_body_radius(sg), dtype=np.float64)
+    r_max_arc = np.where(
+        sg >= 16.8,
+        36.0,
+        np.where(
+            sg >= 15.5,
+            60.0,
+            np.where(
+                sg >= 14.0,
+                80.0,
+                np.where(sg >= 12.0, 135.0, 180.0),
+            ),
+        ),
+    )
+    r_max_px = r_max_arc / PIX_SCALE
+    on_tile = (
+        (sx > -r_max_px)
+        & (sx < width + r_max_px)
+        & (sy > -r_max_px)
+        & (sy < height + r_max_px)
+    )
+    idx = np.flatnonzero(on_tile)
+    if len(idx) == 0:
+        return img if inplace else img.copy()
+    idx = idx[np.argsort(sg[idx])]
+
+    gal_free = good & clear_gal
+    work_c, gal_empty_c = _block_masked_mean(img, gal_free, stride=stride, min_pix=5)
+    hc, wc = work_c.shape
+    hh, ww = hc * stride, wc * stride
+    good_c = good[:hh, :ww].reshape(hc, stride, wc, stride).any(axis=(1, 3))
+    inv_s = 1.0 / stride
+
+    star_core_c = np.ones((hc, wc), dtype=bool)
+    core_rad_c = np.maximum(r_body, 5.0) / (PIX_SCALE * stride)
+    for si in idx:
+        x0c = (sx[si] + 0.5) * inv_s - 0.5
+        y0c = (sy[si] + 0.5) * inv_s - 0.5
+        rc = core_rad_c[si]
+        r0, r1 = max(int(y0c - rc), 0), min(int(y0c + rc) + 2, hc)
+        c0, c1 = max(int(x0c - rc), 0), min(int(x0c + rc) + 2, wc)
+        if r0 < r1 and c0 < c1:
+            yy, xx = np.ogrid[r0:r1, c0:c1]
+            star_core_c[r0:r1, c0:c1] &= (xx - x0c) ** 2 + (yy - y0c) ** 2 > rc * rc
+
+    base_empty_c = gal_empty_c & star_core_c
+    model_c = np.zeros((hc, wc), dtype=np.float32)
+
+    edges_c_all = STAR_SKY_ANNULI_ARCSEC / (PIX_SCALE * stride)
+    r_mid_c_all = np.sqrt(edges_c_all[:-1] * edges_c_all[1:])
+    log_rmid_all = np.log(r_mid_c_all)
+    n_ann_all = len(edges_c_all) - 1
+    r_taper_in_c = 4.4 / (PIX_SCALE * stride)
+    r_taper_out_c = 5.2 / (PIX_SCALE * stride)
+
+    for si in idx:
+        x0c = float((sx[si] + 0.5) * inv_s - 0.5)
+        y0c = float((sy[si] + 0.5) * inv_s - 0.5)
+        rmax_c = float(r_max_px[si] * inv_s)
+        rc_self_c = float(core_rad_c[si])
+
+        n_use = int(np.searchsorted(edges_c_all, rmax_c + 1e-3, side="right")) - 1
+        n_use = min(max(n_use, 4), n_ann_all)
+        e_c = edges_c_all[: n_use + 1]
+        r_outer_c = float(e_c[-1])
+        r_ref_out_c = r_outer_c * 1.25
+
+        ir = int(np.ceil(r_ref_out_c))
+        x_lo, x_hi = max(int(round(x0c)) - ir, 0), min(int(round(x0c)) + ir + 1, wc)
+        y_lo, y_hi = max(int(round(y0c)) - ir, 0), min(int(round(y0c)) + ir + 1, hc)
+        if x_lo >= x_hi or y_lo >= y_hi:
+            continue
+
+        yy, xx = np.ogrid[y_lo:y_hi, x_lo:x_hi]
+        rr2 = (xx - x0c) ** 2 + (yy - y0c) ** 2
+        in_disk = (rr2 >= r_taper_in_c * r_taper_in_c) & (rr2 < r_outer_c * r_outer_c)
+        if not in_disk.any():
+            continue
+
+        rr = np.sqrt(rr2, dtype=np.float32)
+        sub_g = good_c[y_lo:y_hi, x_lo:x_hi]
+        sub_base = base_empty_c[y_lo:y_hi, x_lo:x_hi]
+        sub_work = work_c[y_lo:y_hi, x_lo:x_hi]
+
+        in_ref = sub_base & (rr >= r_outer_c) & (rr < r_ref_out_c)
+        if in_ref.sum() < 30:
+            continue
+        rv = sub_work[in_ref]
+        if len(rv) > 1000:
+            rv = rv[:: len(rv) // 1000]
+        b_loc = float(np.median(rv))
+
+        sub_empty = (
+            sub_base
+            | (gal_empty_c[y_lo:y_hi, x_lo:x_hi] & (rr <= rc_self_c + 1.0))
+        ) & in_disk
+        e_vals = sub_work[sub_empty]
+        e_rr = rr[sub_empty]
+        if len(e_vals) < 60:
+            continue
+
+        rbin = np.searchsorted(e_c, e_rr, side="right") - 1
+        prof = np.full(n_use, np.nan, dtype=np.float64)
+        for bi in range(n_use):
+            sel_b = rbin == bi
+            if sel_b.sum() >= 15:
+                v_b = e_vals[sel_b]
+                if len(v_b) > 800:
+                    v_b = v_b[:: len(v_b) // 800]
+                prof[bi] = float(np.median(v_b)) - b_loc
+
+        ok_b = np.isfinite(prof)
+        if ok_b.sum() < 3:
+            continue
+
+        log_r_pts = np.append(log_rmid_all[:n_use][ok_b], np.log(r_outer_c))
+        val_pts = np.append(prof[ok_b], 0.0)
+
+        rr_in = rr[in_disk]
+        lr = np.log(np.maximum(rr_in, r_mid_c_all[:n_use][ok_b][0]))
+        pred = np.interp(lr, log_r_pts, val_pts, left=val_pts[0], right=0.0).astype(np.float32)
+        taper = np.clip(
+            (rr_in - r_taper_in_c) / (r_taper_out_c - r_taper_in_c), 0.0, 1.0
+        ).astype(np.float32)
+        pred = np.where(sub_g[in_disk], pred * taper, 0.0)
+
+        sub_work[in_disk] -= pred
+        model_c[y_lo:y_hi, x_lo:x_hi][in_disk] += pred
+
+    model_full = _upsample_cell_centers(model_c, (height, width), stride=stride)
+    if inplace and img.dtype == np.float32:
+        img -= model_full
+        img[~good] = 0.0
+        return img
+    return np.where(good, img - model_full, 0.0).astype(np.float32)
+
+
 def calibrate_band(
     img: np.ndarray,
     ivar: np.ndarray | None,

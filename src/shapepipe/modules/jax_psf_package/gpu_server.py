@@ -96,6 +96,7 @@ def _dispatch_request(req: dict) -> dict:
             prepared=req.get("prepared"),
             unfitted_map=req.get("unfitted_map"),
             r_psf_path=req.get("r_psf_path"),
+            gaia_cat=req.get("gaia_cat"),
         )
         return inst.process()
     raise ValueError(f"Unknown jax gpu_server op: {op!r}")
