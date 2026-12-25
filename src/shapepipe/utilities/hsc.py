@@ -1058,6 +1058,9 @@ class HscCoadd:
         self._variance = None
         # Pixel (row, col) of the coadd where the planes in memory begin.
         self._corner = (0, 0)
+        self._mmap_backed = False
+        self._lone_mask = None
+        self._lone_mask_cell = 10
 
         if fitsio is not None:
             with fitsio.FITS(self.path, "r") as f:
@@ -1084,6 +1087,33 @@ class HscCoadd:
         self.wcs_header = wcs_hdr
         self.shape = (wcs_hdr["NAXIS2"], wcs_hdr["NAXIS1"])
         self.variance_scale = float(self._h0.get("VARIANCE_SCALE", 1.0))
+
+    @classmethod
+    def from_prepared(cls, prep_z, warp_order=3):
+        """Build an :class:`HscCoadd` backed by a :class:`PreparedHscZ` view.
+
+        Uses read-only memory-mapped image, mask, and variance planes without
+        re-opening the coadd FITS planes or copying slices on :meth:`crop`.
+        """
+        obj = cls.__new__(cls)
+        obj.path = os.fspath(prep_z.path)
+        obj._warp_order = int(warp_order)
+        obj._psf = prep_z._psf
+        obj._image = prep_z.image
+        obj._mask = prep_z.mask
+        obj._variance = prep_z.variance
+        obj._corner = (0, 0)
+        obj._mmap_backed = True
+        obj._lone_mask = prep_z.lone_mask if prep_z.lone_mask_applied else None
+        obj._lone_mask_cell = int(prep_z.lone_mask_cell)
+        obj._h0 = {"VARIANCE_SCALE": float(prep_z.variance_scale)}
+        obj._h1 = prep_z.wcs_header.copy()
+        obj.mask_bits = dict(prep_z.mask_bits)
+        obj.wcs_header = prep_z.wcs_header.copy()
+        obj.wcs = WCS(obj.wcs_header)
+        obj.shape = tuple(int(n) for n in prep_z.image.shape)
+        obj.variance_scale = float(prep_z.variance_scale)
+        return obj
 
     @property
     def band(self):
@@ -1145,10 +1175,16 @@ class HscCoadd:
             .astype(int)
             for p, n in zip((y, x), self.shape)
         )
-        self._image, self._mask, self._variance = (
-            plane[r0:r1, c0:c1].copy()
-            for plane in (self.image, self.mask, self.variance)
-        )
+        if self._mmap_backed:
+            self._image, self._mask, self._variance = (
+                plane[r0:r1, c0:c1]
+                for plane in (self.image, self.mask, self.variance)
+            )
+        else:
+            self._image, self._mask, self._variance = (
+                plane[r0:r1, c0:c1].copy()
+                for plane in (self.image, self.mask, self.variance)
+            )
         self._corner = (r0, c0)
 
     def extract_stamps(
@@ -1254,6 +1290,20 @@ class HscCoadd:
         good = (
             (bad_bits == 0) & np.isfinite(im_v) & np.isfinite(var_v) & (var_v > 0)
         )
+        if self._lone_mask is not None:
+            cell = self._lone_mask_cell
+            lm_h, lm_w = self._lone_mask.shape
+            offs = np.arange(-rad, rad + 1, dtype=int)
+            rr = ip_rc[:, 0:1] + offs[None, :]
+            cc = ip_rc[:, 1:2] + offs[None, :]
+            in_lm = (
+                ((rr >= 0) & (rr < lm_h * cell))[:, :, None]
+                & ((cc >= 0) & (cc < lm_w * cell))[:, None, :]
+            )
+            r_c = np.clip(rr // cell, 0, lm_h - 1)[:, :, None]
+            c_c = np.clip(cc // cell, 0, lm_w - 1)[:, None, :]
+            lone_hit = in_lm & self._lone_mask[r_c, c_c]
+            good &= ~lone_hit
         img_stamps[idx] = np.where(np.isfinite(im_v), im_v, 0.0)
         wt_stamps[idx] = np.divide(
             1.0, var_v, out=np.zeros_like(var_v), where=good
