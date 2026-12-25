@@ -527,7 +527,10 @@ def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: 
 
     The sky is the star's own: the 3-sigma clipped mean, beyond
     ``SKY_MIN_RADIUS``, of the stamp minus the exposure's mean PSF at the star's
-    flux. It does not depend on how the image's background was made.
+    flux. The mean PSF is fitted within 20 pixels, so that mean also holds the
+    star's own light farther out, which grows with its flux: a straight line in
+    flux over the exposure's fitted stars gives it, and it stays in the stamp.
+    The sky does not depend on how the image's background was made.
     """
     m = _fit_mean_psf(exp, cfg, tr_base)
     N = exp.n_stars
@@ -540,6 +543,13 @@ def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: 
     for _ in range(6):
         k = outskirts & (np.abs(rest - sky) < 3.0 * exp.sky_std[:, None, None])
         sky = np.sum(rest * k, axis=(1, 2), keepdims=True) / np.maximum(np.sum(k, axis=(1, 2), keepdims=True), 1)
+    level, flux = sky[:, 0, 0], np.asarray(flux)[:N]
+    use = tr_base
+    for _ in range(6):
+        wing, const = np.polyfit(flux[use], level[use], 1)
+        off = np.abs(level - wing * flux - const)
+        use = tr_base & (off < 4.0 * np.median(off[use]))
+    sky = sky - wing * flux[:, None, None]
     return replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
 
 

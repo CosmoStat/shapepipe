@@ -754,16 +754,18 @@ def test_shared_optics_pipeline_roundtrip(tmp_path):
 
 def test_leftover_sky_is_taken_off_each_star():
     """A sky level of each star's own is removed to its noise, with a faint
-    neighbour's light in the outskirts and masked pixels left out."""
+    neighbour's light in the outskirts and masked pixels left out. The star's
+    own light in the outskirts, 1e-5 of its flux per pixel, stays."""
     rng = np.random.default_rng(4)
-    n, sigma = 60, 5.0
+    n, sigma = 200, 5.0
     model = _moffat_with_nonaffine()
     offsets = rng.uniform(-0.45, 0.45, (n, 2))
     psf = np.asarray(render_lanczos_batch(jnp.asarray(np.broadcast_to(model, (n, *model.shape))), jnp.asarray(offsets), 0.7, 51, 7))
     flux = 10 ** rng.uniform(4.0, 5.3, n)
-    clean = flux[:, None, None] * psf
+    g = np.arange(51) - 25
+    clean = flux[:, None, None] * (psf + 1e-5 * (np.hypot(g[None, :], g[:, None]) > 18.0))
     clean = clean + rng.normal(0.0, 1.0, clean.shape) * np.sqrt(sigma**2 + clean.clip(0) / 1.6)
-    sky = rng.uniform(-3.0, 3.0, n)
+    sky = rng.uniform(-1.0, 1.0, n)
     vignets = clean + sky[:, None, None]
     vignets[:, 2:6, 2:6] += 80.0
     masks = np.ones((n, 51, 51), bool)
@@ -778,7 +780,8 @@ def test_leftover_sky_is_taken_off_each_star():
     )
     out = without_leftover_sky(exp, Rung2NonAffineConfig(), np.ones(n, bool))
     removed = (exp.vignets - out.vignets)[:, 25, 25]
-    # ~1,500 pixels of noise 5: 0.13 per star
+    # ~1,500 pixels of noise 5: 0.13 per star; the scatter of the sky leaves 0.8e-6 in the slope
     assert np.abs(np.mean(removed - sky)) < 0.08
     assert np.std(removed - sky) < 0.25
+    assert np.abs(np.polyfit(flux, removed - sky, 1)[0]) < 2.5e-6
     assert np.all(out.vignets[~masks] == 0.0)
