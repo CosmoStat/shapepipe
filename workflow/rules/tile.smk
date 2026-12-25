@@ -142,7 +142,9 @@ rule tile_photometry:
         pre = lambda wc: unit_pre(
             "tile_photometry", wc.tile,
             env={**detect_env(), **photometry_env(wc.tile),
-                 "SP_HSC_Z_DIR": tile_hsc_z_dir(wc.tile)},
+                 "SP_HSC_Z_DIR": tile_hsc_z_dir(wc.tile),
+                 **({"SP_UNFITTED_MAP": star_mask(INPUTS["masks"])}
+                    if INPUT_TYPE == "data" else {})},
             forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
         parquet = lambda wc: tractor_phot(wc.tile),
         frostz_pq = lambda wc: frostz_sed(wc.tile),

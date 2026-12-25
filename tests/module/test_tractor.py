@@ -780,6 +780,27 @@ def test_end_to_end_tractor_runner_and_parquet_contract(
         meta["band_info"]["r"]["psf_wing_corr"]
     )
 
+    # An object inside the map gets no fit; the others keep theirs.
+    healsparse = pytest.importorskip("healsparse")
+    smap = healsparse.HealSparseMap.make_empty(32, 131072, bool)
+    smap.update_values_pos(ra[-1:], dec[-1:], np.array([True]), lonlat=True)
+    smap.write(str(tmp_path / "manual.hsp"))
+    TractorPhotometry(
+        det_cat_path=det_path,
+        tile_id="-123-456",
+        band_dirs=[tile_dir],
+        output_path=out_pq,
+        bands=("r", "i"),
+        backend="cpu",
+        unfitted_map=tmp_path / "manual.hsp",
+    ).process()
+    masked, _ = calibration.read_tractor_parquet(out_pq)
+    np.testing.assert_array_equal(masked["OK_r"], np.arange(n_tot) < n_tot - 1)
+    assert masked["TRACTOR_FLAGS"][-1] & FLAG_NOT_FITTED
+    np.testing.assert_allclose(
+        masked["FLUX_r"][:-1], tbl["FLUX_r"][:-1], rtol=1e-5
+    )
+
 
 def _starless_tile(tmp_path, n_objects):
     """One r-band tile and a catalogue of ``n_objects``, none of them a star."""

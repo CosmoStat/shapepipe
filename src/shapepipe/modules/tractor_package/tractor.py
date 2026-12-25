@@ -24,6 +24,7 @@ import numpy as np
 from astropy.io import fits
 
 from shapepipe.utilities import threads
+from shapepipe.utilities.mask_query import flag_positions
 from shapepipe.utilities.stellar_locus import local_star_size
 
 from . import calibration, scenes, tile
@@ -687,6 +688,9 @@ class TractorPhotometry:
     prepared_z : path-like, optional
         ``hsc_z.pkl`` of :func:`prepare_hsc_z`, whose planes are the z band
         when it is the coadd that ``band_dirs`` holds.
+    unfitted_map : path-like, optional
+        Healsparse map of sky that no catalogue uses: objects inside it get no
+        fit of their own, and stay neighbors in the fits of others.
     w_log : logging.Logger, optional
         Logger instance.
 
@@ -716,6 +720,7 @@ class TractorPhotometry:
         cat: dict[str, np.ndarray] | None = None,
         preloaded: dict[str, tuple[np.ndarray, np.ndarray | None, fits.Header]] | None = None,
         prepared_z: str | Path | None = None,
+        unfitted_map: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -736,6 +741,7 @@ class TractorPhotometry:
         self.cat = cat
         self.preloaded = dict(preloaded) if preloaded else {}
         self.prepared_z = prepared_z
+        self.unfitted_map = unfitted_map
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -1003,6 +1009,8 @@ class TractorPhotometry:
             & (y_pix < height - 5.0)
             & np.isfinite(cat["MAG_AUTO"])
         )
+        if self.unfitted_map:
+            inside &= flag_positions([str(self.unfitted_map)], ra, dec, w_log=self.w_log) == 0
         no_psf = psf_override is None and (not np.any(stars) or not keep)
         if no_psf:
             # No star gives the tile a PSF: its objects stay unfitted.

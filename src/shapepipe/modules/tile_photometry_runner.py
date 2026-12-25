@@ -150,6 +150,7 @@ def tile_photometry_runner(
         "frostz_min_bands": int(_opt("FROSTZ_MIN_BANDS", "2") or "2"),
         "sp_run": os.environ.get("SP_RUN", "").strip() or None,
         "prepared_z": prepared_z,
+        "unfitted_map": _opt("UNFITTED_MAP") or None,
     }
 
     jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()

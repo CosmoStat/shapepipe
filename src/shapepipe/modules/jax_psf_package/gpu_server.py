@@ -94,6 +94,7 @@ def _dispatch_request(req: dict) -> dict:
             frostz_min_bands=int(req.get("frostz_min_bands", 2)),
             sp_run=req.get("sp_run"),
             prepared_z=req.get("prepared_z"),
+            unfitted_map=req.get("unfitted_map"),
         )
         return inst.process()
     raise ValueError(f"Unknown jax gpu_server op: {op!r}")
