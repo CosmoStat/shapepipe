@@ -137,9 +137,9 @@ def _get_numba_kernel():
     ):
         n = wf.shape[0]
         nz = z_grid.shape[0]
-        nk = flux_g.shape[1]
+        nk = flux_g.shape[2]
         ng = g_offsets.shape[0] - 1
-        nm = moments_g.shape[2]
+        nm = moments_g.shape[1]
 
         z_phot = np.empty(n, dtype=np.float32)
         z_mc = np.empty(n, dtype=np.float32)
@@ -154,6 +154,8 @@ def _get_numba_kernel():
         f32_one = np.float32(1.0)
         f32_half = np.float32(-0.5)
         f32_two = np.float32(2.0)
+        # Below -104, IEEE-754 float32 expf is identically 0.0.
+        f32_exp_cut = np.float32(-104.0)
 
         for i in prange(n):
             wf0 = wf[i, 0]
@@ -172,7 +174,8 @@ def _get_numba_kernel():
 
             hchi2_buf = np.empty(nk, dtype=np.float32)
             rat_buf = np.empty(nk, dtype=np.float32)
-            pr_buf = np.empty(nk, dtype=np.float32)
+            ep0_arr = np.empty(ng, dtype=np.float32)
+            ep1_arr = np.empty(ng, dtype=np.float32)
             mz_arr = np.empty(nz, dtype=np.float32)
             sz_arr = np.empty(nz, dtype=np.float64)
             sm_arr = np.zeros((nz, nm), dtype=np.float64)
@@ -190,51 +193,66 @@ def _get_numba_kernel():
                         pmax_z = p0
                     if p1 > pmax_z:
                         pmax_z = p1
+                for g in range(ng):
+                    ep0_arr[g] = np.float32(
+                        math.exp(float(ln_gz0[i, iz, g] - pmax_z))
+                    )
+                    ep1_arr[g] = np.float32(
+                        math.exp(float(ln_gz1[i, iz, g] - pmax_z))
+                    )
+
+                # SoA (nz, 6, nk): stride-1 along k for SIMD vectorisation.
+                f0 = flux_g[iz, 0]
+                f1 = flux_g[iz, 1]
+                f2 = flux_g[iz, 2]
+                f3 = flux_g[iz, 3]
+                f4 = flux_g[iz, 4]
+                f5 = flux_g[iz, 5]
+                g0 = flux2_g[iz, 0]
+                g1 = flux2_g[iz, 1]
+                g2 = flux2_g[iz, 2]
+                g3 = flux2_g[iz, 3]
+                g4 = flux2_g[iz, 4]
+                g5 = flux2_g[iz, 5]
 
                 hchi2_max = np.float32(-1e38)
-                for g in range(ng):
-                    ep0 = np.float32(math.exp(float(ln_gz0[i, iz, g] - pmax_z)))
-                    ep1 = np.float32(math.exp(float(ln_gz1[i, iz, g] - pmax_z)))
-                    k0 = g_offsets[g]
-                    k1 = g_offsets[g + 1]
-                    for k in range(k0, k1):
-                        num = (
-                            wf0 * flux_g[iz, k, 0]
-                            + wf1 * flux_g[iz, k, 1]
-                            + wf2 * flux_g[iz, k, 2]
-                            + wf3 * flux_g[iz, k, 3]
-                            + wf4 * flux_g[iz, k, 4]
-                            + wf5 * flux_g[iz, k, 5]
-                        )
-                        den = (
-                            iv0 * flux2_g[iz, k, 0]
-                            + iv1 * flux2_g[iz, k, 1]
-                            + iv2 * flux2_g[iz, k, 2]
-                            + iv3 * flux2_g[iz, k, 3]
-                            + iv4 * flux2_g[iz, k, 4]
-                            + iv5 * flux2_g[iz, k, 5]
-                        )
-                        if den < f32_min_den:
-                            den = f32_min_den
-                        sig_amp = f32_one / np.sqrt(den)
-                        amp = num * sig_amp * sig_amp
-                        if amp < sig_amp:
-                            amp = sig_amp
-                        hchi2 = f32_half * (
-                            c0 - f32_two * amp * num + amp * amp * den
-                        )
-                        rat = sig_amp / amp
-                        if rat < f32_min_rat:
-                            rat = f32_min_rat
-                        elif rat > f32_one:
-                            rat = f32_one
-                        hchi2_buf[k] = hchi2
-                        rat_buf[k] = rat
-                        pr_buf[k] = ep0 * mem0_g[k] + ep1 * mem1_g[k]
-                        if hchi2 > hchi2_max:
-                            hchi2_max = hchi2
+                for k in range(nk):
+                    num = (
+                        wf0 * f0[k]
+                        + wf1 * f1[k]
+                        + wf2 * f2[k]
+                        + wf3 * f3[k]
+                        + wf4 * f4[k]
+                        + wf5 * f5[k]
+                    )
+                    den = (
+                        iv0 * g0[k]
+                        + iv1 * g1[k]
+                        + iv2 * g2[k]
+                        + iv3 * g3[k]
+                        + iv4 * g4[k]
+                        + iv5 * g5[k]
+                    )
+                    if den < f32_min_den:
+                        den = f32_min_den
+                    sig_amp = f32_one / np.sqrt(den)
+                    amp = num * sig_amp * sig_amp
+                    if amp < sig_amp:
+                        amp = sig_amp
+                    hchi2 = f32_half * (
+                        c0 - f32_two * amp * num + amp * amp * den
+                    )
+                    rat = sig_amp / amp
+                    if rat < f32_min_rat:
+                        rat = f32_min_rat
+                    elif rat > f32_one:
+                        rat = f32_one
+                    hchi2_buf[k] = hchi2
+                    rat_buf[k] = rat
+                    if hchi2 > hchi2_max:
+                        hchi2_max = hchi2
 
-                # Single transcendental per k: expf(hchi2 - hchi2_max).
+                # Single transcendental per active k: expf(hchi2 - hchi2_max).
                 # Exact algebraic identity:
                 #   exp(hchi2 + log(rat) + log(ep0*m0 + ep1*m1) + pmax_z)
                 #   = exp(hchi2_max + pmax_z) * exp(hchi2 - hchi2_max) * rat * pr.
@@ -245,23 +263,60 @@ def _get_numba_kernel():
 
                 best_like_w = np.float32(0.0)
                 sz = 0.0
-                for k in range(nk):
-                    el = np.exp(hchi2_buf[k] - hchi2_max) * rat_buf[k]
-                    if el > best_like_w:
-                        best_like_w = el
-                    w = float(el * pr_buf[k])
-                    sz += w
+                if nm == 3:
+                    sm0 = 0.0
+                    sm1 = 0.0
+                    sm2 = 0.0
+                    m0 = moments_g[iz, 0]
+                    m1 = moments_g[iz, 1]
+                    m2 = moments_g[iz, 2]
+                    for g in range(ng):
+                        ep0 = ep0_arr[g]
+                        ep1 = ep1_arr[g]
+                        k0 = g_offsets[g]
+                        k1 = g_offsets[g + 1]
+                        for k in range(k0, k1):
+                            d = hchi2_buf[k] - hchi2_max
+                            if d < f32_exp_cut:
+                                continue
+                            el = np.exp(d) * rat_buf[k]
+                            if el > best_like_w:
+                                best_like_w = el
+                            w = float(el * (ep0 * mem0_g[k] + ep1 * mem1_g[k]))
+                            sz += w
+                            sm0 += w * float(m0[k])
+                            sm1 += w * float(m1[k])
+                            sm2 += w * float(m2[k])
+                    zw = float(z_weight[iz])
+                    sz_arr[iz] = sz * zw
+                    sm_arr[iz, 0] = sm0 * zw
+                    sm_arr[iz, 1] = sm1 * zw
+                    sm_arr[iz, 2] = sm2 * zw
+                else:
+                    for g in range(ng):
+                        ep0 = ep0_arr[g]
+                        ep1 = ep1_arr[g]
+                        k0 = g_offsets[g]
+                        k1 = g_offsets[g + 1]
+                        for k in range(k0, k1):
+                            d = hchi2_buf[k] - hchi2_max
+                            if d < f32_exp_cut:
+                                continue
+                            el = np.exp(d) * rat_buf[k]
+                            if el > best_like_w:
+                                best_like_w = el
+                            w = float(el * (ep0 * mem0_g[k] + ep1 * mem1_g[k]))
+                            sz += w
+                            for m in range(nm):
+                                sm_arr[iz, m] += w * float(moments_g[iz, m, k])
+                    zw = float(z_weight[iz])
+                    sz_arr[iz] = sz * zw
                     for m in range(nm):
-                        sm_arr[iz, m] += w * float(moments_g[iz, k, m])
+                        sm_arr[iz, m] *= zw
                 if best_like_w > np.float32(0.0):
                     lnl_z = hchi2_max + np.float32(math.log(float(best_like_w)))
                     if lnl_z > best_lnl:
                         best_lnl = lnl_z
-
-                zw = float(z_weight[iz])
-                sz_arr[iz] = sz * zw
-                for m in range(nm):
-                    sm_arr[iz, m] *= zw
 
             norm = 0.0
             sum_m = np.zeros(nm, dtype=np.float64)
@@ -482,11 +537,11 @@ class FrostzBundle:
         self._g_offsets = np.concatenate(([0], np.cumsum(counts))).astype(
             np.int64
         )
-        f3 = flux_3d[:, order, :]
+        f3 = np.transpose(flux_3d[:, order, :], (0, 2, 1))
         self._flux_g = np.ascontiguousarray(f3, dtype=np.float32)
         self._flux2_g = np.ascontiguousarray(f3 * f3, dtype=np.float32)
         self._moments_g = np.ascontiguousarray(
-            np.stack([m[:, order] for m in self.moments.values()], axis=-1)
+            np.stack([m[:, order] for m in self.moments.values()], axis=1)
         )
         self._ln_mem0_g = np.ascontiguousarray(
             self.priors[0]["ln_member"][order], dtype=np.float32
