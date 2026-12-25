@@ -279,3 +279,61 @@ def test_jacobi_cholesky_with_one_very_noisy_star():
     C = 0.01**2 * np.exp(-np.hypot(*(xy[:, None] - xy[None]).T) / 2.0) + np.diag(noise)
     L, d = map(np.asarray, _jacobi_cholesky(jnp.asarray(C)))
     np.testing.assert_allclose((L @ L.T) * np.outer(d, d), C, rtol=1e-6, atol=1e-12)
+
+
+def test_assemble_exposure_caps_reserve_stars_independently_of_training(monkeypatch):
+    """A CCD that saturates max_stars_per_ccd training stars still keeps its
+    held-out reserve stars (capped independently), without changing the chosen
+    training stars."""
+    from shapepipe.modules.jax_psf_package import data as jdata
+
+    def _fake_block(n, offset):
+        rng = np.random.default_rng(offset)
+        pos = np.column_stack([
+            rng.uniform(100.0, 1900.0, n),
+            rng.uniform(100.0, 4500.0, n),
+        ])
+        return dict(
+            vig=rng.normal(0.0, 1.0, (n, 51, 51)).astype(np.float32),
+            pos=pos,
+            bary=pos.copy(),
+            off=np.zeros((n, 2), dtype=np.float64),
+            snr=np.full(n, 80.0, dtype=np.float64),
+            mag=np.full(n, 19.5, dtype=np.float64),
+            ra=np.full(n, 200.0, dtype=np.float64),
+            dec=np.full(n, 30.0, dtype=np.float64),
+            gain=1.585,
+            datasec=(32, 2080, 0, 4612),
+            obs_geom={"tan2_z": 0.1, "dcr_u1": 0.0, "dcr_u2": 1.0},
+        )
+
+    blocks = {
+        "t0": _fake_block(240, 10),
+        "r0": _fake_block(30, 11),
+        "t1": _fake_block(240, 20),
+        "r1": _fake_block(70, 21),
+        "t2": _fake_block(100, 30),
+    }
+    monkeypatch.setattr(jdata, "read_star_fits", lambda key: blocks[key])
+
+    exp = jdata._assemble_exposure(
+        2600000,
+        {0: "t0", 1: "t1", 2: "t2"},
+        {0: "r0", 1: "r1"},
+        max_stars_per_ccd=200,
+    )
+    assert exp.external_reserve_ccds == frozenset({0, 1})
+    for c, n_tr, n_te in ((0, 200, 30), (1, 200, 50), (2, 100, 0)):
+        assert int(np.sum((exp.ccd == c) & (~exp.reserve))) == n_tr
+        assert int(np.sum((exp.ccd == c) & exp.reserve)) == n_te
+
+    # Training star selection is bit-for-bit unchanged by the presence of reserve stars
+    exp_no_res = jdata._assemble_exposure(
+        2600000, {0: "t0", 1: "t1", 2: "t2"}, {}, max_stars_per_ccd=200
+    )
+    np.testing.assert_array_equal(
+        exp.pos_ccd[~exp.reserve], exp_no_res.pos_ccd
+    )
+    np.testing.assert_array_equal(
+        exp.vignets[~exp.reserve], exp_no_res.vignets
+    )

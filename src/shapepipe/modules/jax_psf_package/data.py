@@ -248,12 +248,12 @@ def _assemble_exposure(
         if tr is None:
             continue
         te = read_star_fits(reserve_sources[c]) if c in reserve_sources else None
-        if te is not None:
-            external_reserve_ccds.add(c)
         if max_stars_per_ccd is not None:
             tr = _subsample_star_dict(tr, max_stars_per_ccd, eid * 100 + c)
-            rem = max(0, max_stars_per_ccd - len(tr["pos"]))
-            te = _subsample_star_dict(te, rem, eid * 100 + c + 1000)
+            max_reserve = max(40, max_stars_per_ccd // 4)
+            te = _subsample_star_dict(te, max_reserve, eid * 100 + c + 1000)
+        if te is not None and len(te["pos"]) > 0:
+            external_reserve_ccds.add(c)
         if not obs_geom:
             obs_geom = tr["obs_geom"]
         _append_ccd_rows(rows, c, tr, te)
