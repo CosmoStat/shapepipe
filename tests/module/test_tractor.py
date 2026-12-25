@@ -500,13 +500,167 @@ def test_a_trail_that_r_lacks_gets_zero_weight_and_galaxies_keep_theirs():
         r[y - 30 : y + 31, x - 30 : x + 31] += in_r * galaxy
     ivar = np.ones_like(g)
     ivar[:, 900:920] = 0.0
-    tile.mask_lone_light(
-        ivar, tile.smooth_light(g, ivar), tile.smooth_light(r, np.ones_like(r))
-    )
+    masks = tile.lone_light_masks({"r": (r, np.ones_like(r)), "g": (g, ivar)})
+    tile.apply_lone_light_mask(masks["g"], ivar)
     assert (ivar[605:635, 130:880] == 0.0).mean() > 0.99
     ivar[580:660] = 1.0
     ivar[:, 900:920] = 1.0
     assert np.all(ivar == 1.0)
+
+
+def test_lone_light_masks_protects_red_sources_and_grows_across_galaxies():
+    """Multi-band lone-light mask spares extended red clusters and compact
+    z-only dropouts, grows confirmed ghost seeds across foreground galaxies,
+    and masks halos shared by Pan-STARRS i and z2 when r and z lack them."""
+    rng = np.random.default_rng(19)
+    side = 1200
+    r, i, z, z2 = rng.normal(0.0, 1.0, (4, side, side)).astype(np.float32)
+    ones = np.ones((side, side), dtype=np.float32)
+
+    # 1. Genuine Subaru z-only ghost strip with a bright foreground galaxy on it.
+    z[200:230, 100:900] += 8.0
+    yy, xx = np.mgrid[-40:41, -40:41]
+    gal = 3.0 * np.exp(-np.hypot(xx, yy) / 8.0)
+    r[175:256, 460:541] += 0.5 * gal
+    i[175:256, 460:541] += 0.5 * gal
+    z[175:256, 460:541] += 0.5 * gal
+
+    # 2. Extended red galaxy cluster: bright in z, also visible in r and i.
+    r[600:700, 200:300] += 0.45
+    i[600:700, 200:300] += 0.55
+    z[600:700, 200:300] += 3.0
+
+    # 3. Extended red source absent in r but confirmed by i and z2.
+    i[600:700, 600:700] += 1.0
+    z[600:700, 600:700] += 2.0
+    z2[600:700, 600:700] += 2.0
+
+    # 4. Compact very red z-only dropout/quasar (4 cells << LONE_AREA).
+    z[950:970, 500:520] += 15.0
+
+    # 5. Pan-STARRS star halo shared by i and z2, absent in CFIS r and Subaru z.
+    i[800:900, 100:200] += 5.0
+    z2[800:900, 100:200] += 5.0
+
+    masks = tile.lone_light_masks(
+        {"r": (r, ones), "i": (i, ones), "z": (z, ones), "z2": (z2, ones)}
+    )
+    mz = masks["z"]
+    assert mz[20:23, 12:88].mean() > 0.95
+    assert mz[21, 50]
+    assert not mz[60:70, 20:30].any()
+    assert not mz[60:70, 60:70].any()
+    assert not mz[95:97, 50:52].any()
+    assert masks["i"][81:89, 11:19].mean() > 0.95
+    assert masks["z2"][81:89, 11:19].mean() > 0.95
+    assert not masks["i"][60:70, 60:70].any()
+    assert not masks["z2"][60:70, 60:70].any()
+
+
+def test_tractor_process_stamps_lone_light_into_prepared_hsc(
+    tmp_path, monkeypatch, caplog
+):
+    """TractorPhotometry.process() stamps LONE_LIGHT into prepared/hsc_z.pkl
+    and prepared/hsc_g.pkl and masks prepared/{z,g}_ivar.npy for band-only
+    ghost strips, and warns if an aligned prepared hsc_*.pkl is present when
+    its band is omitted from tractor.bands."""
+    pytest.importorskip("pyarrow")
+    from shapepipe.utilities.hsc import AstrometricOffset, HscCoadd
+
+    monkeypatch.setenv("SP_THREADS", "1")
+    rng = np.random.default_rng(42)
+    tile_dir = tmp_path / "tiles"
+    prep_dir = tmp_path / "prepared"
+    tile_dir.mkdir()
+    prep_dir.mkdir()
+
+    size = 600
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [size / 2.0, size / 2.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array(
+        [[-PIX_SCALE / 3600.0, 0.0], [0.0, PIX_SCALE / 3600.0]]
+    )
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    hdr = wcs.to_header()
+
+    r_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    z_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    # Bright z-only ghost strip: 30x400 px = 120 cells >= LONE_AREA.
+    z_img[250:280, 100:500] += 8.0
+
+    fits.PrimaryHDU(data=r_img, header=hdr).writeto(tile_dir / "CFIS.123.456.r.fits")
+    fits.PrimaryHDU(data=np.ones_like(r_img), header=hdr).writeto(
+        tile_dir / "CFIS.123.456.r.weight.fits"
+    )
+    z_path = tile_dir / "WISHES.123.456.z.fits"
+    mhdr = hdr.copy()
+    mhdr["MP_BAD"] = 0
+    mhdr["MP_NO_DATA"] = 8
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.ImageHDU(data=z_img, header=hdr),
+            fits.ImageHDU(data=np.zeros((size, size), dtype=np.int32), header=mhdr),
+            fits.ImageHDU(data=np.ones((size, size), dtype=np.float32), header=hdr),
+        ]
+    ).writeto(z_path)
+
+    off = AstrometricOffset(0.0, 0.0, 0.001, 0.001, 0.01, 0.01, 20)
+    HscCoadd(z_path).save_prepared(prep_dir / "hsc_z.pkl", off)
+
+    g_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    # Bright g-only trail strip: 30x400 px = 120 cells >= LONE_AREA.
+    g_img[120:150, 100:500] += 8.0
+    g_path = tile_dir / "calexp-CFIS_123_456.fits"
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.ImageHDU(data=g_img, header=hdr),
+            fits.ImageHDU(data=np.zeros((size, size), dtype=np.int32), header=mhdr),
+            fits.ImageHDU(data=np.ones((size, size), dtype=np.float32), header=hdr),
+        ]
+    ).writeto(g_path)
+    HscCoadd(g_path).save_prepared(prep_dir / "hsc_g.pkl", off)
+
+    xs = np.array([250.0, 400.0])
+    ys = np.array([265.0, 450.0])
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+    det_path = tmp_path / "det.npz"
+    np.savez(
+        det_path,
+        NUMBER=np.array([1, 2], dtype=np.int64),
+        XWIN_WORLD=ra,
+        YWIN_WORLD=dec,
+        MAG_AUTO=np.array([22.0, 22.0]),
+        FLUX_RADIUS=np.array([3.0, 3.0]),
+        FLAGS=np.zeros(2, dtype=np.int32),
+    )
+
+    psf = np.broadcast_to(_gaussian_psf(21, 1.8), (tile.PSF_CELLS**2, 21, 21)).copy()
+    TractorPhotometry(
+        det_path, "123.456", [tile_dir], tmp_path / "out.parquet",
+        bands=("r", "g", "z"), backend="cpu", prepared_dir=prep_dir,
+    ).process(psf_override={"r": psf, "g": psf, "z": psf})
+
+    for band, row_slice in (("z", slice(255, 275)), ("g", slice(125, 145))):
+        reloaded = HscCoadd.load_prepared(prep_dir / f"hsc_{band}.pkl")
+        assert tile.LONE_MASK_PLANE in reloaded.mask_bits
+        bit = 1 << reloaded.mask_bits[tile.LONE_MASK_PLANE]
+        assert ((reloaded.mask[row_slice, 130:470] & bit) != 0).mean() > 0.95
+        assert ((reloaded.mask[400:500, 100:500] & bit) == 0).all()
+
+        band_ivar = np.load(prep_dir / f"{band}_ivar.npy")
+        assert (band_ivar[row_slice, 130:470] == 0.0).mean() > 0.95
+        assert (band_ivar[400:500, 100:500] > 0.0).all()
+
+    caplog.clear()
+    with caplog.at_level(logging.WARNING):
+        TractorPhotometry(
+            det_path, "123.456", [tile_dir], tmp_path / "out_r.parquet",
+            bands=("r",), backend="cpu", prepared_dir=prep_dir,
+        ).process(psf_override={"r": psf})
+    assert any("not stamped with LONE_LIGHT" in rec.message for rec in caplog.records)
 
 
 @pytest.mark.parametrize("backend, n_workers", [("cpu", 1), ("cpu", 2)])
@@ -2066,17 +2220,16 @@ def test_load_band_image_excludes_zero_ivar_hsc_nodata(tmp_path):
     assert 0.75 < info["ivar_scale"] < 1.25
 
 
-def test_mask_lone_light_zeroes_img_and_gaap_ignores_zero_ivar_pixels():
-    """mask_lone_light zeroes masked image pixels when passed, and _gaap_one
-    does not sum raw counts from ivar == 0 pixels."""
+def test_apply_lone_light_mask_zeroes_img_and_gaap_ignores_zero_ivar_pixels():
+    """apply_lone_light_mask zeroes masked image pixels when passed, and
+    _gaap_one does not sum raw counts from ivar == 0 pixels."""
     rng = np.random.default_rng(31)
     g = rng.normal(0.0, 1.0, (1000, 1000)).astype(np.float32)
     r = rng.normal(0.0, 1.0, (1000, 1000)).astype(np.float32)
     g[610:630, 120:890] += 5.0
     ivar = np.ones_like(g)
-    tile.mask_lone_light(
-        ivar, tile.smooth_light(g, ivar), tile.smooth_light(r, np.ones_like(r)), img=g
-    )
+    masks = tile.lone_light_masks({"r": (r, np.ones_like(r)), "g": (g, ivar)})
+    tile.apply_lone_light_mask(masks["g"], ivar, img=g)
     assert (ivar[610:630, 130:880] == 0.0).mean() > 0.99
     assert np.all(g[ivar == 0.0] == 0.0)
 

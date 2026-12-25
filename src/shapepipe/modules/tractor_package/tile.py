@@ -17,8 +17,9 @@ import subprocess
 import tempfile
 import threading
 import uuid
+from collections.abc import Iterable, Mapping
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
-from typing import Iterable
 
 import numpy as np
 from astropy.coordinates import SkyCoord
@@ -38,13 +39,24 @@ PSF_CELLS: int = 10
 PSF_STARS: int = 12
 PSF_SNR: float = 30.0
 
-# Light that one band alone sees (:func:`mask_lone_light`): the bands it is
-# looked for in, the side of a cell [pixels], and the smallest patch [cells],
-# 140 square arcsec. The patches in u are its uneven sky: without u there, the
-# photo-z are no better.
+# Light that one band alone sees (:func:`lone_light_masks`): the bands it is
+# looked for in, the other-telescope reference bands checked for each, the
+# side of a cell [pixels], the smallest seed patch [cells] (140 square
+# arcsec), the excess ratio for growing confirmed seeds across foreground
+# objects, and the LSST mask plane stamped into prepared Subaru planes.
+# The patches in u are its uneven sky: without u there, the photo-z are no
+# better.
 LONE_BANDS: tuple[str, ...] = ("g", "i", "z", "z2")
+LONE_REFS: dict[str, tuple[str, ...]] = {
+    "g": ("r",),
+    "i": ("r", "z"),
+    "z": ("r", "i", "z2"),
+    "z2": ("r", "z"),
+}
 LONE_CELL: int = 10
 LONE_AREA: int = 40
+LONE_GROW_RATIO: float = 4.0
+LONE_MASK_PLANE: str = "LONE_LIGHT"
 
 # Counts above which a pixel no longer follows the light (:func:`mask_saturated`).
 # The cores of bright stars level off at 7,400 to 11,300 in the r coadds of 30
@@ -1017,26 +1029,84 @@ def smooth_light(img: np.ndarray, ivar: np.ndarray) -> np.ndarray:
     return light / max(scatter, 1e-30)
 
 
-def mask_lone_light(
-    ivar: np.ndarray,
+def lone_light_mask(
     light: np.ndarray,
-    r_light: np.ndarray,
-    img: np.ndarray | None = None,
-):
-    """Give a band zero weight (and zero image, when passed), in place, on
-    patches of light that r lacks.
+    refs: Iterable[np.ndarray],
+) -> np.ndarray:
+    """Cell-level mask of light that one band sees and its references lack.
 
-    Satellite trails, ghosts and the halos of bright stars differ from one
-    survey's coadd to the next. A patch is at least ``LONE_AREA`` connected
-    cells above 3 in the band and below 1.5 in r (:func:`smooth_light`), more
-    than a galaxy covers. Most galaxies that lie on a patch are masked with it:
-    r sees them, which leaves holes in the patch, and the small ones are closed.
+    Seeds require ``light > 3.0`` and every seen reference band ``< 1.5``
+    (the primary reference must be finite) over at least ``LONE_AREA``
+    connected cells. Confirmed seeds grow into adjacent cells where
+    ``light > 3.0`` and ``light > LONE_GROW_RATIO * max(ref, 0)`` across all
+    seen references, then close small holes left by foreground objects.
+
+    @sc [decision:shape_measurement.hsc_z_band]
     """
-    pieces, _ = label((light > 3.0) & (r_light < 1.5), np.ones((3, 3)))
+    seed_ok = np.isfinite(light) & (light > 3.0)
+    grow_ok = seed_ok.copy()
+    for k, ref in enumerate(refs):
+        fin = np.isfinite(ref)
+        low = ref < 1.5
+        dom = light > LONE_GROW_RATIO * np.maximum(ref, 0.0)
+        if k == 0:
+            seed_ok &= low
+            grow_ok &= fin & (low | dom)
+        else:
+            seed_ok &= (~fin) | low
+            grow_ok &= (~fin) | low | dom
+    pieces, _ = label(seed_ok, np.ones((3, 3)))
     area = np.bincount(pieces.ravel())
     area[0] = 0
-    patch = (area >= LONE_AREA)[pieces]
-    patch |= binary_closing(patch, iterations=3)
+    seed = (area >= LONE_AREA)[pieces]
+    if not seed.any():
+        return seed
+    grown, _ = label(grow_ok | seed, np.ones((3, 3)))
+    keep = np.zeros(grown.max() + 1, dtype=bool)
+    keep[np.unique(grown[seed])] = True
+    keep[0] = False
+    patch = keep[grown]
+    return patch | binary_closing(patch, iterations=3)
+
+
+def lone_light_masks(
+    bands: Mapping[str, tuple[np.ndarray, np.ndarray]],
+    n_workers: int = 1,
+) -> dict[str, np.ndarray]:
+    """Cell-resolution lone-light masks for every band in ``LONE_BANDS`` present.
+
+    Takes calibrated ``{band: (img, ivar)}`` on a shared tile grid and returns
+    ``{band: bool_mask}`` at ``(H // LONE_CELL, W // LONE_CELL)`` resolution,
+    or ``{}`` when ``"r"`` is absent.
+    """
+    if "r" not in bands:
+        return {}
+    need = [b for b in bands if b == "r" or b in LONE_BANDS]
+    if len(need) > 1 and n_workers > 1:
+        with ThreadPoolExecutor(max_workers=min(n_workers, len(need))) as pool:
+            lights = dict(
+                zip(need, pool.map(lambda b: smooth_light(*bands[b]), need))
+            )
+    else:
+        lights = {b: smooth_light(*bands[b]) for b in need}
+    out: dict[str, np.ndarray] = {}
+    for b in LONE_BANDS:
+        if b not in lights:
+            continue
+        refs = [lights[rb] for rb in LONE_REFS[b] if rb in lights]
+        if refs:
+            out[b] = lone_light_mask(lights[b], refs)
+    return out
+
+
+def apply_lone_light_mask(
+    patch: np.ndarray,
+    ivar: np.ndarray,
+    img: np.ndarray | None = None,
+) -> None:
+    """Zero ``ivar`` (and ``img``, when passed) in place on masked cells."""
+    if not patch.any():
+        return
     rows, cols = (LONE_CELL * side for side in patch.shape)
     mask = patch.repeat(LONE_CELL, 0).repeat(LONE_CELL, 1)
     ivar[:rows, :cols][mask] = 0.0

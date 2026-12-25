@@ -33,6 +33,7 @@ DEFAULT_BAD_MASK_PLANES = (
     "EDGE",
     "SUSPECT",
     "UNMASKEDNAN",
+    "LONE_LIGHT",
 )
 
 _KEY_VAL_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$")
@@ -1290,6 +1291,27 @@ class HscCoadd:
         obj._plane_stem = os.path.splitext(path)[0]
         obj.wcs = WCS(obj.wcs_header)
         return obj
+
+    @classmethod
+    def add_prepared_mask_plane(cls, path, plane, patch, cell=10):
+        """Set bit ``plane`` in a prepared coadd's ``<stem>_mask.npy`` and pickle."""
+        if not patch.any():
+            return
+        path = os.fspath(path)
+        with open(path, "rb") as f:
+            state = pickle.load(f)
+        if isinstance(state, str):
+            return
+        mask_bits = state["mask_bits"]
+        bit = mask_bits.get(plane, max(mask_bits.values(), default=-1) + 1)
+        mask_bits[plane] = bit
+        stem = os.path.splitext(path)[0]
+        mask = np.load(f"{stem}_mask.npy", mmap_mode="r+")
+        rows, cols = (cell * side for side in patch.shape)
+        mask[:rows, :cols][patch.repeat(cell, 0).repeat(cell, 1)] |= np.int32(1 << bit)
+        mask.flush()
+        with open(path, "wb") as f:
+            pickle.dump(state, f)
 
     @property
     def psf(self):

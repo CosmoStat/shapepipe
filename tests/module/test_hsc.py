@@ -1116,3 +1116,51 @@ def test_hsc_coadd_leaves_sensor_edge_unknown_amp_and_var_mismatch_wrong(tmp_pat
     ra_pt, dec_pt = c_se.psf.entries[0].wcs.pixel_to_sky(np.array([1001.5]), np.array([2000.0]))
     b_se = c_se.extract_stamps(ra_pt, dec_pt, stamp_size=41, eval_psf=True)
     assert b_se.valid[0] and hsc.psf_wrong_at(b_se.psf_wrong[0], 20.0, 20.0)
+
+
+@pytest.mark.parametrize("band", ("z", "g"))
+def test_prepared_hsc_lone_light_bit_masks_ghost_and_keeps_clean(tmp_path, band):
+    """Adding LONE_LIGHT to a prepared HSC z or g coadd via add_prepared_mask_plane
+    excludes that band on masked cells in HscBand and leaves clean sky untouched."""
+    g_base = _gaussian_stamp_grid(81, 2.2, e1=0.0, e2=0.0, pixstep=0.5)
+    specs = [
+        {
+            "detector": 5,
+            "weight": 5.0,
+            "rot_deg": 0.0,
+            "ccd_scale": 0.168,
+            "cx": 1000.0,
+            "cy": 1000.0,
+            "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
+            "basis": g_base[None],
+            "degree": 0,
+            "ctx_offset": [1000.0, 1000.0],
+            "ctx_scale": [200.0, 200.0],
+        }
+    ]
+    fits_path = tmp_path / f"HSC.100.200.{band}.fits"
+    _write_synthetic_hsc_coadd(fits_path, specs, shape=(200, 200), band=band)
+    coadd = hsc.HscCoadd(fits_path)
+    off = hsc.AstrometricOffset(0.0, 0.0, 0.001, 0.001, 0.01, 0.01, 20)
+    prep_dir = tmp_path / "prepared"
+    prep_dir.mkdir()
+    pkl = prep_dir / f"hsc_{band}.pkl"
+    coadd.save_prepared(pkl, off)
+
+    mtime_before = pkl.stat().st_mtime_ns
+    hsc.HscCoadd.add_prepared_mask_plane(
+        pkl, "LONE_LIGHT", np.zeros((20, 20), dtype=bool), cell=10
+    )
+    assert pkl.stat().st_mtime_ns == mtime_before
+
+    patch = np.zeros((20, 20), dtype=bool)
+    patch[5:10, 5:10] = True
+    hsc.HscCoadd.add_prepared_mask_plane(pkl, "LONE_LIGHT", patch, cell=10)
+
+    hsc_band = sp_ngmix.HscBand(pkl)
+    assert hsc_band.offset == off
+    sky = coadd.wcs.all_pix2world(np.array([[75.0, 75.0], [150.0, 150.0]]), 0)
+    stamps = list(hsc_band.stamps(sky[:, 0], sky[:, 1]))
+    assert stamps[0] is None
+    assert stamps[1] is not None
+    assert np.all(stamps[1]["flag"] == 0)

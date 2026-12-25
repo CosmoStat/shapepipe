@@ -46,7 +46,13 @@ decisions:
       metacalibrated with its own PSF, so the response is the joint one. Detection is in r. Under
       per-image detection each row's centre and neighbour mask, found on its own metacalibrated
       image, are carried to the z stamp, and z is left out of a row whose centre its flagged pixels
-      hide. Otherwise the z stamp passes the epoch cuts and takes the first epoch's registered
+      hide. Reflection ghosts, satellite trails and rings that Subaru z (or Subaru g, when prepared)
+      alone sees are flagged once per tile in the prepared Subaru mask as plane `LONE_LIGHT`
+      (10-pixel cells: seeds above 3 sigma with other-telescope reference bands below 1.5 sigma
+      over at least 40 connected cells, grown into connected cells above 3 sigma and above 4 times
+      every seen reference band, then closed with 3 iterations), so the shape fit, Tractor and
+      aperture photometry all exclude the same cells.
+      Otherwise the z stamp passes the epoch cuts and takes the first epoch's registered
       segmentation and neighbour maps sampled onto its grid. It is weighted by the sky inverse
       variance and placed by a per-tile astrometric offset measured on galaxies (stars carry the
       CFIS-to-HSC proper-motion step). Fits without z are on r alone; NGMIX_HSC_Z_<TYPE> says

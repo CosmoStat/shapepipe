@@ -863,18 +863,28 @@ class TractorPhotometry:
             for b in self.bands if b not in self.preloaded
         }
         coadds = {}
-        for band in files if self.prepared_dir else ():
-            pkl = self.prepared_dir / f"hsc_{band}.pkl"
-            if not pkl.exists():
-                continue
+        if self.prepared_dir:
             from shapepipe.utilities.hsc import HscCoadd, TooFewMatches
 
-            try:
-                coadd = HscCoadd.load_prepared(pkl)
-            except TooFewMatches:
-                continue
-            if os.path.samefile(coadd.path, files[band]):
-                coadds[band] = coadd
+            for pkl in sorted(self.prepared_dir.glob("hsc_*.pkl")):
+                band = pkl.stem.removeprefix("hsc_")
+                try:
+                    coadd = HscCoadd.load_prepared(pkl)
+                except TooFewMatches:
+                    continue
+                if band in files and os.path.samefile(coadd.path, files[band]):
+                    coadds[band] = coadd
+                else:
+                    self.w_log.warning(
+                        "tractor: prepared %s not stamped with %s (%s)",
+                        pkl,
+                        tile.LONE_MASK_PLANE,
+                        f"{band} not in tractor.bands"
+                        if band not in self.bands
+                        else f"{band} preloaded"
+                        if band not in files
+                        else f"file {files[band]} differs from {coadd.path}",
+                    )
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
@@ -1023,37 +1033,33 @@ class TractorPhotometry:
                 band_info[bn] = infb
 
         del clear, star_sky
-        if "r" in bands_loaded:
-            r = bands_loaded.index("r")
-            lone_slots = [
-                s for s, bn in enumerate(bands_loaded) if bn in tile.LONE_BANDS
-            ]
-            sm_slots = [r, *lone_slots]
-            if len(sm_slots) > 1 and n_io_workers > 1:
-                with ThreadPoolExecutor(
-                    max_workers=min(n_io_workers, len(sm_slots))
-                ) as pool:
-                    lights = dict(
-                        zip(
-                            sm_slots,
-                            pool.map(
-                                lambda s: tile.smooth_light(
-                                    img_stack[s], ivar_stack[s]
-                                ),
-                                sm_slots,
-                            ),
-                        )
+        prepared_bands = tuple(coadds)
+        del coadds
+        lone_masks = tile.lone_light_masks(
+            dict(zip(bands_loaded, zip(img_stack, ivar_stack))),
+            n_workers=n_io_workers,
+        )
+        for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
+            if bn in lone_masks:
+                tile.apply_lone_light_mask(lone_masks[bn], ivb, img=ib)
+        if prepared_bands:
+            from shapepipe.utilities.hsc import HscCoadd
+
+            for band in prepared_bands:
+                pkl = self.prepared_dir / f"hsc_{band}.pkl"
+                if band in lone_masks:
+                    HscCoadd.add_prepared_mask_plane(
+                        pkl,
+                        tile.LONE_MASK_PLANE,
+                        lone_masks[band],
+                        cell=tile.LONE_CELL,
                     )
-            else:
-                lights = {
-                    s: tile.smooth_light(img_stack[s], ivar_stack[s])
-                    for s in sm_slots
-                }
-            r_light = lights[r]
-            for s in lone_slots:
-                tile.mask_lone_light(
-                    ivar_stack[s], lights[s], r_light, img=img_stack[s]
-                )
+                else:
+                    self.w_log.warning(
+                        "tractor: prepared %s not stamped with %s (r band absent)",
+                        pkl,
+                        tile.LONE_MASK_PLANE,
+                    )
 
         stars, fr_star = tile.select_stars(
             cat["MAG_AUTO"],
