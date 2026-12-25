@@ -41,7 +41,7 @@ The first `sp` call installs Snakemake in `~/.cache/shapepipe` and pulls the con
 image built by CI from `Dockerfile` and `uv.lock`. `sp stream` splits the tile list into
 shards, the tiles of one HEALPix pixel (order 5: 13 in the median, 17 at most), fetches each
 shard's images and shared inputs (masks, Gaia catalogues, dust map, photo-z weights) with
-checksum verification, keeps Slurm jobs waiting that each take the next ready shard, and
+checksum verification, keeps Slurm jobs waiting that take one ready shard after another, and
 deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
 
 - **Resumable:** state is what is on disk and in the queue; re-run `sp stream` after any stop.
@@ -122,8 +122,8 @@ Defaults and comments live in [config.yaml](config.yaml). Any unlisted key stops
 **GPUs.** When a job has GPUs, `sp run` starts one JAX server per GPU for `exp_psf` and
 `tile_photometry`. In a kind of node under `nodes`, set GPU sbatch flags/account in `shards`, `apptainer_args: --nv`, and
 `pythonpath` pointing to `jax-cuda12-plugin[with-cuda]`. Add `ngmix_backend: jax` to run
-metacalibration on GPUs (worthwhile on H100/L40S for compute-bound sims; keep `numba` on
-CPU for download-bound survey shards).
+metacalibration on GPUs (on an L40S with 16 cores this saves about a fifth of the
+core-hours; 24 cores spend the savings waiting on the GPU).
 
 ## Image simulations
 

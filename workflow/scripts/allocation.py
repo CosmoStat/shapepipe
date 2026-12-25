@@ -517,7 +517,7 @@ def main():
     print(f"sp: {cfg['run']} exit {rc} in {status['seconds']} s; "
           f"{status['n_final_tiles']}/{len(tiles)} final catalogues; "
           f"{'complete' if complete else 'incomplete'} -> {dest}", flush=True)
-    sys.exit(rc)
+    sys.exit(rc or int(not complete))
 
 
 if __name__ == "__main__":

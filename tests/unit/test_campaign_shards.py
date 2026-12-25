@@ -34,6 +34,9 @@ shards = _load("shards")
 allocation = _load("allocation")
 
 
+FIRST, SECOND, THIRD, FOURTH = "shard_01459", "shard_02466", "shard_02467", "shard_02468"
+
+
 def test_a_shard_is_the_tiles_of_a_healpix_pixel():
     assert shards.cut(["364.255", "202.273", "362.256"]) == {
         SECOND: ["364.255", "362.256"], FIRST: ["202.273"]}
@@ -139,9 +142,6 @@ def test_a_shard_reads_the_campaigns_inputs(tmp_path, monkeypatch, inputs):
         assert cfg["tractor"]["band_dirs"] == ["/sims/1z2z_grid_1/images/bands"]
 
 
-FIRST, SECOND = "shard_01459", "shard_02466"
-
-
 def _campaign(tmp_path, monkeypatch, **config):
     """A Fir campaign of two shards of one tile, with nothing queued."""
     tiles = tmp_path / "tiles.txt"
@@ -171,24 +171,82 @@ def test_one_job_takes_a_shard_that_many_want(tmp_path):
         assert sorted(shards.take(tmp_path, job, 2)) == sorted(had)
 
 
-def test_a_job_shares_its_node_between_its_shards(tmp_path, monkeypatch):
+@pytest.mark.parametrize("walltime, fails, runs", [
+    (100, None, [(FIRST, "0,1,2"), (SECOND, "3,4,5"), (THIRD, "0,1,2")]),
+    (15, None, [(FIRST, "0,1,2"), (SECOND, "3,4,5")]),
+    (100, FIRST, [(FIRST, "0,1,2"), (SECOND, "3,4,5")])])
+def test_a_job_shares_its_node_between_shards_and_goes_on_while_it_can(
+        tmp_path, monkeypatch, walltime, fails, runs):
+    """The first takes 10 s and the second 30: the third follows the first, on its cores,
+    unless the job has no time for it or the first failed."""
     c = _campaign(tmp_path, monkeypatch, shards={"each_job": 2}, inputs={"held": ["/held"]})
     c.write_jobs()
-    for s in c.shards:
-        c.write_shard(s)
+    for s in (FIRST, SECOND, THIRD):
+        c.write_shard(s) if s in c.shards else (c.root / s).mkdir()
         (c.root / "queue" / s).touch()
+    clock, ran = [0], []
     monkeypatch.setenv("SLURM_JOB_ID", "7")
+    monkeypatch.setenv("SLURM_JOB_END_TIME", str(walltime))
+    monkeypatch.setattr(shards.time, "time", lambda: clock[0])
+    monkeypatch.setattr(shards.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
     monkeypatch.setattr(shards.allocation, "allocation_mem_mb", lambda: 1000)
     monkeypatch.setattr(shards.os, "sched_getaffinity", lambda pid: {0, 1, 2, 3, 4, 5})
-    ran = []
     monkeypatch.setattr(shards.signal, "signal", lambda *a: None)
-    monkeypatch.setattr(shards.subprocess, "Popen", lambda cmd, env: ran.append(
-        (cmd[2], cmd[-1], env["SLURM_MEM_PER_NODE"], env["APPTAINER_BIND"]))
-        or SimpleNamespace(wait=lambda: 0))
+
+    class Run:
+        def __init__(self, cmd, env):
+            shard = Path(cmd[-1]).parent
+            assert (env["SLURM_MEM_PER_NODE"], env["APPTAINER_BIND"]) == ("500", "/held")
+            ran.append((shard.name, cmd[2]))
+            self.shard, self.end = shard, clock[0] + (30 if shard.name == SECOND else 10)
+
+        def poll(self):
+            if clock[0] < self.end:
+                return None
+            self.returncode = int(self.shard.name == fails)
+            if not self.returncode:
+                (self.shard / "COMPLETE.json").touch()
+            return self.returncode
+
+    monkeypatch.setattr(shards.subprocess, "Popen", Run)
+    assert shards.cmd_take(c.root / "jobs" / "cpu.yaml") == int(fails is not None)
+    assert ran == runs
+    ready, taken = c.handed()
+    assert taken == {s: "7" for s, _ in runs} and ready == {THIRD} - taken.keys()
+
+
+def test_two_shards_ending_together_take_one_next_shard_each(tmp_path, monkeypatch):
+    """When both shares finish in the same poll, each takes one ready shard on its own cores."""
+    c = _campaign(tmp_path, monkeypatch, shards={"each_job": 2}, inputs={"held": ["/held"]})
+    c.write_jobs()
+    for s in (FIRST, SECOND, THIRD, FOURTH):
+        c.write_shard(s) if s in c.shards else (c.root / s).mkdir()
+        (c.root / "queue" / s).touch()
+    clock, ran = [0], []
+    monkeypatch.setenv("SLURM_JOB_ID", "7")
+    monkeypatch.setenv("SLURM_JOB_END_TIME", "100")
+    monkeypatch.setattr(shards.time, "time", lambda: clock[0])
+    monkeypatch.setattr(shards.time, "sleep", lambda s: clock.__setitem__(0, clock[0] + s))
+    monkeypatch.setattr(shards.allocation, "allocation_mem_mb", lambda: 1000)
+    monkeypatch.setattr(shards.os, "sched_getaffinity", lambda pid: {0, 1, 2, 3, 4, 5})
+    monkeypatch.setattr(shards.signal, "signal", lambda *a: None)
+
+    class Run:
+        def __init__(self, cmd, env):
+            shard = Path(cmd[-1]).parent
+            ran.append((shard.name, cmd[2]))
+            self.shard, self.end = shard, clock[0] + 10
+
+        def poll(self):
+            if clock[0] < self.end:
+                return None
+            self.returncode = 0
+            (self.shard / "COMPLETE.json").touch()
+            return 0
+
+    monkeypatch.setattr(shards.subprocess, "Popen", Run)
     assert shards.cmd_take(c.root / "jobs" / "cpu.yaml") == 0
-    assert ran == [("0,1,2", f"{c.root}/{FIRST}/run.yaml", "500", "/held"),
-                   ("3,4,5", f"{c.root}/{SECOND}/run.yaml", "500", "/held")]
-    assert c.handed() == (set(), {FIRST: "7", SECOND: "7"})
+    assert ran == [(FIRST, "0,1,2"), (SECOND, "3,4,5"), (THIRD, "0,1,2"), (FOURTH, "3,4,5")]
 
 
 def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
