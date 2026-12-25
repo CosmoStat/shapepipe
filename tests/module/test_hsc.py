@@ -850,3 +850,88 @@ def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
             )
             assert obs.image.shape == (33, 33)
             np.testing.assert_allclose(obs.psf.image.sum(), 1.0, atol=1e-6)
+
+
+CALIBRATION_FIELD = """1 TransformPoint2ToGeneric Begin CmpMap
+ MapA =
+    Begin MatrixMap
+       M0 = 0.015
+       M3 = 0.015
+    End MatrixMap
+ MapB =
+    Begin WinMap
+       Sft1 = -15.0
+       Sft2 = -30.0
+    End WinMap
+ MapC =
+    Begin ChebyMap
+       NCF1 = 3
+       CF1 = 0.01
+       CF2 = 0.05
+       CF3 = -0.02
+       PF3 = 1
+       PF5 = 1
+       PF6 = 2
+       FSCL1 = 0.05
+       FSCL2 = 0.02
+       FOFF2 = 0.1
+    End ChebyMap
+ MapD =
+    Begin MathMap
+       Fwd1 = "y=pow(10.0,x/-2.5)"
+    End MathMap
+ MapE =
+    Begin ZoomMap
+       Zoom = 1.8
+    End ZoomMap
+End CmpMap
+"""
+
+
+def test_a_calibration_field_is_its_chebyshev_magnitudes_over_the_mean():
+    field = hsc._CalibrationField(CALIBRATION_FIELD, 1.5)
+    u, v = (0.015 * 1400 - 15) * 0.05, (0.015 * 700 - 30) * 0.02 + 0.1
+    mag = 0.01 + 0.05 * u - 0.02 * u * (2 * v**2 - 1)
+    np.testing.assert_allclose(field(1400, 700), 1.2 * 10 ** (-0.4 * mag), rtol=1e-12)
+
+
+def test_visit_stamps_are_the_ccds_pixels_in_the_coadds_flux(tmp_path):
+    """A star on a rotated CCD: where it lands, its flux, weight and defects."""
+    basis = _gaussian_stamp_grid(81, 2.2, e1=0.1, pixstep=0.5)[None]
+    spec = {
+        "detector": 7, "weight": 10.0, "rot_deg": 30.0, "cx": 200.0, "cy": 200.0,
+        "polygon": [[20, 20], [380, 20], [380, 380], [20, 380]], "basis": basis,
+    }
+    _write_synthetic_hsc_coadd(tmp_path / "coadd.fits", [spec])
+    psf = hsc.HscCoaddPsf(tmp_path / "coadd.fits")
+    entry = psf.entries[0]
+    entry.flux_scale, entry.flux_field = 0.5, lambda x, y: 1.0 + x / 1000
+
+    star = (210.3, 180.6)
+    gx, gy = np.meshgrid(np.arange(400.0) - star[0], np.arange(400.0) - star[1])
+    image = 1000 * entry.render(*star, gx, gy).astype(np.float32)
+    mask = np.zeros(image.shape, dtype=np.int32)
+    mask[181, 220] = 1 << 1
+    _write_synthetic_hsc_coadd(
+        tmp_path / "CORR-0000000-007.fits", [spec], shape=image.shape,
+        image=image, mask=mask, variance=np.full(image.shape, 0.04, np.float32),
+    )
+    ra, dec = (np.append(p, q) for p, q in zip(
+        entry.wcs.pixel_to_sky(*star), entry.wcs.pixel_to_sky(5.0, 200.0)
+    ))
+    visits = hsc.HscVisits(psf, tmp_path, ra, dec)
+    (z,), off_polygon = visits.stamps(ra, dec, 33)
+    assert off_polygon == [] and visits.missing == []
+
+    scale = 0.5 * (1 + star[0] / 1000)
+    norm = entry.render(*star, *(g[165:198, 194:227] for g in (gx, gy))).sum()
+    good = z["flag"] == 0
+    np.testing.assert_allclose(z["offset"], [-0.4, 0.3], atol=1e-6)
+    np.testing.assert_allclose(
+        z["gal"][good], 1000 * scale * norm * z["psf"][good], rtol=1e-4, atol=1e-3
+    )
+    np.testing.assert_allclose(z["weight"][good], 1 / (0.04 * scale**2), rtol=1e-5)
+    assert not good[16, 26] and (~good).sum() == 1 and z["weight"][16, 26] == 0
+    # u is west, v north, and the CCD is rotated by 30 degrees.
+    jac = np.array([[z["wcs"].dudx, z["wcs"].dudy], [z["wcs"].dvdx, z["wcs"].dvdy]])
+    np.testing.assert_allclose(jac @ jac.T, 0.168**2 * np.eye(2), rtol=1e-5, atol=1e-7)

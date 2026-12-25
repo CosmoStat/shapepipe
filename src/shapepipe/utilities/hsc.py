@@ -307,6 +307,63 @@ def apply_astrometric_offset(ra_deg, dec_deg, offset, sign=1.0):
     return ra_out, dec_out
 
 
+def _columns(table):
+    """Column names of an archive table read by ``_read_fits_table_and_headers``."""
+    if isinstance(table, dict):
+        return tuple(table)
+    return getattr(getattr(table, "dtype", None), "names", None) or ()
+
+
+class _CalibrationField:
+    """A visit's flux calibration over one CCD, in units of its mean.
+
+    Evaluates the AST map of LSST's ``TransformBoundedField`` in a
+    ``PhotoCalib``: CCD pixels to the focal plane, a Chebyshev polynomial of
+    magnitudes there, and a zoom.
+
+    Parameters
+    ----------
+    text : str
+        The map's ``frameSet``.
+    mean : float
+        The ``PhotoCalib``'s ``calibrationMean``.
+    """
+
+    def __init__(self, text, mean):
+        kinds = _BEGIN_RE.findall(text)
+        if [k for k in kinds if k != "CmpMap"] != [
+            "MatrixMap", "WinMap", "ChebyMap", "MathMap", "ZoomMap"
+        ]:
+            raise ValueError(f"Unsupported calibration field: {kinds}")
+        kv = dict(m.groups() for m in map(_KEY_VAL_RE.match, text.splitlines()) if m)
+
+        def value(key, default=0.0):
+            return float(kv.get(key, default))
+
+        self.matrix = np.array(
+            [[value("M0"), value("M1")], [value("M2"), value("M3")]]
+        )
+        self.shift = np.array([value("Sft1"), value("Sft2")])
+        self.scale = np.array([value("FSCL1"), value("FSCL2")])
+        self.offset = np.array([value("FOFF1"), value("FOFF2")])
+        self.zoom = value("Zoom", 1.0) / mean
+        powers = [
+            (int(value(f"PF{2 * k - 1}")), int(value(f"PF{2 * k}")))
+            for k in range(1, int(value("NCF1")) + 1)
+        ]
+        self.coeffs = np.zeros(np.max(powers, axis=0) + 1)
+        for k, (i, j) in enumerate(powers, 1):
+            self.coeffs[i, j] = value(f"CF{k}")
+
+    def __call__(self, x, y):
+        """The calibration at CCD pixel ``(x, y)`` over its mean."""
+        focal = self.matrix @ np.array([x, y], dtype=float) + self.shift
+        mag = np.polynomial.chebyshev.chebval2d(
+            *(focal * self.scale + self.offset), self.coeffs
+        )
+        return self.zoom * 10.0 ** (-0.4 * mag)
+
+
 class _PolyMap2D:
     """Two-dimensional AST PolyMap (forward and inverse polynomials)."""
 
@@ -564,6 +621,7 @@ class _CcdPsfEntry:
     coadd_bbox: tuple
     visit: int
     flux_scale: float
+    flux_field: Optional["_CalibrationField"] = None
 
     def covers(self, x, y):
         """Whether the CCD pixel ``(x, y)`` lies on the CCD and in its valid polygon."""
@@ -663,7 +721,15 @@ def _needed_archive_hdus(h0, ar_hdu, idx, read_tab1):
             ref_ids.add(int(h0[key]))
     for r in idx[np.isin(idx["id"], list(ref_ids))]:
         needed.add(ar_hdu + int(r["cat.archive"]))
+    for r in idx:
+        if _text(r["name"]) == "TransformBoundedField":
+            needed.add(ar_hdu + int(r["cat.archive"]))
     return sorted(needed)
+
+
+def _text(value):
+    """A FITS string as ``str``."""
+    return value.decode("ascii") if isinstance(value, bytes) else str(value)
 
 
 def _read_fits_table_and_headers(path):
@@ -698,6 +764,10 @@ def _read_fits_table_and_headers(path):
                 tables[h] = [
                     (bytes(raw_tab[cols[0]][k]),) for k in range(len(raw_tab))
                 ]
+            elif "frameSet" in cols:
+                tables[h] = {
+                    "frameSet": [np.array(s) for s in raw_tab["frameSet"]]
+                }
             else:
                 tables[h] = np.array(raw_tab)
         return h0, h1, ar_hdu, idx, tables
@@ -775,6 +845,18 @@ class HscCoaddPsf:
                 return 1.0
             _, chdu, cr0, _ = by_id[int(archive_id)][0]
             return float(tables[chdu]["calibrationMean"][cr0])
+
+        def calibration_field(archive_id):
+            """The ``PhotoCalib`` over the CCD in units of its mean, ``None`` if constant."""
+            _, chdu, cr0, _ = by_id[int(archive_id)][0]
+            field_id = int(tables[chdu]["field"][cr0])
+            _, fhdu, fr0, _ = by_id[field_id][0]
+            if "frameSet" not in _columns(tables.get(fhdu)):
+                return None
+            return _CalibrationField(
+                bytes(tables[fhdu]["frameSet"][fr0]).decode("ascii", errors="replace"),
+                float(tables[chdu]["calibrationMean"][cr0]),
+            )
 
         coadd_calib = calibration(h0.get("PHOTOCALIB_ID"))
         has_calib = "photoCalib" in inp_tab.dtype.names
@@ -875,6 +957,10 @@ class HscCoaddPsf:
                     flux_scale=(
                         calibration(row["photoCalib"]) / coadd_calib
                         if has_calib else 1.0
+                    ),
+                    flux_field=(
+                        calibration_field(row["photoCalib"])
+                        if has_calib and int(row["photoCalib"]) in by_id else None
                     ),
                 )
             )
@@ -1416,7 +1502,7 @@ class HscVisits:
     """The single visits of an HSC coadd, as stamps on each CCD's own pixels.
 
     The coadd's tables give every visit's WCS, PSF, valid polygon and flux
-    scale; the pixels are those of the archive's calibrated CCD images,
+    calibration, which are later than the CCD images' own; the pixels are those of the archive's calibrated CCD images,
     ``CORR-<visit>-<ccd>.fits``. Only the part of a CCD around the positions
     is kept in memory.
 
@@ -1514,13 +1600,15 @@ class HscVisits:
                 )
                 psf /= psf.sum()
                 jac = _sky_jacobian(entry.wcs, x[k], y[k])
+                scale = entry.flux_field(x[k], y[k]) if entry.flux_field else 1.0
                 if not psf_sigma(psf, jac)[1]:
                     continue
                 sky = ~defect & ~cuts["detected"][0][i]
                 out[k].append(dict(
-                    gal=cuts["gal"][0][i].astype(np.float64),
+                    gal=cuts["gal"][0][i].astype(np.float64) * scale,
                     weight=np.where(
-                        defect, 0.0, np.median(weight[sky if sky.any() else ~defect])
+                        defect, 0.0,
+                        np.median(weight[sky if sky.any() else ~defect]) / scale**2,
                     ),
                     # Off the CCD the weight is 0 and the flag was never set.
                     flag=np.where(defect & (flag == 0), 1, flag),
