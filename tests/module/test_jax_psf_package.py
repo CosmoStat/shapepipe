@@ -83,7 +83,7 @@ def _covariance(geom, params, kernel):
     side = [jnp.asarray(geom[k]) for k in ("poly", "modes", "xy", "ccd")]
     side.append(jnp.ones(len(geom["ccd"])))
     return np.asarray(_gp_cov_padded(
-        *side, *side, jnp.asarray(params), kernel=kernel, include_poly=True))
+        *side, *side, jnp.asarray(params), kernel=kernel))
 
 
 def _dense_fisher_gp(K, F, h, floor_var, rob_w):
@@ -144,8 +144,8 @@ def test_coupled_fisher_gp_matches_the_dense_solution():
     mean, var, loo_resid, _ = _dense_fisher_gp(np.stack([Kg, Kg, Kt]), F, h, floor_var, rob_w)
 
     N_pad = 24
-    g_tr_p = pad_geometry(geom_raw, None, N_pad)
-    g_te_p = pad_geometry(geom_raw, None, N_pad)
+    g_tr_p = pad_geometry(geom_raw, N_pad)
+    g_te_p = pad_geometry(geom_raw, N_pad)
     F_p = np.zeros((N_pad, 3, 3)); F_p[:N] = F
     h_p = np.zeros((N_pad, 3)); h_p[:N] = h
     off_p = np.zeros((N_pad, 3))
@@ -157,7 +157,7 @@ def test_coupled_fisher_gp_matches_the_dense_solution():
         jnp.asarray(g_tr_p["ccd"]), jnp.asarray(g_tr_p["valid"]),
         jnp.asarray(g_te_p["poly"]), jnp.asarray(g_te_p["modes"]), jnp.asarray(g_te_p["xy"]),
         jnp.asarray(g_te_p["ccd"]), jnp.asarray(g_te_p["valid"]),
-        p_sh, p_sz, "exp", True,
+        p_sh, p_sz, "exp",
         jnp.asarray(F_p), jnp.asarray(h_p), jnp.asarray(off_p),
         jnp.asarray(floor_var), jnp.asarray(rw_p), jnp.ones(3),
         jnp.asarray(cov_idx_p),
@@ -237,7 +237,7 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
         jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
-        jnp.asarray(p_sh), jnp.asarray(p_sz), "exp", True,
+        jnp.asarray(p_sh), jnp.asarray(p_sz), "exp",
         jnp.asarray(F_tr), jnp.asarray(h_tr), jnp.zeros((n_tr, 3)),
         jnp.asarray(floor_3), jnp.asarray(rob_w), jnp.asarray(c_noise),
         jnp.asarray(cov_idx), compute_cov=True, compute_loo=True,
@@ -256,7 +256,7 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
         jnp.asarray(g_tr["poly"]), jnp.asarray(g_tr["modes"]), jnp.asarray(g_tr["xy"]),
         jnp.asarray(g_tr["ccd"]), jnp.asarray(valid),
-        jnp.asarray(p_sh), jnp.asarray(p_sz), "exp", True,
+        jnp.asarray(p_sh), jnp.asarray(p_sz), "exp",
         jnp.asarray(F_all), jnp.asarray(h_all), jnp.zeros((n_tr, 3)),
         jnp.asarray(floor_3), jnp.asarray(rob_w), jnp.asarray(c_noise),
         jnp.asarray(cov_idx), compute_cov=True, compute_loo=True,

@@ -321,21 +321,15 @@ def solve_weighted_pixel_image_cg_with_mats(
 
 
 def orthogonalize_against_base6(
-    stamps_mod: np.ndarray,
+    stamp_mod: np.ndarray,
     mean_model: np.ndarray,
-    extra_ortho: Optional[np.ndarray] = None,
-    match_g1_norm: bool = False,
 ) -> np.ndarray:
-    """Orthogonalize a 2D stamp ``(n, n)`` or stack ``(K, n, n)`` against
-    ``[mean_model, d/dx, d/dy, d/dg1, d/dg2, d/dlnT]`` (and optional ``extra_ortho``).
-    """
-    single = stamps_mod.ndim == 2
-    arr = stamps_mod[None, :, :] if single else np.asarray(stamps_mod, dtype=np.float64)
+    """Orthogonalize a 2D stamp ``(n, n)`` against ``[mean_model, d/dx, d/dy, d/dg1, d/dg2, d/dlnT]``."""
     n_mod = mean_model.shape[-1]
     d_dx, d_dy, d_g1, d_g2, d_T = stamp_lie_derivatives(
         jnp.asarray(mean_model, dtype=jnp.float64), jnp.zeros((2,), dtype=jnp.float64)
     )
-    ortho_list = [
+    basis = [
         np.asarray(mean_model, dtype=np.float64),
         np.asarray(d_dx, dtype=np.float64),
         np.asarray(d_dy, dtype=np.float64),
@@ -343,21 +337,7 @@ def orthogonalize_against_base6(
         np.asarray(d_g2, dtype=np.float64),
         np.asarray(d_T, dtype=np.float64),
     ]
-    if extra_ortho is not None and len(extra_ortho) > 0:
-        ortho_list.extend(list(np.asarray(extra_ortho, dtype=np.float64)))
-    Q_base, _ = np.linalg.qr(np.stack(ortho_list, axis=0).reshape(len(ortho_list), -1).T)
-    g1_norm = float(np.linalg.norm(np.asarray(d_g1)))
-
-    out = []
-    for k in range(arr.shape[0]):
-        vec = arr[k].ravel().astype(np.float64, copy=True)
-        vec = vec - Q_base @ (Q_base.T @ vec)
-        for prev in out:
-            p = prev.ravel()
-            vec = vec - (np.dot(vec, p) / max(np.dot(p, p), 1e-30)) * p
-        if match_g1_norm:
-            nrm = float(np.linalg.norm(vec))
-            if nrm > 1e-12:
-                vec *= g1_norm / nrm
-        out.append(vec.reshape(n_mod, n_mod))
-    return out[0] if single else np.stack(out, axis=0)
+    Q_base, _ = np.linalg.qr(np.stack(basis, axis=0).reshape(6, -1).T)
+    vec = np.asarray(stamp_mod, dtype=np.float64).ravel()
+    vec = vec - Q_base @ (Q_base.T @ vec)
+    return vec.reshape(n_mod, n_mod)

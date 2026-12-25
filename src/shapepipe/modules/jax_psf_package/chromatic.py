@@ -219,6 +219,7 @@ def resolve_exposure_chromatic(
     *,
     lanczos_a: int = 3,
     g_psf_by_ccd: Optional[np.ndarray] = None,
+    T_psf_arcsec2: Optional[float] = None,
 ) -> dict:
     """Which stars have a colour (``valid``), the shift ``(N, 3) = (dg1, dg2, dlnT)`` of the
     PSF with it (zero for the others), the observing geometry, the exposure-mean
@@ -241,20 +242,23 @@ def resolve_exposure_chromatic(
     v_dcr = np.where(valid, v_dcr, chrom_cfg.ref_v_dcr_45)
 
     geom = exp.obs_geom or {}
-    mean_nat = render_lanczos_batch(
-        jnp.asarray(mean_model, dtype=jnp.float64)[None],
-        jnp.zeros((1, 2), dtype=jnp.float64),
-        float(sampling),
-        int(n_nat),
-        int(lanczos_a),
-    )
-    _, _, T_px = jax_adaptive_moments(mean_nat)
+    if T_psf_arcsec2 is None:
+        mean_nat = render_lanczos_batch(
+            jnp.asarray(mean_model, dtype=jnp.float64)[None],
+            jnp.zeros((1, 2), dtype=jnp.float64),
+            float(sampling),
+            int(n_nat),
+            int(lanczos_a),
+        )
+        _, _, T_px = jax_adaptive_moments(mean_nat)
+        T_psf = max(float(T_px[0]) * (0.187**2), 0.03)
+    else:
+        T_psf = max(float(T_psf_arcsec2), 0.03)
     at = dict(
         tan2_z=float(geom.get("tan2_z", 0.0)),
         dcr_u1=float(geom.get("dcr_u1", 0.0)),
         dcr_u2=float(geom.get("dcr_u2", 0.0)),
     )
-    T_psf = max(float(T_px[0]) * (0.187**2), 0.03)
     g_star = None if g_psf_by_ccd is None else np.asarray(g_psf_by_ccd, dtype=np.float64)[exp.ccd]
     shift = predict_physical_chromatic_moments(
         b_ln, v_dcr, **at, T_psf_arcsec2=T_psf, xa_arcmin=exp.xa, ya_arcmin=exp.ya,

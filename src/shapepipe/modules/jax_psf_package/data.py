@@ -175,7 +175,7 @@ def _append_ccd_rows(
         if block is None:
             continue
         k = len(block["snr"])
-        valid = _vignet_valid_mask(block["vig"], block["bary"], block["datasec"])
+        valid = tr_valid if not is_res else _vignet_valid_mask(block["vig"], block["bary"], block["datasec"])
         vig = np.where(valid, block["vig"], 0.0).astype(np.float32)
         off_ccd = block["off"]
         if top:

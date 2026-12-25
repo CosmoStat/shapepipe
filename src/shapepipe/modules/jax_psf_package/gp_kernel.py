@@ -129,13 +129,13 @@ def build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, xa, ya) -> dict:
     )
 
 
-def pad_geometry(geom: dict, idx: Optional[np.ndarray], n_pad: int) -> dict:
+def pad_geometry(geom: dict, n_pad: int) -> dict:
     """Pad geometry arrays to bucket length ``n_pad`` with explicit ``valid`` indicator."""
-    n = len(geom["ccd"]) if idx is None else len(idx)
+    n = len(geom["ccd"])
     out = {}
     for k, arr in geom.items():
         buf = np.zeros((n_pad,) + arr.shape[1:], dtype=arr.dtype)
-        buf[:n] = arr if idx is None else arr[idx]
+        buf[:n] = arr
         out[k] = jnp.asarray(buf)
     val = np.zeros(n_pad, dtype=np.float64)
     val[:n] = 1.0
@@ -188,15 +188,13 @@ def _atm_kernel(s: jnp.ndarray, amp: jnp.ndarray, kernel: str) -> jnp.ndarray:
 def _gp_cov_padded(
     poly_a, modes_a, xy_a, ccd_a, valid_a,
     poly_b, modes_b, xy_b, ccd_b, valid_b,
-    params, kernel: str = "exp", include_poly: bool = True,
+    params, kernel: str = "exp",
 ) -> jnp.ndarray:
     """Prior covariance ``K(a, b)`` with dummy padded slots strictly zeroed out."""
     c, l, q, amp = jnp.exp(params[0]), jnp.exp(params[1]), jnp.exp(params[2]), jnp.exp(params[3])
     rms2 = jnp.array([c * c, l * l, l * l, q * q, q * q, q * q])
     same = (ccd_a[:, None] == ccd_b[None, :]).astype(jnp.float64)
-    K = same * ((modes_a * rms2[None, :]) @ modes_b.T)
-    if include_poly:
-        K = K + poly_a @ poly_b.T
+    K = same * ((modes_a * rms2[None, :]) @ modes_b.T) + poly_a @ poly_b.T
     s = _aniso_distance(xy_a, xy_b, params[4], params[5], params[6])
     return (K + _atm_kernel(s, amp, kernel)) * (valid_a[:, None] * valid_b[None, :])
 
@@ -263,58 +261,16 @@ def _eb_nll_grad_fixed_k(
     return jax.value_and_grad(_loss)(vec)
 
 
-@partial(jax.jit, static_argnums=(9, 10))
-def _eb_nll_grad_full_k(
-    vec: jnp.ndarray,
-    p0: jnp.ndarray,
-    prior_w: jnp.ndarray,
-    poly: jnp.ndarray,
-    modes: jnp.ndarray,
-    xy: jnp.ndarray,
-    ccd: jnp.ndarray,
-    valid: jnp.ndarray,
-    y_and_fvar: tuple,
-    kernel: str,
-    include_poly: bool,
-):
-    """Full EB NLL + grad when per-CCD jump rms parameters are also optimized."""
-    y_tr, fvar_tr = y_and_fvar
-
-    def _loss(v):
-        sig_p = jnp.concatenate([
-            jnp.clip(v[:4], -12.0, 0.0),
-            jnp.clip(v[4:5], jnp.log(1.0), jnp.log(120.0)),
-            jnp.clip(v[5:7], -1.2, 1.2),
-        ])
-        c_n = jnp.exp(jnp.clip(v[7], jnp.log(0.25), jnp.log(6.0)))
-        fl = jnp.exp(jnp.clip(v[8], jnp.log(1e-4), jnp.log(0.15)))
-        diag_add = jnp.where(valid > 0.5, jnp.maximum(c_n * fvar_tr + fl * fl, 1e-12), 1.0)
-        K = _gp_cov_padded(
-            poly, modes, xy, ccd, valid, poly, modes, xy, ccd, valid,
-            sig_p, kernel=kernel, include_poly=include_poly,
-        )
-        C = K + jnp.diag(diag_add)
-        L_sc, d = _jacobi_cholesky(C)
-        y_m = y_tr * valid[:, None]
-        alpha = jax.scipy.linalg.cho_solve((L_sc, True), y_m / d[:, None]) / d[:, None]
-        quad = 0.5 * jnp.sum(y_m * alpha)
-        logdet = y_tr.shape[1] * (jnp.sum(jnp.log(jnp.diag(L_sc))) + jnp.sum(jnp.log(d)))
-        return quad + logdet + 0.5 * jnp.sum(prior_w * (v - p0) ** 2)
-
-    return jax.value_and_grad(_loss)(vec)
-
-
-@partial(jax.jit, static_argnums=(5,))
-def _build_k_fixed_padded(poly, modes, ccd, valid, init_params, include_poly: bool):
+@jax.jit
+def _build_k_fixed_padded(poly, modes, ccd, valid, init_params):
     c, l, q = jnp.exp(init_params[0]), jnp.exp(init_params[1]), jnp.exp(init_params[2])
     rms2 = jnp.array([c * c, l * l, l * l, q * q, q * q, q * q])
     same = (ccd[:, None] == ccd[None, :]).astype(jnp.float64)
     K = same * ((modes * rms2[None, :]) @ modes.T)
-    if include_poly:
-        if poly.ndim == 3:
-            K = K + jnp.mean(jnp.einsum("cni,cmi->cnm", poly, poly), axis=0)
-        else:
-            K = K + poly @ poly.T
+    if poly.ndim == 3:
+        K = K + jnp.mean(jnp.einsum("cni,cmi->cnm", poly, poly), axis=0)
+    else:
+        K = K + poly @ poly.T
     return K * (valid[:, None] * valid[None, :])
 
 
@@ -327,10 +283,6 @@ def fit_eb_gp(
     init_c_noise: float = 1.0,
     init_floor: float = 0.0022,
     kernel: str = "aniso_exp",
-    include_poly: bool = True,
-    fit_signal: bool = True,
-    fit_noise: bool = True,
-    fit_ccd_jumps: bool = False,
     prior_sigma: float = 0.9,
     maxiter: int = 25,
     eb_max_stars: int = 1024,
@@ -339,35 +291,23 @@ def fit_eb_gp(
 
     When ``eb_max_stars > 0`` and ``len(y_tr) > eb_max_stars``, uses a deterministic
     CCD-stratified subsample of size ``eb_max_stars`` (single fixed XLA bucket) to
-    estimate the 4-9 scalar hyperparameters while the final GP solve uses all stars.
+    estimate the atmospheric and noise scalar hyperparameters while the final GP solve
+    uses all stars.
     """
     k_base = kernel.replace("aniso_", "")
     aniso = kernel.startswith("aniso_")
     full0 = np.concatenate([
         init_params, [np.log(max(init_c_noise, 1e-3)), np.log(max(init_floor, 1e-5))]
     ]).astype(np.float64)
+    free_idx_np = np.array([3, 4, 5, 6, 7, 8] if aniso else [3, 4, 7, 8], dtype=np.int64)
 
-    free_idx = []
-    if fit_signal:
-        if fit_ccd_jumps:
-            free_idx += [0, 1, 2, 3, 4, 5, 6] if aniso else [0, 1, 2, 3, 4]
-        else:
-            free_idx += [3, 4, 5, 6] if aniso else [3, 4]
-    if fit_noise:
-        free_idx += [7, 8]
-    if not free_idx:
-        return init_params.copy(), float(init_c_noise), float(init_floor)
-
-    # Extract numpy views (supports either raw numpy geom or already-padded JAX dict)
+    g_np = {k: np.asarray(v) for k, v in geom_tr.items() if k != "valid"}
+    y_np = np.asarray(y_tr, dtype=np.float64)
+    fv_np = np.asarray(fvar_tr, dtype=np.float64)
     if "valid" in geom_tr:
         n_real = int(np.sum(np.asarray(geom_tr["valid"]) > 0.5))
-        g_np = {k: np.asarray(v)[:n_real] for k, v in geom_tr.items() if k != "valid"}
-        y_np = np.asarray(y_tr, dtype=np.float64)[:n_real]
-        fv_np = np.asarray(fvar_tr, dtype=np.float64)[:n_real]
-    else:
-        g_np = {k: np.asarray(v) for k, v in geom_tr.items()}
-        y_np = np.asarray(y_tr, dtype=np.float64)
-        fv_np = np.asarray(fvar_tr, dtype=np.float64)
+        g_np = {k: (v[:, :n_real] if k == "poly" and v.ndim == 3 else v[:n_real]) for k, v in g_np.items()}
+        y_np, fv_np = y_np[:n_real], fv_np[:n_real]
 
     sub = stratified_subsample_indices(g_np["ccd"], eb_max_stars)
     n_sub = len(sub)
@@ -377,11 +317,10 @@ def fit_eb_gp(
         if k == "poly" and arr.ndim == 3:
             buf = np.zeros((arr.shape[0], n_pad, arr.shape[2]), dtype=arr.dtype)
             buf[:, :n_sub, :] = arr[:, sub, :]
-            gp_pad[k] = jnp.asarray(buf)
         else:
             buf = np.zeros((n_pad,) + arr.shape[1:], dtype=arr.dtype)
             buf[:n_sub] = arr[sub]
-            gp_pad[k] = jnp.asarray(buf)
+        gp_pad[k] = jnp.asarray(buf)
     val = np.zeros(n_pad, dtype=np.float64)
     val[:n_sub] = 1.0
     gp_pad["valid"] = jnp.asarray(val)
@@ -393,38 +332,21 @@ def fit_eb_gp(
 
     p0_j = jnp.asarray(full0, dtype=jnp.float64)
     prior_w_j = jnp.array([2.5, 2.5, 4.0, 0.5, 0.6, 1.5, 1.5, 0.5, 0.5], dtype=jnp.float64) / (prior_sigma**2)
-    free_idx_np = np.array(free_idx, dtype=np.int64)
     yf = (jnp.asarray(y_pad), jnp.asarray(fv_pad))
+    K_fixed = _build_k_fixed_padded(
+        gp_pad["poly"], gp_pad["modes"], gp_pad["ccd"], gp_pad["valid"], p0_j
+    )
+    xy_j, val_j = gp_pad["xy"], gp_pad["valid"]
 
-    if not fit_ccd_jumps:
-        K_fixed = _build_k_fixed_padded(
-            gp_pad["poly"], gp_pad["modes"], gp_pad["ccd"], gp_pad["valid"], p0_j, include_poly
+    def _scipy_fn(v_free):
+        vec = full0.copy()
+        vec[free_idx_np] = v_free
+        v_out, g_full = _eb_nll_grad_fixed_k(
+            jnp.asarray(vec, dtype=jnp.float64), p0_j, prior_w_j,
+            K_fixed, xy_j, val_j, yf, k_base,
         )
-        xy_j, val_j = gp_pad["xy"], gp_pad["valid"]
-
-        def _scipy_fn(v_free):
-            vec = full0.copy()
-            vec[free_idx_np] = v_free
-            val, g_full = _eb_nll_grad_fixed_k(
-                jnp.asarray(vec, dtype=jnp.float64), p0_j, prior_w_j,
-                K_fixed, xy_j, val_j, yf, k_base,
-            )
-            vf, gf = float(val), np.asarray(g_full, dtype=np.float64)[free_idx_np]
-            return (vf, gf) if (np.isfinite(vf) and np.all(np.isfinite(gf))) else (1e12, np.zeros_like(v_free))
-    else:
-        poly_j, modes_j, xy_j, ccd_j, val_j = (
-            gp_pad["poly"], gp_pad["modes"], gp_pad["xy"], gp_pad["ccd"], gp_pad["valid"],
-        )
-
-        def _scipy_fn(v_free):
-            vec = full0.copy()
-            vec[free_idx_np] = v_free
-            val, g_full = _eb_nll_grad_full_k(
-                jnp.asarray(vec, dtype=jnp.float64), p0_j, prior_w_j,
-                poly_j, modes_j, xy_j, ccd_j, val_j, yf, k_base, include_poly,
-            )
-            vf, gf = float(val), np.asarray(g_full, dtype=np.float64)[free_idx_np]
-            return (vf, gf) if (np.isfinite(vf) and np.all(np.isfinite(gf))) else (1e12, np.zeros_like(v_free))
+        vf, gf = float(v_out), np.asarray(g_full, dtype=np.float64)[free_idx_np]
+        return (vf, gf) if (np.isfinite(vf) and np.all(np.isfinite(gf))) else (1e12, np.zeros_like(v_free))
 
     res = minimize(
         _scipy_fn, full0[free_idx_np], method="L-BFGS-B", jac=True,
@@ -444,13 +366,12 @@ def fit_eb_gp(
 # Fast 3 x (N x N) Block-Jacobi Preconditioned CG Coupled 3x3 Fisher GP Solver
 # =============================================================================
 
-@partial(jax.jit, static_argnums=(12, 13, 21, 22))
+@partial(jax.jit, static_argnums=(12, 20, 21))
 def solve_coupled_fisher_gp_padded(
     geom_tr_poly, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
     geom_te_poly, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
     p_shape, p_size,
     kernel: str,
-    include_poly: bool,
     F_tr, h_tr, offset_tr, floor_3, rob_w, c_noise_3,
     cov_idx_pad,
     compute_cov: bool = True,
@@ -476,20 +397,20 @@ def solve_coupled_fisher_gp_padded(
     K_g0_tr = _gp_cov_padded(
         p_tr_0, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
         p_tr_0, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-        p_shape, kernel=kernel, include_poly=include_poly,
+        p_shape, kernel=kernel,
     )
     if per_comp_poly:
         K_g1_tr = _gp_cov_padded(
             p_tr_1, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
             p_tr_1, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-            p_shape, kernel=kernel, include_poly=include_poly,
+            p_shape, kernel=kernel,
         )
     else:
         K_g1_tr = K_g0_tr
     K_t_tr = _gp_cov_padded(
         p_tr_2, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
         p_tr_2, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-        p_size, kernel=kernel, include_poly=include_poly,
+        p_size, kernel=kernel,
     )
 
     c_sqrt = jnp.sqrt(jnp.maximum(c_noise_3, 1e-6))
@@ -545,30 +466,27 @@ def solve_coupled_fisher_gp_padded(
         K_g0_te = _gp_cov_padded(
             p_te_0, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
             p_tr_0, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-            p_shape, kernel=kernel, include_poly=include_poly,
+            p_shape, kernel=kernel,
         )
         if per_comp_poly:
             K_g1_te = _gp_cov_padded(
                 p_te_1, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
                 p_tr_1, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-                p_shape, kernel=kernel, include_poly=include_poly,
+                p_shape, kernel=kernel,
             )
         else:
             K_g1_te = K_g0_te
         K_t_te = _gp_cov_padded(
             p_te_2, geom_te_modes, geom_te_xy, geom_te_ccd, geom_te_valid,
             p_tr_2, geom_tr_modes, geom_tr_xy, geom_tr_ccd, geom_tr_valid,
-            p_size, kernel=kernel, include_poly=include_poly,
+            p_size, kernel=kernel,
         )
         pred_mean = jnp.stack([K_g0_te @ alpha[:, 0], K_g1_te @ alpha[:, 1], K_t_te @ alpha[:, 2]], axis=1)
 
         def _diag_k(poly, modes, p):
             c, l, q, amp = jnp.exp(p[:4])
             rms2 = jnp.array([c * c, l * l, l * l, q * q, q * q, q * q])
-            d = jnp.sum((modes * modes) * rms2[None, :], axis=1) + amp * amp
-            if include_poly:
-                d = d + jnp.sum(poly * poly, axis=1)
-            return d
+            return jnp.sum((modes * modes) * rms2[None, :], axis=1) + amp * amp + jnp.sum(poly * poly, axis=1)
 
         Kg0_sub = K_g0_te[cov_idx_pad]
         Kg1_sub = K_g1_te[cov_idx_pad]
@@ -613,14 +531,13 @@ def solve_coupled_fisher_gp_padded(
 # Shared Per-Star Flux, Variance, Schur Fisher, and Unified Stage-2 GP Solver
 # =============================================================================
 
-@partial(jax.jit, static_argnums=(6,))
+@partial(jax.jit, static_argnums=(5,))
 def flux_and_smooth_var_jax(
     vignets: jnp.ndarray,
     masks: jnp.ndarray,
     s0: jnp.ndarray,
     sky_var: jnp.ndarray,
     inv_gain: jnp.ndarray,
-    c_sys: float = 0.0,
     r_ap_flux: float = 16.0,
 ):
     """Exact 2-step optimal flux, smooth/model-predicted Poisson pixel variance, and core chi2."""
@@ -634,16 +551,14 @@ def flux_and_smooth_var_jax(
         / jnp.maximum(jnp.sum(m_ap * s0 * s0, axis=(1, 2)), 1e-12),
         1.0,
     )
-    mod0 = jnp.maximum(f0[:, None, None] * s0, 0.0)
-    var0 = sky_var[:, None, None] + mod0 * inv_gain[:, None, None] + (c_sys * mod0) ** 2
+    var0 = sky_var[:, None, None] + jnp.maximum(f0[:, None, None] * s0, 0.0) * inv_gain[:, None, None]
     w = m_ap / var0
     f_hat = jnp.maximum(
         jnp.sum(w * vignets * s0, axis=(1, 2))
         / jnp.maximum(jnp.sum(w * s0 * s0, axis=(1, 2)), 1e-12),
         1.0,
     )
-    mod = jnp.maximum(f_hat[:, None, None] * s0, 0.0)
-    var = sky_var[:, None, None] + mod * inv_gain[:, None, None] + (c_sys * mod) ** 2
+    var = sky_var[:, None, None] + jnp.maximum(f_hat[:, None, None] * s0, 0.0) * inv_gain[:, None, None]
 
     core = (jnp.hypot(xx - n_nat // 2, yy - n_nat // 2) < 6.0).astype(jnp.float64)[None, :, :] * masks.astype(jnp.float64)
     r2 = ((vignets - f_hat[:, None, None] * s0) ** 2) / var
@@ -651,7 +566,7 @@ def flux_and_smooth_var_jax(
     return f_hat, var, chi2_core
 
 
-@partial(jax.jit, static_argnums=(7,))
+@jax.jit
 def schur_fisher_core3_padded(
     vignets: jnp.ndarray,
     masks: jnp.ndarray,
@@ -660,7 +575,6 @@ def schur_fisher_core3_padded(
     var: jnp.ndarray,
     offsets: jnp.ndarray,
     aperture_radius: float,
-    marginalize_centroid: bool = True,
 ):
     """Exact bucket-padded 3x3 Schur-complement Fisher ``(F3, h3)`` for ``(g1, g2, ln T)``."""
     dS_ddx, dS_ddy, dg1, dg2, dlnT = stamp_lie_derivatives(s0, offsets)
@@ -670,12 +584,7 @@ def schur_fisher_core3_padded(
     w_pix = (masks.astype(jnp.float64) * ap[None, :, :]) * (f_hat[:, None, None] ** 2) / var
     r = (vignets - f_hat[:, None, None] * s0) / jnp.maximum(f_hat[:, None, None], 1.0)
 
-    if marginalize_centroid:
-        U = jnp.stack([s0, dS_ddx, dS_ddy], axis=-1).reshape(N, H * W, 3)
-        k_nuis = 3
-    else:
-        U = s0.reshape(N, H * W, 1)
-        k_nuis = 1
+    U = jnp.stack([s0, dS_ddx, dS_ddy], axis=-1).reshape(N, H * W, 3)
     J = jnp.stack([dg1, dg2, dlnT], axis=-1).reshape(N, H * W, 3)
     wf = w_pix.reshape(N, H * W)
     rf = r.reshape(N, H * W)
@@ -684,13 +593,14 @@ def schur_fisher_core3_padded(
 
     F_JJ = jnp.einsum("npi,npj->nij", J, Jw)
     F_JU = jnp.einsum("npi,npk->nik", J, Uw)
-    F_UU = jnp.einsum("npk,npl->nkl", U, Uw) + 1e-12 * jnp.eye(k_nuis)[None, :, :]
+    F_UU = jnp.einsum("npk,npl->nkl", U, Uw) + 1e-12 * jnp.eye(3)[None, :, :]
     h_J = jnp.einsum("npi,np->ni", Jw, rf)
     h_U = jnp.einsum("npk,np->nk", Uw, rf)
 
     X = jnp.linalg.solve(F_UU, jnp.swapaxes(F_JU, -1, -2))
     u = jnp.linalg.solve(F_UU, h_U[..., None])[..., 0]
-    F_schur = 0.5 * ((F_JJ - jnp.einsum("nik,nkj->nij", F_JU, X)) + jnp.swapaxes(F_JJ - jnp.einsum("nik,nkj->nij", F_JU, X), -1, -2))
+    Fs = F_JJ - jnp.einsum("nik,nkj->nij", F_JU, X)
+    F_schur = 0.5 * (Fs + jnp.swapaxes(Fs, -1, -2))
     h_schur = h_J - jnp.einsum("nik,nk->ni", F_JU, u)
     return F_schur, h_schur
 
@@ -706,9 +616,6 @@ def solve_stage2_fisher_gp(
     mag_tr: np.ndarray,
     cov_idx: np.ndarray,
     kernel: str = "aniso_exp",
-    fit_gp_hyper: bool = True,
-    fit_gp_noise: bool = True,
-    fit_ccd_jumps: bool = False,
     shape_floor: float = 0.0022,
     size_floor: float = 0.0115,
     n_irls: int = 2,
@@ -777,41 +684,36 @@ def solve_stage2_fisher_gp(
         else:
             p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
             p_size = STAR_FIELD_SIZE_PARAMS.copy()
-        c_noise_g, floor_g = 1.0, float(shape_floor)
-        c_noise_t, floor_t = 1.0, float(size_floor)
 
-        if fit_gp_hyper or fit_gp_noise:
-            y3_nobf = theta3_mle + base_theta_tr
-            if optics_ctx is not None:
-                y3_nobf = y3_nobf - optics_ctx["static_tr"]
-            if use_brighter_fatter:
-                y3_nobf = y3_nobf - x_bf_tr[:, None] * bf_slopes_3[None, :]
-            if use_chrom:
-                y3_nobf = y3_nobf - chrom_shift_tr
-            if optics_ctx is not None:
-                geom_eb_sh = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][:2])
-                geom_eb_sz = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][2])
-            else:
-                geom_eb_sh = geom_tr_raw
-                geom_eb_sz = geom_tr_raw
-            p_shape, c_noise_g, floor_g = fit_eb_gp(
-                geom_eb_sh, y3_nobf[:, :2], fv_g_tr, p_shape,
-                init_c_noise=1.0, init_floor=shape_floor, kernel=kernel,
-                include_poly=True, fit_signal=fit_gp_hyper, fit_noise=fit_gp_noise,
-                fit_ccd_jumps=fit_ccd_jumps, eb_max_stars=eb_max_stars,
-            )
-            p_size, c_noise_t, floor_t = fit_eb_gp(
-                geom_eb_sz, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
-                init_c_noise=1.0, init_floor=size_floor, kernel=kernel,
-                include_poly=True, fit_signal=fit_gp_hyper, fit_noise=fit_gp_noise,
-                fit_ccd_jumps=fit_ccd_jumps, eb_max_stars=eb_max_stars,
-            )
+        y3_nobf = theta3_mle + base_theta_tr
+        if optics_ctx is not None:
+            y3_nobf = y3_nobf - optics_ctx["static_tr"]
+        if use_brighter_fatter:
+            y3_nobf = y3_nobf - x_bf_tr[:, None] * bf_slopes_3[None, :]
+        if use_chrom:
+            y3_nobf = y3_nobf - chrom_shift_tr
+        if optics_ctx is not None:
+            geom_eb_sh = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][:2])
+            geom_eb_sz = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][2])
+        else:
+            geom_eb_sh = geom_tr_raw
+            geom_eb_sz = geom_tr_raw
+        p_shape, c_noise_g, floor_g = fit_eb_gp(
+            geom_eb_sh, y3_nobf[:, :2], fv_g_tr, p_shape,
+            init_c_noise=1.0, init_floor=shape_floor, kernel=kernel,
+            eb_max_stars=eb_max_stars,
+        )
+        p_size, c_noise_t, floor_t = fit_eb_gp(
+            geom_eb_sz, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
+            init_c_noise=1.0, init_floor=size_floor, kernel=kernel,
+            eb_max_stars=eb_max_stars,
+        )
 
     # Pad training & target geometries into fixed XLA buckets
     n_tr_pad = next_bucket(n_tr, STAR_BUCKETS)
     n_te_pad = next_bucket(max(n_te, 1), STAR_BUCKETS)
-    geom_tr_pad = pad_geometry(geom_tr_raw, None, n_tr_pad)
-    geom_te_pad = pad_geometry(geom_te_raw, None, n_te_pad)
+    geom_tr_pad = pad_geometry(geom_tr_raw, n_tr_pad)
+    geom_te_pad = pad_geometry(geom_te_raw, n_te_pad)
     if optics_ctx is not None:
         m_opt = optics_ctx["phi_tr"].shape[2]
         p_tr_buf = np.zeros((3, n_tr_pad, m_opt), dtype=np.float64)
@@ -869,7 +771,7 @@ def solve_stage2_fisher_gp(
         pred_mean_pad, pred_cov_pad, loo_res_pad, loo_cov_pad, R_blk_pad = solve_coupled_fisher_gp_padded(
             geom_tr_pad["poly"], geom_tr_pad["modes"], geom_tr_pad["xy"], geom_tr_pad["ccd"], geom_tr_pad["valid"],
             geom_te_pad["poly"], geom_te_pad["modes"], geom_te_pad["xy"], geom_te_pad["ccd"], geom_te_pad["valid"],
-            p_shape_j, p_size_j, k_base, True,
+            p_shape_j, p_size_j, k_base,
             F_tr_j, jnp.asarray(h_tr_pad), off_tr_j, floor_3_j, jnp.asarray(rob_w_pad), c_noise_3_j,
             cov_idx_j,
             compute_cov=is_last,

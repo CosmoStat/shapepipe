@@ -43,11 +43,7 @@ from shapepipe.modules.jax_psf_package.data import (
 )
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     BF_X_FAINT,
-    build_geometry_arrays,
-    flux_and_smooth_var_jax,
     flux_linear_bf_coord,
-    safe_batch_inv,
-    schur_fisher_core3_padded,
     solve_stage2_fisher_gp,
 )
 from shapepipe.modules.jax_psf_package.optics_prior import (
@@ -59,14 +55,13 @@ from shapepipe.modules.jax_psf_package.render import (
     jax_adaptive_moments,
     model_basis_derivatives,
     render_ccd_basis_with_mats,
-    render_lanczos_batch,
-    render_single_stamp_with_mats,
     render_stage2_with_mats,
 )
 from shapepipe.modules.jax_psf_package.rung2_nonaffine import (
     Rung2NonAffineConfig,
     fit_2d_bf_stamp_stage1,
     fit_rung2_stage1,
+    prepare_stage2_inputs,
     without_leftover_sky,
 )
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
@@ -80,7 +75,6 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
-from shapepipe.utilities import threads
 
 jax.config.update("jax_enable_x64", True)
 
@@ -233,53 +227,17 @@ def jax_nonaffine_star_fields(
     exp = without_leftover_sky(exp, cfg, tr_base_s1)
     s1 = fit_rung2_stage1(exp, cfg, tr_base_s1)
     L_glob_40 = s1["L_glob_40"]
-    P0 = s1["P0"]
     s0_s1 = s1["s0_s1"]
-    sampling = s1["sampling"]
-    a = s1["lanczos_a"]
-    n_nat = s1["n_nat"]
-    n_mod = s1["n_mod"]
-    N_pad = s1["N_pad"]
+    sampling, a = s1["sampling"], s1["lanczos_a"]
+    n_nat, n_mod, N_pad = s1["n_nat"], s1["n_mod"], s1["N_pad"]
     N = exp.n_stars
 
-    f_hat, var, chi2_s1 = flux_and_smooth_var_jax(
-        s1["vig_j"], s1["msk_j"], s0_s1, s1["sky_var_j"], s1["inv_gain_j"]
-    )
-    kx_z_all = jnp.broadcast_to(s1["kx_zero"], (N_pad, n_nat, n_mod))
-    ky_z_all = jnp.broadcast_to(s1["ky_zero"], (N_pad, n_nat, n_mod))
-    s0_centered = render_ccd_basis_with_mats(L_glob_40, s1["ccd_j"], s1["psi_j"], kx_z_all, ky_z_all)
-    g1_b, g2_b, T_b = jax_adaptive_moments(s0_centered)
-    p0_nat_c = render_single_stamp_with_mats(P0, s1["kx_zero"], s1["ky_zero"])
-    g1_0, g2_0, T_0 = jax_adaptive_moments(p0_nat_c)
-    g1_ref, g2_ref, T_ref = float(g1_0[0]), float(g2_0[0]), max(float(T_0[0]), 1e-6)
-
-    base_theta_stars = np.column_stack([
-        np.asarray(g1_b)[:N] - g1_ref,
-        np.asarray(g2_b)[:N] - g2_ref,
-        np.log(np.clip(np.asarray(T_b)[:N] / T_ref, 0.25, 4.0)),
-    ])
-    sig_psf = np.sqrt(max(T_ref / 2.0, 0.6))
-    r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0)) if cfg.aperture_sigma_mult > 0 else float(cfg.aperture_radius)
-
-    F3_pad, h3_pad = schur_fisher_core3_padded(
-        s1["vig_j"], s1["msk_j"], s0_s1, f_hat, var, s1["off_j"], r_ap, True
-    )
-    F3_np, h3_np = np.asarray(F3_pad)[:N], np.asarray(h3_pad)[:N]
-    chi2_np, f_np = np.asarray(chi2_s1)[:N], np.asarray(f_hat)[:N]
-    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
-    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
-
-    good_star = (
-        tr_base_all
-        & f3_spd
-        & np.isfinite(chi2_np)
-        & (chi2_np < 15.0)
-        & (f_np > 100.0)
-        & np.all(np.isfinite(theta3_mle), axis=1)
-        & (np.abs(theta3_mle[:, 0]) < 0.10)
-        & (np.abs(theta3_mle[:, 1]) < 0.10)
-        & (np.abs(theta3_mle[:, 2]) < 0.35)
-    )
+    st2 = prepare_stage2_inputs(exp, s1, cfg, tr_base_all)
+    f_hat, var, f_np, chi2_np = st2["f_hat"], st2["var"], st2["f_np"], st2["chi2_np"]
+    g1_ref, g2_ref, T_ref = st2["g1_ref"], st2["g2_ref"], st2["T_ref"]
+    base_theta_stars = st2["base_theta"]
+    F3_np, h3_np, good_star = st2["F3_np"], st2["h3_np"], st2["good_star"]
+    geom_all, use_chrom, chrom_ctx = st2["geom_all"], st2["use_chrom"], st2["chrom_ctx"]
 
     # Evaluate Stage-1 noiseless base moments on the 19x9 grid nodes of all 40 CCDs in one batch
     u_g, v_g = sf.grid_nodes()
@@ -319,21 +277,9 @@ def jax_nonaffine_star_fields(
         np.log(np.clip(np.asarray(T_n) / T_ref, 0.25, 4.0)),
     ])
 
-    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
-    use_chrom = cfg.chromatic.mode != "none"
+    # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).
     if use_chrom:
-        ccd_mean_nat = render_lanczos_batch(
-            L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2), dtype=jnp.float64), float(sampling), int(n_nat), int(a)
-        )
-        g1_c40, g2_c40, _ = jax_adaptive_moments(ccd_mean_nat)
-        g_ccd_40 = np.column_stack([np.asarray(g1_c40), np.asarray(g2_c40)])
-        chrom_ctx = resolve_exposure_chromatic(
-            exp, np.asarray(P0), sampling, n_nat, cfg.chromatic, lanczos_a=a, g_psf_by_ccd=g_ccd_40
-        )
-        # With fewer than 20 coloured stars none is corrected (_chrom_reference_for_stars).
         chrom_shift = chrom_ctx["shift"] * (np.sum(chrom_ctx["valid"]) >= 20)
-    else:
-        chrom_ctx = None
 
     ccd_deriv3_fp_j = jax.vmap(model_basis_derivatives)(L_glob_40[:, 0])
     ccd_deriv3_fp = np.asarray(ccd_deriv3_fp_j)
@@ -391,9 +337,6 @@ def jax_nonaffine_star_fields(
             mag_tr=exp.mag[tr_idx],
             cov_idx=cov_idx_sample,
             kernel=cfg.kernel,
-            fit_gp_hyper=cfg.fit_gp_hyper,
-            fit_gp_noise=cfg.fit_gp_hyper,
-            fit_ccd_jumps=cfg.fit_ccd_jumps,
             shape_floor=cfg.shape_floor,
             size_floor=cfg.size_floor,
             n_irls=cfg.n_irls,

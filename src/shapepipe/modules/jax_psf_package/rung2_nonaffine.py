@@ -104,29 +104,23 @@ class Rung2NonAffineConfig:
     kappa_fft: float = 0.3          # seeing-adaptive Fourier OTF bandlimit weight (0 disables)
     fft_eta: float = 0.75           # dimensionless OTF bandwidth scale (eta * sigma_psf)
     fft_wmax: float = 1e4           # cap on Fourier penalty for crisp PCG conditioning
-    r_env_taper: float = 8.0        # native px radius where outer variation envelope tapers
-    r_env_sigma_mult: float = 4.0   # if >0, adaptive r_env_taper = clip(mult * sigma_psf, 5.5, 11.0)
+    r_env_sigma_mult: float = 4.0   # adaptive envelope taper radius = clip(mult * sigma_psf, 5.5, 11.0)
     star_floor_s1: float = 0.0030   # per-star scatter cap in Stage 1 (preserves radial ratio)
     n_pcg_pass1: int = 35           # Pass-1 PCG iterations (all training stars)
     n_pcg_pass2: int = 25           # Pass-2 warm-started PCG iterations (Huber-weighted)
-    refine_p0_pass2: bool = True    # refine full-stamp exposure-mean P_0 after Pass 1
     ccd_rms_shape: tuple = (0.0027, 0.0015, 0.00088)
     ccd_rms_size: tuple = (0.023, 0.0080, 0.0047)
     fp_poly_rms: float = 0.10       # focal-plane polynomial prior rms
     fp_poly_deg_s1: int = 8         # Stage-1 focal-plane polynomial degree (8 default; 4 reduced-DOF)
 
     # Stage 2: Unified Fisher-optimal cross-CCD GP + brighter-fatter + chromatic
-    use_stage2_gp: bool = True      # False evaluates pure Stage-1 non-affine base
     kernel: str = "aniso_exp"       # "exp" | "aniso_exp" | "vonkarman" | "aniso_vonkarman"
     use_shared_optics: bool = False # True replaces per-exposure poly8+CCD jumps with shared 40-CCD optics prior
     optics_prior_path: Optional[str] = None
     optics_k_dyn: int = 16
     optics_poly_deg: int = 4
     optics_ccd_res_scale: float = 0.4
-    fit_gp_hyper: bool = True       # Empirical-Bayes GP + (c_noise, floor)
-    fit_ccd_jumps: bool = False     # False anchors per-CCD residual jumps to the starting values
     eb_max_stars: int = 1024        # CCD-stratified EB subsample size (0 uses all training stars)
-    aperture_radius: float = 10.0
     aperture_sigma_mult: float = 4.5
     n_irls: int = 2
     huber_z: float = 3.5
@@ -321,11 +315,7 @@ def _calibrate_pixel_priors(P0_var: np.ndarray, sigma_psf_nat: float, cfg: Rung2
     )
     dg1_np, dg2_np, dlnT_np = np.asarray(dg1), np.asarray(dg2), np.asarray(dlnT)
 
-    r_taper = (
-        float(np.clip(cfg.r_env_sigma_mult * sigma_psf_nat, 5.5, 11.0))
-        if cfg.r_env_sigma_mult > 0.0
-        else float(cfg.r_env_taper)
-    )
+    r_taper = float(np.clip(cfg.r_env_sigma_mult * sigma_psf_nat, 5.5, 11.0))
     pow_tot = dlnT_np**2 + 0.5 * (dg1_np**2 + dg2_np**2)
     E_raw = _radial_smooth_envelope(pow_tot, cfg.sampling, 1e6, 1e-4)
 
@@ -630,36 +620,30 @@ def fit_rung2_stage1(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: np.n
         (chi2_1_np[tr_s1_idx] < 25.0) & np.isfinite(chi2_1_np[tr_s1_idx])
     )
 
-    if cfg.refine_p0_pass2:
-        val_p0_2 = np.zeros(N_pad, dtype=np.float64)
-        val_p0_2[tr_s1_idx] = rob_w_s1 * alpha_all[tr_s1_idx]
-        dP0 = solve_weighted_pixel_image_cg_with_mats(
-            vig_j - f_hat[:, None, None] * s0_1,
-            (msk_j.astype(jnp.float64) * ap20[None]) / var,
-            f_hat, kx_all, ky_all, jnp.asarray(val_p0_2),
-            cfg.lap_reg_p0 * 2.0, cfg.outer_reg_p0, sampling, 20,
-        )
-        u1_mean0 = jnp.mean(u_1[:, 0], axis=0)
-        P0 = (P0 + dP0).at[v_start:v_end, v_start:v_end].add(u1_mean0 * W_env)
-        p0_sum = float(jnp.sum(render_single_stamp_with_mats(P0, kx_zero, ky_zero)))
-        P0 = P0 / max(p0_sum, 1e-12)
-        u_1_warm = u_1.at[:, 0].add(-u1_mean0[None])
-        L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
-        s0_p0_np = np.asarray(render_single_stamp_with_mats(P0, kx_all, ky_all))[:N]
-    else:
-        u_1_warm = u_1
+    val_p0_2 = np.zeros(N_pad, dtype=np.float64)
+    val_p0_2[tr_s1_idx] = rob_w_s1 * alpha_all[tr_s1_idx]
+    dP0 = solve_weighted_pixel_image_cg_with_mats(
+        vig_j - f_hat[:, None, None] * s0_1,
+        (msk_j.astype(jnp.float64) * ap20[None]) / var,
+        f_hat, kx_all, ky_all, jnp.asarray(val_p0_2),
+        cfg.lap_reg_p0 * 2.0, cfg.outer_reg_p0, sampling, 20,
+    )
+    u1_mean0 = jnp.mean(u_1[:, 0], axis=0)
+    P0 = (P0 + dP0).at[v_start:v_end, v_start:v_end].add(u1_mean0 * W_env)
+    p0_sum = float(jnp.sum(render_single_stamp_with_mats(P0, kx_zero, ky_zero)))
+    P0 = P0 / max(p0_sum, 1e-12)
+    u_1_warm = u_1.at[:, 0].add(-u1_mean0[None])
+    L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
+    s0_p0_np = np.asarray(render_single_stamp_with_mats(P0, kx_all, ky_all))[:N]
 
-    if cfg.n_pcg_pass2 > 0:
-        res_c2, w_eff_c2, f_c2, psi_c2, off_c2, valid_c2 = _pack_ccd_tensors(
-            exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
-        )
-        dL_2, _, rel_res_2 = _solve_joint_40ccd_pcg(
-            res_c2, w_eff_c2, f_c2, psi_c2, off_c2,
-            V_sh, lam_sh_sp, V_sz, lam_sz_sp, W_env, s_sh, W_fft_sh, s_sz, W_fft_sz,
-            u_1_warm, valid_c2, n_v, sampling, a, cfg.n_pcg_pass2,
-        )
-    else:
-        dL_2, rel_res_2 = u_1_warm * W_env[None, None, :, :], rel_res_1
+    res_c2, w_eff_c2, f_c2, psi_c2, off_c2, valid_c2 = _pack_ccd_tensors(
+        exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
+    )
+    dL_2, _, rel_res_2 = _solve_joint_40ccd_pcg(
+        res_c2, w_eff_c2, f_c2, psi_c2, off_c2,
+        V_sh, lam_sh_sp, V_sz, lam_sz_sp, W_env, s_sh, W_fft_sh, s_sz, W_fft_sz,
+        u_1_warm, valid_c2, n_v, sampling, a, cfg.n_pcg_pass2,
+    )
 
     L_glob_40 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_2)
     piston_nat_2 = render_lanczos_batch(L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2)), sampling, n_nat, a)
@@ -743,6 +727,92 @@ def fit_2d_bf_stamp_stage1(
     return bf_2d_ortho, x_bar
 
 
+def prepare_stage2_inputs(
+    exp: ExposureData,
+    s1: dict,
+    cfg: Rung2NonAffineConfig,
+    tr_base_all: np.ndarray,
+) -> dict:
+    """Compute Stage-1 star flux/variance, base moments, Schur Fisher, star quality cut,
+    geometry, and chromatic context shared by exposure fitting and ``.psf`` grid export."""
+    N = exp.n_stars
+    L_glob_40 = s1["L_glob_40"]
+    P0 = s1["P0"]
+    s0_s1 = s1["s0_s1"]
+    n_nat, n_mod, N_pad = s1["n_nat"], s1["n_mod"], s1["N_pad"]
+
+    f_hat, var, chi2_s1 = flux_and_smooth_var_jax(
+        s1["vig_j"], s1["msk_j"], s0_s1, s1["sky_var_j"], s1["inv_gain_j"]
+    )
+    kx_z_all = jnp.broadcast_to(s1["kx_zero"], (N_pad, n_nat, n_mod))
+    ky_z_all = jnp.broadcast_to(s1["ky_zero"], (N_pad, n_nat, n_mod))
+    s0_centered = render_ccd_basis_with_mats(L_glob_40, s1["ccd_j"], s1["psi_j"], kx_z_all, ky_z_all)
+    g1_b, g2_b, T_b = jax_adaptive_moments(s0_centered)
+    p0_nat_c = render_single_stamp_with_mats(P0, s1["kx_zero"], s1["ky_zero"])
+    g1_0, g2_0, T_0 = jax_adaptive_moments(p0_nat_c)
+    g1_ref, g2_ref, T_ref = float(g1_0[0]), float(g2_0[0]), max(float(T_0[0]), 1e-6)
+
+    base_theta = np.column_stack([
+        np.asarray(g1_b)[:N] - g1_ref,
+        np.asarray(g2_b)[:N] - g2_ref,
+        np.log(np.clip(np.asarray(T_b)[:N] / T_ref, 0.25, 4.0)),
+    ])
+    sig_psf = np.sqrt(max(T_ref / 2.0, 0.6))
+    r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0))
+
+    F3_pad, h3_pad = schur_fisher_core3_padded(
+        s1["vig_j"], s1["msk_j"], s0_s1, f_hat, var, s1["off_j"], r_ap
+    )
+    F3_np, h3_np = np.asarray(F3_pad)[:N], np.asarray(h3_pad)[:N]
+    chi2_np, f_np = np.asarray(chi2_s1)[:N], np.asarray(f_hat)[:N]
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
+    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
+
+    good_star = (
+        tr_base_all
+        & f3_spd
+        & np.isfinite(chi2_np)
+        & (chi2_np < 15.0)
+        & (f_np > 100.0)
+        & np.all(np.isfinite(theta3_mle), axis=1)
+        & (np.abs(theta3_mle[:, 0]) < 0.10)
+        & (np.abs(theta3_mle[:, 1]) < 0.10)
+        & (np.abs(theta3_mle[:, 2]) < 0.35)
+    )
+    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
+    use_chrom = cfg.chromatic.mode != "none"
+    P0_np = np.asarray(P0)
+    if use_chrom:
+        ccd_mean_nat = render_lanczos_batch(
+            L_glob_40[:, 0],
+            jnp.zeros((N_CCDS_FULL, 2), dtype=jnp.float64),
+            float(s1["sampling"]),
+            int(n_nat),
+            int(s1["lanczos_a"]),
+        )
+        g1_c40, g2_c40, _ = jax_adaptive_moments(ccd_mean_nat)
+        g_ccd_40 = np.column_stack([np.asarray(g1_c40), np.asarray(g2_c40)])
+        chrom_ctx = resolve_exposure_chromatic(
+            exp,
+            P0_np,
+            s1["sampling"],
+            n_nat,
+            cfg.chromatic,
+            lanczos_a=s1["lanczos_a"],
+            T_psf_arcsec2=T_ref * (0.187**2),
+            g_psf_by_ccd=g_ccd_40,
+        )
+    else:
+        chrom_ctx = None
+    return dict(
+        f_hat=f_hat, var=var, f_np=f_np, chi2_np=chi2_np,
+        g1_ref=g1_ref, g2_ref=g2_ref, T_ref=T_ref, r_ap=r_ap,
+        base_theta=base_theta, F3_np=F3_np, h3_np=h3_np,
+        good_star=good_star, geom_all=geom_all,
+        use_chrom=use_chrom, chrom_ctx=chrom_ctx, P0_np=P0_np,
+    )
+
+
 def fit_rung2_nonaffine_exposure(
     exp: ExposureData,
     cfg: Optional[Rung2NonAffineConfig] = None,
@@ -759,88 +829,15 @@ def fit_rung2_nonaffine_exposure(
     exp = without_leftover_sky(exp, cfg, tr_base)
     s1 = fit_rung2_stage1(exp, cfg, tr_base)
     L_glob_40 = s1["L_glob_40"]
-    P0 = s1["P0"]
     s0_s1 = s1["s0_s1"]
-    sampling = s1["sampling"]
-    a = s1["lanczos_a"]
-    n_nat = s1["n_nat"]
-    n_mod = s1["n_mod"]
-    N_pad = s1["N_pad"]
+    n_mod, N_pad = s1["n_mod"], s1["N_pad"]
 
-    if not cfg.use_stage2_gp:
-        return dict(
-            pred_native_fp=np.asarray(s0_s1)[:N],
-            stage1_native_fp=np.asarray(s0_s1)[:N],
-            L_glob_40=np.asarray(L_glob_40),
-            P0_mod=np.asarray(P0),
-            pred_theta_cov=np.zeros((len(te_idx), 3, 3), dtype=np.float64),
-            bf_slopes_3=np.zeros(3, dtype=np.float64),
-            stage1_diag=s1["stage1_diag"],
-            seconds=round(time.time() - t0, 3),
-        )
-
-    # Stage 2: Exact Fisher-Optimal Cross-CCD Atmospheric GP + Brighter-Fatter + Chromatic
-    f_hat, var, chi2_s1 = flux_and_smooth_var_jax(
-        s1["vig_j"], s1["msk_j"], s0_s1, s1["sky_var_j"], s1["inv_gain_j"]
-    )
-
-    # Pure-JAX noiseless base_theta (dg1, dg2, dlnT) of Stage-1 base relative to P_0 (zero HSM!)
-    kx_z_all = jnp.broadcast_to(s1["kx_zero"], (N_pad, n_nat, n_mod))
-    ky_z_all = jnp.broadcast_to(s1["ky_zero"], (N_pad, n_nat, n_mod))
-    s0_centered = render_ccd_basis_with_mats(L_glob_40, s1["ccd_j"], s1["psi_j"], kx_z_all, ky_z_all)
-    g1_b, g2_b, T_b = jax_adaptive_moments(s0_centered)
-    p0_nat_c = render_single_stamp_with_mats(P0, s1["kx_zero"], s1["ky_zero"])
-    g1_0, g2_0, T_0 = jax_adaptive_moments(p0_nat_c)
-
-    base_theta_np = np.column_stack([
-        np.asarray(g1_b)[:N] - float(g1_0[0]),
-        np.asarray(g2_b)[:N] - float(g2_0[0]),
-        np.log(np.clip(np.asarray(T_b)[:N] / max(float(T_0[0]), 1e-6), 0.25, 4.0)),
-    ])
-
-    sig_psf = np.sqrt(max(float(T_0[0]) / 2.0, 0.6))
-    r_ap = float(np.clip(cfg.aperture_sigma_mult * sig_psf, 5.0, 12.0)) if cfg.aperture_sigma_mult > 0 else float(cfg.aperture_radius)
-
-    F3_pad, h3_pad = schur_fisher_core3_padded(
-        s1["vig_j"], s1["msk_j"], s0_s1, f_hat, var, s1["off_j"], r_ap, True
-    )
-    F3_np = np.asarray(F3_pad)[:N]
-    h3_np = np.asarray(h3_pad)[:N]
-    chi2_np = np.asarray(chi2_s1)[:N]
-    f_np = np.asarray(f_hat)[:N]
-
-    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
-    theta3_mle = np.einsum("nij,nj->ni", F3_inv, h3_np)
-
-    tr_ok = (
-        tr_base
-        & f3_spd
-        & np.isfinite(chi2_np)
-        & (chi2_np < 15.0)
-        & (f_np > 100.0)
-        & np.all(np.isfinite(theta3_mle), axis=1)
-        & (np.abs(theta3_mle[:, 0]) < 0.10)
-        & (np.abs(theta3_mle[:, 1]) < 0.10)
-        & (np.abs(theta3_mle[:, 2]) < 0.35)
-    )
-    tr_idx = np.flatnonzero(tr_ok)
-
-    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
+    st2 = prepare_stage2_inputs(exp, s1, cfg, tr_base)
+    tr_idx = np.flatnonzero(st2["good_star"])
+    geom_all = st2["geom_all"]
     geom_tr_raw = {k: v[tr_idx] for k, v in geom_all.items()}
+    use_chrom, chrom_ctx = st2["use_chrom"], st2["chrom_ctx"]
 
-    use_chrom = cfg.chromatic.mode != "none"
-    P0_np = np.asarray(P0)
-    if use_chrom:
-        ccd_mean_nat = render_lanczos_batch(
-            L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2), dtype=jnp.float64), float(sampling), int(n_nat), int(a)
-        )
-        g1_c40, g2_c40, _ = jax_adaptive_moments(ccd_mean_nat)
-        g_ccd_40 = np.column_stack([np.asarray(g1_c40), np.asarray(g2_c40)])
-        chrom_ctx = resolve_exposure_chromatic(
-            exp, P0_np, sampling, n_nat, cfg.chromatic, lanczos_a=a, g_psf_by_ccd=g_ccd_40
-        )
-    else:
-        chrom_ctx = None
     optics_ctx = None
     if cfg.use_shared_optics:
         optics_prior = load_optics_prior(cfg.optics_prior_path)
@@ -856,16 +853,13 @@ def fit_rung2_nonaffine_exposure(
     s2 = solve_stage2_fisher_gp(
         geom_tr_raw=geom_tr_raw,
         geom_te_raw=geom_all,
-        F3_tr=F3_np[tr_idx],
-        h3_tr=h3_np[tr_idx],
-        base_theta_tr=base_theta_np[tr_idx],
-        chi2_tr=chi2_np[tr_idx],
+        F3_tr=st2["F3_np"][tr_idx],
+        h3_tr=st2["h3_np"][tr_idx],
+        base_theta_tr=st2["base_theta"][tr_idx],
+        chi2_tr=st2["chi2_np"][tr_idx],
         mag_tr=exp.mag[tr_idx],
         cov_idx=te_idx,
         kernel=cfg.kernel,
-        fit_gp_hyper=cfg.fit_gp_hyper,
-        fit_gp_noise=cfg.fit_gp_hyper,
-        fit_ccd_jumps=cfg.fit_ccd_jumps,
         shape_floor=cfg.shape_floor,
         size_floor=cfg.size_floor,
         n_irls=cfg.n_irls,
@@ -879,6 +873,7 @@ def fit_rung2_nonaffine_exposure(
     pred_tot_3 = s2["pred_mean"]
     bf_slopes_3 = s2["bf_slopes_3"]
     rob_w_tr = s2["rob_w_tr"]
+    base_theta_np = st2["base_theta"]
 
     x_bf_all = flux_linear_bf_coord(exp.mag)
     delta_3 = pred_tot_3 - base_theta_np
@@ -897,7 +892,6 @@ def fit_rung2_nonaffine_exposure(
     )
     pred_native_fp = np.asarray(pred_native_pad)[:N]
 
-    # Optional 2D pixel brighter-fatter residual stamp (orthogonalized against base 6)
     bf_2d_ortho = np.zeros((n_mod, n_mod), dtype=np.float64)
     if cfg.use_brighter_fatter and cfg.bf_2d_stage1:
         if cfg.eval_bf_at_star_flux:
@@ -913,7 +907,7 @@ def fit_rung2_nonaffine_exposure(
                 jnp.asarray(d3_star_pad), s1["kx_all"], s1["ky_all"],
             )
         bf_2d_ortho, x_bar = fit_2d_bf_stamp_stage1(
-            exp, s1, pred_star_pad, f_hat, var, f_np, tr_idx, rob_w_tr, cfg
+            exp, s1, pred_star_pad, st2["f_hat"], st2["var"], st2["f_np"], tr_idx, rob_w_tr, cfg
         )
         bf_nat_fp = np.asarray(
             render_single_stamp_with_mats(jnp.asarray(bf_2d_ortho), s1["kx_all"], s1["ky_all"])
@@ -921,7 +915,6 @@ def fit_rung2_nonaffine_exposure(
         x_eval = x_bf_all if cfg.eval_bf_at_star_flux else np.full_like(x_bf_all, BF_X_FAINT)
         pred_native_fp = pred_native_fp + (x_eval - x_bar)[:, None, None] * bf_nat_fp
 
-    # What star_fit.rebuild_exposure_precision takes: the fitted stars and the kernel
     r_diag = np.diagonal(s2["R_blocks"], axis1=1, axis2=2)
     star_table = dict(
         CCD_NB=exp.ccd[tr_idx], X=exp.pos_ccd[tr_idx, 0], Y=exp.pos_ccd[tr_idx, 1],
@@ -936,12 +929,12 @@ def fit_rung2_nonaffine_exposure(
     )
 
     t_tot = time.time() - t0
-    diag = dict(s1["stage1_diag"], t_tot=round(t_tot, 3), r_ap=round(r_ap, 2))
+    diag = dict(s1["stage1_diag"], t_tot=round(t_tot, 3), r_ap=round(st2["r_ap"], 2))
     return dict(
         pred_native_fp=pred_native_fp,
         stage1_native_fp=np.asarray(s0_s1)[:N],
         L_glob_40=np.asarray(L_glob_40),
-        P0_mod=P0_np,
+        P0_mod=st2["P0_np"],
         ccd_deriv3_40=np.asarray(ccd_deriv3_40),
         pred_theta_cov=s2["pred_cov"],
         star_fit=(star_table, star_meta),
