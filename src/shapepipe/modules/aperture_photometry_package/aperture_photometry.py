@@ -249,7 +249,9 @@ class AperturePhotometry:
         """
         image, ivar, header = self.load_coadd(band)
         if r_light is not None and band in tile.LONE_BANDS:
-            tile.mask_lone_light(ivar, tile.smooth_light(image, ivar), r_light)
+            tile.mask_lone_light(
+                ivar, tile.smooth_light(image, ivar), r_light, img=image
+            )
         stars = is_star(cat)
         try:
             psf, x, y, _ = tile.nearest_star_psfs(image, ivar, *tile.pixel_xy(

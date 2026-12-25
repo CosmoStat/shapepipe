@@ -808,7 +808,9 @@ class TractorPhotometry:
             r_light = tile.smooth_light(img_stack[r], ivar_stack[r])
             for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
                 if bn in tile.LONE_BANDS:
-                    tile.mask_lone_light(ivb, tile.smooth_light(ib, ivb), r_light)
+                    tile.mask_lone_light(
+                        ivb, tile.smooth_light(ib, ivb), r_light, img=ib
+                    )
 
         x_pix, y_pix = grid["x"], grid["y"]
         del grid["clear"]

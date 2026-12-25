@@ -674,10 +674,19 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor, raw_ivar=None):
         jnp.where(sig_floor > 0.0, sig_floor, 0.7 / 0.1857),
         ivar_raw=noise_ivar_flat,
     )
-    # GAaP sums every pixel that holds light, masked or not, so the fitted sky
-    # (zero unless `sky`) comes off those; blank pixels stay zero.
+    # GAaP sums the sky-subtracted stamp, using the fitted scene model on
+    # masked (ivar <= 0) pixels so saturated cores and masked trails never
+    # leak into the aperture.
+    scene_model = (flux[:, None] * templates[0] + others).reshape(
+        n_bands, stamp_s, stamp_s
+    )
+    gaap_data = jnp.where(
+        scene.ivar > 0.0,
+        scene.data - state.flux[:, -1, None, None],
+        scene_model,
+    )
     gaap, gaap_var = _gaap_one(
-        scene.data - state.flux[:, -1, None, None] * (scene.data != 0.0),
+        gaap_data,
         noise_ivar, psf_k, scene.x0[0], scene.y0[0], scene.sig_w, kx, ky,
         stamp_s, fft_n,
     )

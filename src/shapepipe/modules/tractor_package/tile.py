@@ -333,6 +333,8 @@ def load_band_image(
         iv[~np.isfinite(iv) | (iv < 0.0)] = 0.0
 
     good = np.isfinite(img) & (img != 0.0)
+    if iv is not None:
+        good &= iv > 0.0
     img = np.where(good, img, 0.0).astype(np.float32)
     if iv is not None:
         iv = np.where(good, iv, 0.0).astype(np.float32)
@@ -654,8 +656,14 @@ def smooth_light(img: np.ndarray, ivar: np.ndarray) -> np.ndarray:
     return light / max(scatter, 1e-30)
 
 
-def mask_lone_light(ivar: np.ndarray, light: np.ndarray, r_light: np.ndarray):
-    """Give a band zero weight, in place, on patches of light that r lacks.
+def mask_lone_light(
+    ivar: np.ndarray,
+    light: np.ndarray,
+    r_light: np.ndarray,
+    img: np.ndarray | None = None,
+):
+    """Give a band zero weight (and zero image, when passed), in place, on
+    patches of light that r lacks.
 
     Satellite trails, ghosts and the halos of bright stars differ from one
     survey's coadd to the next. A patch is at least ``LONE_AREA`` connected
@@ -669,7 +677,10 @@ def mask_lone_light(ivar: np.ndarray, light: np.ndarray, r_light: np.ndarray):
     patch = (area >= LONE_AREA)[pieces]
     patch |= binary_closing(patch, iterations=3)
     rows, cols = (LONE_CELL * side for side in patch.shape)
-    ivar[:rows, :cols][patch.repeat(LONE_CELL, 0).repeat(LONE_CELL, 1)] = 0.0
+    mask = patch.repeat(LONE_CELL, 0).repeat(LONE_CELL, 1)
+    ivar[:rows, :cols][mask] = 0.0
+    if img is not None:
+        img[:rows, :cols][mask] = 0.0
 
 
 def select_stars(

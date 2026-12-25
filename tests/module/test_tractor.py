@@ -1897,3 +1897,75 @@ def test_local_star_size_in_fit_tile_arrays_ignores_flagged_detections():
     # Without flags == 0, local_star_size drops to 0.7 * fr_star so star 0 gets
     # model_err = 0.08 and its total flux drops ~7% below true under the 3%-wide PSF.
     assert abs(raw["flux"][0, 0] / flux - 1.0) < 0.04
+
+
+def test_load_band_image_excludes_zero_ivar_hsc_nodata(tmp_path):
+    """Partial HSC coadds whose MP_NO_DATA pixels carry non-zero interpolated
+    values do not corrupt calibrate_band noise_corr or ivar_scale."""
+    from astropy.io import fits
+
+    rng = np.random.default_rng(123)
+    ny, nx = 500, 500
+    img = rng.normal(0.0, 1.0, (ny, nx)).astype(np.float32)
+    mask = np.zeros((ny, nx), dtype=np.int32)
+    var = np.ones((ny, nx), dtype=np.float32)
+    # 70% uncovered with correlated non-zero interpolated values (as in WISHES/WHIGS).
+    uncov = np.zeros((ny, nx), dtype=bool)
+    uncov[:, 150:] = True
+    mask[uncov] = 1 << 8
+    blob = np.repeat(np.repeat(rng.normal(0.0, 2.0, (ny // 10, nx // 10)), 10, 0), 10, 1)
+    img[uncov] = (blob[uncov] + 0.5).astype(np.float32)
+
+    hdr_m = fits.Header()
+    hdr_m["MP_NO_DATA"] = 8
+    hdul = fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.ImageHDU(img, name="IMAGE"),
+        fits.ImageHDU(mask, header=hdr_m, name="MASK"),
+        fits.ImageHDU(var, name="VARIANCE"),
+    ])
+    hdul.writeto(tmp_path / "WISHES.257.286.z.fits")
+
+    loaded_img, loaded_iv, _, good = tile.load_band_image("257.286", "z", [tmp_path])
+    assert not np.any(good[uncov])
+    assert np.all(loaded_img[uncov] == 0.0)
+    _, _, info = tile.calibrate_band(loaded_img, loaded_iv, good, cell=50, inplace=False)
+    assert 0.85 < info["noise_corr"] < 1.15
+    assert 0.75 < info["ivar_scale"] < 1.25
+
+
+def test_mask_lone_light_zeroes_img_and_gaap_ignores_zero_ivar_pixels():
+    """mask_lone_light zeroes masked image pixels when passed, and _gaap_one
+    does not sum raw counts from ivar == 0 pixels."""
+    rng = np.random.default_rng(31)
+    g = rng.normal(0.0, 1.0, (1000, 1000)).astype(np.float32)
+    r = rng.normal(0.0, 1.0, (1000, 1000)).astype(np.float32)
+    g[610:630, 120:890] += 5.0
+    ivar = np.ones_like(g)
+    tile.mask_lone_light(
+        ivar, tile.smooth_light(g, ivar), tile.smooth_light(r, np.ones_like(r)), img=g
+    )
+    assert (ivar[610:630, 130:880] == 0.0).mean() > 0.99
+    assert np.all(g[ivar == 0.0] == 0.0)
+
+    # A bright spike on ivar == 0 pixels beside a galaxy must not alter FLUX_GAAP.
+    height, width = 96, 96
+    psfs = np.stack([_gaussian_psf(21, 1.8)])
+    psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(32))
+    theta = np.array([[0.0, 0.0, np.log(2.0), 1.2, 0.05, -0.05]], dtype=np.float32)
+    stamp = _render_scene(theta, np.array([[500.0]], dtype=np.float32), [16.0], [16.0], psf_k, 32)
+    clean = np.zeros((1, height, width), dtype=np.float32)
+    clean[:, 32:64, 32:64] = stamp
+    iv = np.ones_like(clean)
+    iv[:, 46:50, 50:54] = 0.0
+    spiked = clean.copy()
+    spiked[:, 46:50, 50:54] = 10000.0
+
+    def run(arr):
+        return fit_tile_arrays(
+            arr, iv, psfs[None], np.zeros(1, dtype=np.int64),
+            np.array([48.0]), np.array([48.0]), np.array([21.0]), np.array([2.5]),
+            fr_star=1.8, noise_corr=np.ones(1, dtype=np.float32), backend="cpu",
+        )[0]["gaap"][0, 0]
+
+    assert run(spiked) == pytest.approx(run(clean), rel=1e-4)
