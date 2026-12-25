@@ -837,25 +837,38 @@ def row_on_stamp(row, epochs, names, shape):
     return masks, origins
 
 
-def row_takes_z(row, r_names, z_epoch, z_bmask, z_sigma, z_psf_wrong):
+def row_takes_z(
+    row, r_names, z_epoch, z_bmask, z_sigma, z_psf_wrong,
+    z_psf_offset=(0.0, 0.0),
+):
     """Whether a detected row is fitted jointly with the HSC z stamp.
 
     A row takes z when it has at least one r epoch, the z stamp shows its
     unsheared centre (not hidden by z defects), and the z coadd PSF is right
-    there.
+    there. ``z_epoch`` is in the metacalibrated stamp's frame, shifted by
+    ``-z_psf_offset`` relative to the input stamp where ``z_bmask`` and
+    ``z_psf_wrong`` live, so both checks add ``z_psf_offset`` back.
     """
+    z_raw = Epoch(
+        z_epoch.jmat,
+        (
+            z_epoch.cen[0] + float(z_psf_offset[0]),
+            z_epoch.cen[1] + float(z_psf_offset[1]),
+        ),
+    )
     return (
         not row["epochs"].isdisjoint(r_names)
-        and visible(row, z_epoch, z_bmask, z_sigma)
+        and visible(row, z_raw, z_bmask, z_sigma)
         and not psf_wrong_at(
             z_psf_wrong,
-            *z_epoch.pixel(*row["unshear"] @ (row["u"], row["v"])),
+            *z_raw.pixel(*row["unshear"] @ (row["u"], row["v"])),
         )
     )
 
 
 def prepare_row_for_stamp(
     row, epochs, r_names, shape, z_bmask=None, z_sigma=None, z_psf_wrong=None,
+    z_psf_offset=None,
 ):
     """Decide whether ``row`` takes z and build its neighbour masks and origins.
 
@@ -875,7 +888,8 @@ def prepare_row_for_stamp(
     """
     has_z = z_bmask is not None
     joint = has_z and row_takes_z(
-        row, r_names, epochs[-1], z_bmask, z_sigma, z_psf_wrong
+        row, r_names, epochs[-1], z_bmask, z_sigma, z_psf_wrong,
+        z_psf_offset=(0.0, 0.0) if z_psf_offset is None else z_psf_offset,
     )
     row_use = dict(row, epochs=row["epochs"] | {"z"}) if joint else row
     n = len(epochs) - (has_z and not joint)

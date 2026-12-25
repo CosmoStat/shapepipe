@@ -1470,10 +1470,12 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, z_obs=None):
     z_bmask = defect_masks([z_obs])[0] if z_obs is not None else None
     z_sigma = sigma[-1] if z_obs is not None else None
     z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
+    z_psf_offset = arrays["psf_offset"][-1] if z_obs is not None else None
     per_type = [[] for _ in METACAL_TYPES]
     for row in rows:
         joint, n, masks, origins = prepare_row_for_stamp(
-            row, epochs, names, shape, z_bmask, z_sigma, z_psf_wrong
+            row, epochs, names, shape, z_bmask, z_sigma, z_psf_wrong,
+            z_psf_offset=z_psf_offset,
         )
         vs, us = np.stack([
             _sky_grid_nb(*shape, *origin, *jac.ravel())

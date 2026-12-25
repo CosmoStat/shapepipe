@@ -492,3 +492,48 @@ def test_a_rejected_visit_at_the_centre_leaves_the_whole_object_in_r():
     assert sp_ngmix.z_with_footprints(z, stamp, 1) is not None
     z["psf_wrong"][25, 26] = True
     assert sp_ngmix.z_with_footprints(z, stamp, 1) is None
+
+
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_row_takes_z_accounts_for_z_psf_offset(backend):
+    """z_bmask and z_psf_wrong live on the input z stamp, offset by +psf_offset
+    from the metacalibrated stamp origin used by row_on_stamp."""
+    if backend == "jax":
+        pytest.importorskip("jax")
+    # Galaxy at (0, 0) with z_phase = (-0.45, -0.45):
+    # raw input-stamp centre is at (24.55, 24.55), metacalibrated origin is (25, 25).
+    # Pixel (26, 26) is 2.05 px (> 1.5 px) from the raw centre, so the z PSF is
+    # valid there, whereas the unshifted metacal origin (25, 25) is only 1.41 px
+    # away and would falsely reject z.
+    centre_gal = [(0.0, 0.0, 4000.0, 6000.0, 0.4, 0.1, -0.05)]
+    stamp, z = _scene(centre_gal, z_phase=(-0.45, -0.45))
+    z["psf_wrong"][26, 26] = True
+    stamp.z = z
+    for t, rows in _rows(stamp, backend).items():
+        assert len(rows) == 1 and rows[0]["hsc_z"] == 1, t
+
+    # Conversely, a defect at (23, 24) is 1.65 px from (24.55, 24.55), while at
+    # (23, 25) for a galaxy at raw (24.15, 24.55) it is 1.24 px <= 1.5 px.
+    from shapepipe.modules.ngmix_package import per_image_detection as pid
+
+    z_epoch = pid.Epoch(np.eye(2) * 0.187, (25.0, 25.0))
+    row = {"u": 0.0, "v": 0.0, "unshear": np.eye(2), "epochs": {"0-1"}}
+    bmask = np.zeros((N, N), dtype=np.int32)
+    psf_wrong = np.zeros((N, N), dtype=bool)
+    psf_wrong[23, 25] = True  # 1.55 px from (24.55, 25), 2.0 px from (25, 25)
+    # With z_psf_offset = (-0.6, 0.0), raw centre is (24.4, 25.0): dist 1.4 <= 1.5 -> False.
+    assert not pid.row_takes_z(
+        row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(-0.6, 0.0)
+    )
+    # Same offset applied to visible(): MISSING pixel at (14, 25) is
+    # 11.45 * 0.187 = 2.14" (> MISSING_LIGHT_REACH=2.1") from raw (25.45, 25.0),
+    # vs 11.0 * 0.187 = 2.06" (< 2.1") from unshifted (25.0, 25.0).
+    bmask[14, 25] = pid.MISSING
+    psf_wrong[:] = False
+    assert pid.row_takes_z(
+        row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(0.45, 0.0)
+    )
+    assert not pid.row_takes_z(
+        row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(0.0, 0.0)
+    )

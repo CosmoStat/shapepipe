@@ -4213,10 +4213,12 @@ class JaxBackend(StockBackend):
             z_bmask = pid.defect_masks([z_obs])[0] if z_obs is not None else None
             z_sigma = sigma[-1] if z_obs is not None else None
             z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
+            z_psf_offset = o["psf_offset"][-1] if z_obs is not None else None
             for row in job.rows:
                 joint, n_use, masks, origins = pid.prepare_row_for_stamp(
                     row, epochs, r_names, (n, n),
                     z_bmask, z_sigma, z_psf_wrong,
+                    z_psf_offset=z_psf_offset,
                 )
                 rows.append(row_arrays(
                     m["images"][row["type"], :n_use], wts[:n_use] * ~masks,
