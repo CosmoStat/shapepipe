@@ -548,7 +548,7 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
             fh.close()
     assert list((stage_dir / "psfex_interp_runner/output").glob("validation_psf-*.fits")) == []
 
-    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_PSF", "fitted")
     monkeypatch.setenv("SP_PSFEX_REG_PRIOR", "stack5")
     manifest, ok = completeness.build_manifest("exp_psf", exp_dir, exp_id)
     assert ok
@@ -582,7 +582,7 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
     assert set(headers) == {f"{exp_id}-5", f"{exp_id}-22"}
     gate = allocation.psf_gate(
         headers,
-        Path("workflow/config/cfis/config_tile_PiViVi_psfex.ini"),
+        Path("workflow/config/cfis/config_tile_PiViVi_fitted.ini"),
     )
     assert gate["declined"] == {
         f"{exp_id}-5": "not_enough_stars",

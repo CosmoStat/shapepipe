@@ -28,7 +28,7 @@ def photometry(tmp_path):
 def plan(tmp_path, resolve_dag, monkeypatch):
     """Resolve a campaign with the given keys: its jobs' exports by rule, one job
     of each rule, and what the run logs."""
-    def _plan(mode="data", psf="psfex", drop=(), **config):
+    def _plan(mode="data", psf="fitted", drop=(), **config):
         campaign = Campaign(tmp_path / f"campaign{len(list(tmp_path.iterdir()))}", mode, psf)
         for key in drop:
             campaign.config.pop(key, None)
@@ -130,7 +130,7 @@ def test_named_star_colours_ignored_warn_when_colour_term_dropped(
     """Naming gaia_colour_cat on a simulation whose colour term is dropped logs a
     warning saying the file is ignored and star residuals carry no colour
     correction."""
-    campaign = Campaign(tmp_path / "campaign", "image_sims", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "image_sims", "fitted")
     campaign.config["gaia_colour_cat"] = colours
     campaign.write_config()
     warnings = []
@@ -144,7 +144,7 @@ def test_named_star_colours_ignored_warn_when_colour_term_dropped(
 @pytest.mark.parametrize("mode", ["data", "image_sims"])
 def test_a_fitted_psf_makes_the_detection_filters(plan, mode):
     exports, _, _ = plan(mode)
-    assert exports["tile_detect"]["SP_PSF"] == "psfex"
+    assert exports["tile_detect"]["SP_PSF"] == "fitted"
 
 
 def test_the_simulations_known_psf_is_detected_through_the_round_filter(plan):
@@ -206,5 +206,10 @@ def test_missing_photometry_or_photoz_paths_stop_at_parse(
 
 def test_image_sims_with_a_fitted_psf_say_which_images_it_suits(plan):
     """SKiLLS images have one PSF per CCD, which the focal-plane model cannot follow."""
-    _, _, log = plan("image_sims", "psfex")
+    _, _, log = plan("image_sims", "fitted")
     assert "SKiLLS" in log
+
+
+def test_old_psf_model_name_is_refused_with_rename_hint(plan):
+    with pytest.raises(WorkflowError, match="renamed to 'fitted'"):
+        plan("data", "psfex")

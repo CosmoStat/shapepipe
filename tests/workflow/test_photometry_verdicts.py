@@ -62,7 +62,7 @@ def test_photometry_reports_its_verdict(
         tmp_path, resolve_dag, photoz, n_stars, written, status):
     """A tile without photo-z it should have, or whose module died, fails; one
     without a PSF star, which has no photometry, warns and is published."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     tractor, frostz = _phot_fixtures(tmp_path)
     campaign.config.update(
         tractor=tractor, gaia_colour_cat="none", frostz=frostz if photoz else {"bundle": ""})

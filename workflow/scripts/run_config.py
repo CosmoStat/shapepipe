@@ -120,7 +120,7 @@ def derive(config):
         if fitted_psf_prior(config)[0] in COLOUR_PSF_PRIORS:
             if not config.get("gaia_colour_cat"):
                 config["gaia_colour_cat"] = f"{aux}/{GAIA_DR3}"
-            if config.get("psf_model") == "psfex":
+            if config.get("psf_model") == "fitted":
                 fill(tractor, "dust_map", f"{aux}/{DUST_MAP}")
     return config
 

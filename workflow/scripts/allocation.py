@@ -80,7 +80,7 @@ import tile_universe  # noqa: E402
 
 def fits_psf(cfg):
     """Whether the run fits its PSF to stars, rather than reading a simulation's."""
-    return cfg["psf_model"] == "psfex"
+    return cfg["psf_model"] == "fitted"
 
 
 def uses_jax_server(cfg):
@@ -272,7 +272,7 @@ def publish(local, dest, status, with_exp=False):
         headers = psf_headers(products)
         if headers:
             (dest / "psf_headers.json").write_text(json.dumps(headers, indent=1) + "\n")
-            ini = REPO / "workflow" / "config" / "cfis" / "config_tile_PiViVi_psfex.ini"
+            ini = REPO / "workflow" / "config" / "cfis" / "config_tile_PiViVi_fitted.ini"
             (dest / "psf_gate.json").write_text(
                 json.dumps(psf_gate(headers, ini), indent=1) + "\n")
     (dest / "logs").mkdir(parents=True, exist_ok=True)

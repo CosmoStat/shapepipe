@@ -68,7 +68,7 @@ shards:
 # What differs between real and simulated images. Detection, metacalibration and the
 # fitting engine are the same, but for the detection filter, which is made from the fitted
 # PSF, or round where psf_model is fake (config_tile_Sx.ini).
-# - psf_model: `psfex`, fitted to the exposures' stars; `fake`, read from psf_dict.
+# - psf_model: `fitted`, fitted to the exposures' stars; `fake`, read from psf_dict.
 # - exposure_masking: `weightmask` masks saturation, bleed trails, cosmic rays and satellite
 #   trails and scales the inverse-variance maps by which ngmix then weights pixels
 #   (astroai/weightmask);
@@ -89,7 +89,7 @@ input_types:
     tractor:
       bands: u,g,r,i,z/z2
     # @sc [decision:star_selection_psf.psf_modelling_software]
-    psf_model: psfex
+    psf_model: fitted
     # @sc [decision:masking.pixel_mask_source]
     exposure_masking: weightmask
   image_sims:
@@ -171,7 +171,7 @@ ngmix_backend: numba
 # tile's detection filters keep the fit to every star.
 psf_galaxies_held_out:
 
-# The PSF stars, where psf_model is psfex: adaptive-moment size within 12% of the
+# The PSF stars, where psf_model is fitted: adaptive-moment size within 12% of the
 # bright-star locus, 18 < r < 22.5 (config/<input>/star_selection_gaia_single.setools).
 # The PSF is fitted only to those that Gaia DR4 shows to be single stars (they move,
 # nothing lies within 4 arcsec, no binary, no galaxy candidate). The others stay in the
@@ -185,7 +185,7 @@ psf_galaxies_held_out:
 # @sc [decision:star_selection_psf.star_selection_box,decision:star_selection_psf.psf_train_validation_split]
 gaia_binary_cat:
 
-# PSF model of each exposure, where psf_model is psfex. One fit to the pixels of all
+# PSF model of each exposure, where psf_model is fitted. One fit to the pixels of all
 # 40 CCDs' stars together, without PSFEx, by JAX on a GPU where the job has one, or the CPU.
 # Assumes a smooth focal-plane PSF with MegaCam's 180-degree top-CCD rotation:
 # - stack5, the default: pixel PSF plus a colour term, the response of the

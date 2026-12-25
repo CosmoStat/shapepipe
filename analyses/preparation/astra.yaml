@@ -27,7 +27,7 @@ outputs:
     - categorical_registration
     - readout_pickup
     recipe:
-      command: shapepipe_run -c ../../workflow/config/cfis/config_tile_PiViVi_psfex.ini --out
+      command: shapepipe_run -c ../../workflow/config/cfis/config_tile_PiViVi_fitted.ini --out
         {output}
 decisions:
   astrometric_solution_source:
@@ -101,7 +101,7 @@ decisions:
       tile stamps and exposure-side PSF validation, in world coordinates for tile-side PSF
       interpolation. Windowed,
       isophotal and model centroids differ systematically for blends and asymmetric galaxies,
-      and the centroid feeds the position seed and the centroid prior. Values: config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
+      and the centroid feeds the position seed and the centroid prior. Values: config_tile_PiViVi_fitted.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_WORLD,YWIN_WORLD; config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.POSITION_PARAMS
       = XWIN_IMAGE,YWIN_IMAGE.
     options:

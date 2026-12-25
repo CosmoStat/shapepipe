@@ -399,7 +399,7 @@ def test_galaxies_held_out_switch(monkeypatch):
     from pathlib import Path
     from shapepipe.pipeline.config import CustomParser
 
-    ini = Path(__file__).resolve().parents[2] / "workflow/config/cfis/config_tile_PiViVi_psfex.ini"
+    ini = Path(__file__).resolve().parents[2] / "workflow/config/cfis/config_tile_PiViVi_fitted.ini"
     monkeypatch.delenv("SP_PSF_GALAXIES_HELD_OUT", raising=False)
     parser = CustomParser()
     parser.read(ini)

@@ -112,7 +112,7 @@ CPU for download-bound survey shards).
 Set `input_type: image_sims` (`workflow/examples/image_sims.yaml`). Differences from data:
 
 - Nothing is fetched; provide `inputs.tiles`, `inputs.exposures`, and `psf_dict` (`psf_model: fake`,
-  using a round detection filter) or `psf_model: psfex` with simulated star tables (`.npz` with
+  using a round detection filter) or `psf_model: fitted` with simulated star tables (`.npz` with
   `ra`, `dec`, plus `phot_g_mean_mag` for `gaia_star_cat` and `bp_rp` for `gaia_colour_cat`).
 - Weights/flags default to `exposure_masking: survey` (set `weightmask` if exposures carry a sky level).
 - Photometry (`tractor`), photo-z (`frostz`), and joint r+z (`hsc_z_dir`) run only when configured.

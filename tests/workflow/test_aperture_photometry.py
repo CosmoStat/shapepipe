@@ -5,7 +5,7 @@ from tests.workflow.harness import Campaign
 
 
 def test_it_reads_the_catalogue_and_its_columns_are_merged(tmp_path, resolve_dag):
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     with resolve_dag(campaign) as dag:
         assert "tile_aperture" not in dag.declared_rule_names
     for band_dir in (tmp_path / "bands", tmp_path / "hsc"):

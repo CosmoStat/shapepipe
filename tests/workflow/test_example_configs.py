@@ -17,7 +17,7 @@ def _plan(campaign, resolve_dag):
 
 
 @pytest.mark.parametrize("example, input_type, psf_model", [
-    (None, "data", "psfex"),
+    (None, "data", "fitted"),
     ("image_sims", "image_sims", "fake"),
 ])
 def test_default_detects_and_fits_the_same_on_data_and_sims(
@@ -38,7 +38,7 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
     """What README.md ("Image simulations") and config.yaml state: of the
     options tile_ngmix is given by default, the weight source alone differs."""
     options = {}
-    for input_type, psf_model in (("data", "psfex"), ("image_sims", "fake")):
+    for input_type, psf_model in (("data", "fitted"), ("image_sims", "fake")):
         campaign = Campaign(tmp_path / input_type, input_type, psf_model)
         _, ngmix, _ = _plan(campaign, resolve_dag)
         options[input_type] = dict(re.findall(
@@ -52,7 +52,7 @@ def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
 
 def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag):
     """Photometry, photo-z, shapes in r and z, and photometry on each image."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     del campaign.config["tractor"], campaign.config["gaia_binary_cat"]
     campaign.apply_example("self_contained")
     # What `sp stream` writes into the config of a shard.

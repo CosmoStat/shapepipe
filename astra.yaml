@@ -215,9 +215,9 @@ decisions:
       or the reserve-star gate (star_selection_psf.psf_reserve_gate) produces no exposure-side
       psfex_interp VALIDATION output. Both warn; psfex_reg's one product stays mandatory, so
       an exposure with no usable CCD fails. Science-path PSF rejection bypasses
-      this table: psfex_interp drops that epoch per object inside the tile run. Values: COMPLETENESS[exp_psf.psfex.psfex_interp_runner.warn]
-      = True; COMPLETENESS[exp_psf.psfex.setools_runner.warn] = True; COMPLETENESS[exp_psf.psfex.psfex_runner.warn]
-      = True; COMPLETENESS[exp_psf.psfex.psfex_reg_runner.expect] = 1.
+      this table: psfex_interp drops that epoch per object inside the tile run. Values: COMPLETENESS[exp_psf.fitted.psfex_interp_runner.warn]
+      = True; COMPLETENESS[exp_psf.fitted.setools_runner.warn] = True; COMPLETENESS[exp_psf.fitted.psfex_runner.warn]
+      = True; COMPLETENESS[exp_psf.fitted.psfex_reg_runner.expect] = 1.
     options:
       exact_counts:
         label: Nominal count per runner; per-CCD PSF-chain shortfalls warn

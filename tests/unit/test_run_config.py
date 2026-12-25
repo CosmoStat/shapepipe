@@ -27,7 +27,7 @@ _spec.loader.exec_module(run_config)
 
 BASE = {
     "input_type": "data", "run": None, "tile_list": None, "machine": None,
-    "psf_model": "psfex", "psf_dict": None, "exposure_masking": "survey",
+    "psf_model": "fitted", "psf_dict": None, "exposure_masking": "survey",
     "inputs": {"tiles": None, "exposures": None},
     "outputs": {"run_dir": "/scratch/$run", "products_dir": "$base_dir/out/$run"},
     "input_types": {

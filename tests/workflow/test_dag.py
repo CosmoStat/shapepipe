@@ -146,7 +146,7 @@ def test_a_key_that_is_gone_fails_during_parse(campaign, resolve_dag):
 
 def test_excluded_dateline_tile_is_refused_during_parse(tmp_path, resolve_dag):
     """A data batch cannot plan a tile excluded from the catalogue."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     with campaign.tile_list.open("a") as f:
         f.write("579.253\n")
     with pytest.raises(ValueError, match="579.253"):
@@ -160,14 +160,14 @@ def test_plain_variables_of_the_launch_shell_change_nothing(
     the campaign launched from a clean one."""
     commands = []
     for env in ({}, STALE):
-        with resolve_dag(Campaign(tmp_path / f"campaign{len(env)}", "data", "psfex"),
+        with resolve_dag(Campaign(tmp_path / f"campaign{len(env)}", "data", "fitted"),
                          launch_env=env) as dag:
             commands.append(dag.commands())
     assert commands[0] == commands[1]
 
 
 def test_a_run_that_keeps_its_work_deletes_nothing(tmp_path, resolve_dag):
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     campaign.config["clean"] = False
     campaign.write_config()
     with resolve_dag(campaign) as dag:
@@ -177,7 +177,7 @@ def test_a_run_that_keeps_its_work_deletes_nothing(tmp_path, resolve_dag):
 def test_before_the_exposures_are_known_only_the_images_are_planned(
         tmp_path, resolve_dag):
     """`prepare_all_tiles` runs before any exposure list exists."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     shutil.rmtree(campaign.run_dir)
     with resolve_dag(campaign, target="prepare_all_tiles") as dag:
         assert dag.rule_names == {
@@ -198,7 +198,7 @@ def test_variables_that_would_enter_the_container_are_refused(
         tmp_path, resolve_dag, prefix, name):
     """A PREFIX_SP_* variable passes --cleanenv into every job and shows in no
     planned command, so the run stops and names it."""
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     campaign.write_config()
     with pytest.raises(WorkflowError, match=f"{prefix}{name}.*apptainer_args"):
         with resolve_dag(campaign, launch_env={prefix + name: STALE[name]}):
@@ -206,7 +206,7 @@ def test_variables_that_would_enter_the_container_are_refused(
 
 
 def test_the_gpu_servers_addresses_enter_the_container(tmp_path, resolve_dag):
-    campaign = Campaign(tmp_path / "campaign", "data", "psfex")
+    campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     campaign.write_config()
     servers = {f"APPTAINERENV_{name}": "server.sock" for name in (
         "SP_JAX_SERVER", "SP_NGMIX_SERVER")}
@@ -219,7 +219,7 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     to the merged catalogue's list, with per-image detection too, on both
     numba and jax."""
     for backend in ("numba", "jax"):
-        campaign = Campaign(tmp_path / f"rz-{backend}", "data", "psfex")
+        campaign = Campaign(tmp_path / f"rz-{backend}", "data", "fitted")
         campaign.config.update(hsc_z_dir="/hsc/z", ngmix_backend=backend)
         campaign.write_config()
         with resolve_dag(campaign) as dag:
@@ -242,7 +242,7 @@ def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     dust.touch()
     bundle = tmp_path / "frostz.npz"
     bundle.touch()
-    campaign = Campaign(tmp_path / "threads", "data", "psfex")
+    campaign = Campaign(tmp_path / "threads", "data", "fitted")
     campaign.config.update(
         tractor={"band_dirs": [str(bands)], "bands": "r,i", "dust_map": str(dust)},
         frostz={"bundle": str(bundle)},

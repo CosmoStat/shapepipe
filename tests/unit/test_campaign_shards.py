@@ -160,7 +160,7 @@ def test_side_by_side_shards_start_servers_on_sockets_of_their_own(tmp_path):
 
 
 @pytest.mark.parametrize("psf_model, bands, starts", [
-    ("fake", None, False), ("psfex", None, True), ("fake", "u,r", True)])
+    ("fake", None, False), ("fitted", None, True), ("fake", "u,r", True)])
 def test_a_jax_server_starts_only_for_the_stages_that_call_it(psf_model, bands, starts):
     """The pixel PSF fit and Tractor go to the server."""
     cfg = {"psf_model": psf_model, "tractor": {"bands": bands}}
@@ -428,7 +428,7 @@ def test_each_tile_is_measured_in_every_z_image_the_archive_has(
 
 def test_psf_gate_reads_the_tile_config():
     """A shard's list of declined CCDs takes the thresholds its tiles took."""
-    tile_ini = SCRIPTS.parent / "config" / "cfis" / "config_tile_PiViVi_psfex.ini"
+    tile_ini = SCRIPTS.parent / "config" / "cfis" / "config_tile_PiViVi_fitted.ini"
     gate = allocation.psf_gate({
         "1000-0": {"ACCEPTED": 15, "CHI2": 1.1, "RSV_OK": True},
         "1000-1": {"ACCEPTED": 9, "CHI2": 1.1, "RSV_OK": True},

@@ -64,7 +64,7 @@ DETECT_INPUTS = {"uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
                  "mh": rules.tile_merge_headers.output.manifest,
                  "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json"}
 # The filters are made from the exposures' fitted PSFs.
-if PSF_MODEL == "psfex":
+if PSF_MODEL == "fitted":
     DETECT_INPUTS["forest"] = rules.tile_exp_forest.output.forest
     DETECT_INPUTS["psf"] = tile_exp_psf
 
@@ -92,7 +92,7 @@ rule tile_detect:
     params:
         pre = lambda wc: unit_pre(
             "tile_detect", wc.tile, env=detect_env(),
-            forest=forest_dir(wc.tile) if PSF_MODEL == "psfex" else None),
+            forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
     priority: 240
     threads: 4
     retries: 1
@@ -288,6 +288,8 @@ rule tile_make_cat:
         pre = lambda wc: unit_pre(
             "tile_make_cat", wc.tile,
             env={"NGMIX_N_CHUNKS": NGMIX_CHUNKS,
+                 "SP_PSF_RUNNER": ("psfex_interp_runner" if PSF_MODEL == "fitted"
+                                   else "fake_interp_runner"),
                  **({"SP_TRACTOR_PHOT": tractor_phot(wc.tile)}
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),

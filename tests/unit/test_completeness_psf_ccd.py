@@ -39,7 +39,7 @@ def _exposure(tmp_path, n_ccd, reg=1):
 
 
 def test_ccd_without_psf_stars_warns(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_PSF", "fitted")
     ok, details = _completeness().check_counts("exp_psf", _exposure(tmp_path, 38))
     assert ok
     short = {r for r, n, expect, warn in details if n < expect}
@@ -47,7 +47,7 @@ def test_ccd_without_psf_stars_warns(tmp_path, monkeypatch):
 
 
 def test_exposure_without_regularised_psf_fails(tmp_path, monkeypatch):
-    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_PSF", "fitted")
     ok, _ = _completeness().check_counts("exp_psf", _exposure(tmp_path, 0, reg=0))
     assert not ok
 

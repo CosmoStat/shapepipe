@@ -24,7 +24,7 @@ No images are prepared: the exposure lists that the prepare pass would write are
 The run configuration exercises `machine: candide` and `$base_dir`/`$run` expansion for both input types.
 The files all tiles read (the sky masks, the dust map, the photo-z weights) are empty placeholders where that entry looks for them, since the parse stops without them.
 Scratch and persistent roots differ, and the products directory's basename deliberately differs from `run:`.
-The two modes are `data+psfex` and `image_sims+fake`.
+The two modes are `data+fitted` and `image_sims+fake`.
 `final_cat_merge` is present in both: it merges galaxy catalogues regardless of the PSF source.
 Only `exp_persist` and `star_cat_merge` disappear for fake PSFs.
 

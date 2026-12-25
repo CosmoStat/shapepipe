@@ -128,7 +128,7 @@ decisions:
       star_split_ratio_90,star_split_ratio_10;
       PSFEX_INTERP_RUNNER.ME_DOT_PSF_PATTERN = star_split_ratio_90;
       config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.GALAXIES_HELD_OUT = ${SP_PSF_GALAXIES_HELD_OUT:-False};
-      config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.GALAXIES_HELD_OUT = ${SP_PSF_GALAXIES_HELD_OUT:-False}.
+      config_tile_PiViVi_fitted.ini#PSFEX_INTERP_RUNNER.GALAXIES_HELD_OUT = ${SP_PSF_GALAXIES_HELD_OUT:-False}.
     options:
       split_80_20_seeded:
         label: 80% train / 20% validation, seeded from the file number
@@ -164,11 +164,11 @@ decisions:
     label: PSF model, fitted to the pixels of all CCDs' stars together
     rationale: >-
       psf_model in workflow/config.yaml's input_types: table selects the exposure and tile
-      config pair. On data it is psfex, the name of the chain and of its .psf files: one model
-      is fitted to the pixels of the stars of all 40 CCDs (psfex_reg_runner,
-      jax_pixel_nonaffine), without PSFEx. Image simulations read the true PSF (fake) unless
-      they ask for the fit. PSFEx and MCCD (Liaudat+2021), which fits one hybrid local+global
-      model per exposure, stay as ShapePipe modules; the workflow runs neither. Values:
+      config pair. On data it is fitted: one model is fitted to the pixels of the stars of
+      all 40 CCDs (psfex_reg_runner, jax_pixel_nonaffine), without PSFEx. Image simulations
+      read the true PSF (fake) unless they ask for the fit. PSFEx and MCCD (Liaudat+2021),
+      which fits one hybrid local+global model per exposure, stay as ShapePipe modules; the
+      workflow runs neither. Values:
       config_exp_jax_psf.ini#EXECUTION.MODULE = detection_runner,mask_query_runner,setools_runner,psfex_reg_runner,psfex_interp_runner.
     options:
       psfex:
@@ -356,7 +356,7 @@ decisions:
       the multi-epoch path, where ngmix evaluates the models itself. ngmix moves the PSF Jacobian origin by +OFFSET and the galaxy Jacobian origin by -OFFSET
       so multi-epoch metacal deconvolution stays registered across epochs. Values:
       config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True;
-      config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True.
+      config_tile_PiViVi_fitted.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True.
     options:
       centred:
         label: PSF centred on the native stamp on both paths (validates the exact galaxy-path
@@ -380,8 +380,8 @@ decisions:
       has no minimum-epoch floor: NGMIX_N_EPOCH records what survived and epoch-count cuts
       happen downstream. Guinot+22 discards the CCD from PSF estimation rather than gating
       at interpolation. Values: config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.STAR_THRESH = 10;
-      config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.STAR_THRESH
-      = 10; config_tile_PiViVi_psfex.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2.
+      config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2; config_tile_PiViVi_fitted.ini#PSFEX_INTERP_RUNNER.STAR_THRESH
+      = 10; config_tile_PiViVi_fitted.ini#PSFEX_INTERP_RUNNER.CHI2_THRESH = 2.
     options:
       stars10_chi2_2:
         label: '>= 10 stars and chi2 <= 2 on both passes, for the PSF fitted to 40 CCDs together'

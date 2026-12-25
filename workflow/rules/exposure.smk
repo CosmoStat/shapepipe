@@ -87,7 +87,7 @@ if EXPOSURE_MASKING == "weightmask":
 # completeness.py's COMPLETENESS table.
 def _exp_psf_env():
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
-    if PSF_MODEL == "psfex":
+    if PSF_MODEL == "fitted":
         if PSF_GALAXIES_HELD_OUT:
             env["SP_PSF_GALAXIES_HELD_OUT"] = "True"
         env["SP_PSFEX_REG_PRIOR"] = PSFEX_REG_PRIOR
@@ -102,7 +102,7 @@ def _exp_psf_env():
 
 
 _EXP_PSF_CONFIG = (
-    "config_exp_jax_psf.ini" if PSF_MODEL == "psfex" else "config_exp_fake.ini"
+    "config_exp_jax_psf.ini" if PSF_MODEL == "fitted" else "config_exp_fake.ini"
 )
 
 
@@ -119,10 +119,10 @@ rule exp_psf:
         pre = lambda wc: unit_pre("exp_psf", wc.exp, env=_exp_psf_env())
     priority: 16
     # Four threads feed the JAX server.
-    threads: 4 if JAX_SERVER and PSF_MODEL == "psfex" else 2
+    threads: 4 if JAX_SERVER and PSF_MODEL == "fitted" else 2
     retries: 2
     resources:
-        mem_mb = lambda wc, attempt: (6000 if PSF_MODEL == "psfex" else 4000) * attempt,
+        mem_mb = lambda wc, attempt: (6000 if PSF_MODEL == "fitted" else 4000) * attempt,
     shell:
         sp_shell(
             "exp_psf", _EXP_PSF_CONFIG,

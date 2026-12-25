@@ -12,7 +12,7 @@ def test_weightmask_default_matches_explicit_weightmask_on_data(
     """Unset exposure_masking on data plans the same DAG as weightmask."""
     surfaces = {}
     for mode in (None, "weightmask"):
-        campaign = Campaign(tmp_path / str(mode), "data", "psfex")
+        campaign = Campaign(tmp_path / str(mode), "data", "fitted")
         if mode is not None:
             campaign.config["exposure_masking"] = mode
         campaign.write_config()
@@ -28,7 +28,7 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
     tmp_path, resolve_dag
 ):
     """Explicit exposure_masking=survey and image_sims omit weightmask."""
-    survey = Campaign(tmp_path / "survey", "data", "psfex")
+    survey = Campaign(tmp_path / "survey", "data", "fitted")
     survey.config["exposure_masking"] = "survey"
     survey.write_config()
     with resolve_dag(survey) as dag:
@@ -47,7 +47,7 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
 
 def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
     """exposure_masking=weightmask masks and weights image_sims like data."""
-    sims = Campaign(tmp_path / "sims-weightmask", "image_sims", "psfex")
+    sims = Campaign(tmp_path / "sims-weightmask", "image_sims", "fitted")
     sims.config["exposure_masking"] = "weightmask"
     sims.write_config()
     with resolve_dag(sims) as dag:
@@ -58,7 +58,7 @@ def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
 
 def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
     """exposure_masking=weightmask wires exp_weightmask and downstream jobs."""
-    campaign = Campaign(tmp_path / "wm", "data", "psfex")
+    campaign = Campaign(tmp_path / "wm", "data", "fitted")
     campaign.config["exposure_masking"] = "weightmask"
     campaign.write_config()
 
@@ -104,7 +104,7 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
 
 def test_weightmask_validation_errors_at_parse_time(tmp_path, resolve_dag):
     """An unknown mode fails."""
-    bad_mode = Campaign(tmp_path / "bad-mode", "data", "psfex")
+    bad_mode = Campaign(tmp_path / "bad-mode", "data", "fitted")
     bad_mode.config["exposure_masking"] = "bogus"
     bad_mode.write_config()
     with pytest.raises(

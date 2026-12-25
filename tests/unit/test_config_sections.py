@@ -76,7 +76,7 @@ def test_section_read_by_no_run_raises(tmp_path, modules, sections, message):
         create_config_parser(_write_config(tmp_path, modules, sections))
 
 
-@pytest.mark.parametrize("sp_psf", ["mccd", "psfex", "fake"])
+@pytest.mark.parametrize("sp_psf", ["fitted", "fake"])
 @pytest.mark.parametrize(
     "config_path",
     PIPELINE_CONFIGS,

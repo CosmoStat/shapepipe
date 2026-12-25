@@ -290,7 +290,7 @@ def test_module_sections_check_catches_a_missing_repeated_section():
     them, or a missing ``_RUN_1`` section would go unnoticed.
     """
     config_path = next(
-        p for p in WORKFLOW_CONFIG_FILES if p.name == "config_tile_PiViVi_psfex.ini"
+        p for p in WORKFLOW_CONFIG_FILES if p.name == "config_tile_PiViVi_fitted.ini"
     )
 
     parser = configparser.ConfigParser()

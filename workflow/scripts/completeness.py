@@ -78,7 +78,7 @@ COMPLETENESS = {
     # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_MAPS
     # selects BACKGROUND only). mask_query writes one sexcat_ext per CCD.
     "exp_psf": {
-        "psfex": {
+        "fitted": {
             "detection_runner":  dict(expect=120),
             "mask_query_runner":   dict(expect=40),
             # A CCD whose star split leaves either sample empty writes neither
@@ -105,7 +105,7 @@ COMPLETENESS = {
     "tile_tractor":       {"tractor_runner":        dict(expect=1)},
     "tile_aperture":      {"aperture_photometry_runner": dict(expect=1)},
     "tile_vignets": {
-        "psfex": {
+        "fitted": {
             "psfex_interp_runner": dict(expect=1),
         },
         # Image simulations: fake_interp_runner writes the same galaxy_psf
@@ -155,7 +155,7 @@ def check_counts(stage, run_dir):
     """
     table = COMPLETENESS[stage]
     if stage in ("exp_psf", "tile_vignets"):
-        psf_model = os.environ.get("SP_PSF", "psfex")
+        psf_model = os.environ.get("SP_PSF", "fitted")
         try:
             table = table[psf_model]
         except KeyError as exc:

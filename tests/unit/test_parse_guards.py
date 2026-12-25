@@ -38,20 +38,20 @@ def _called(call):
 
 @pytest.mark.parametrize(
     "input_type, psf_model, n_users",
-    [("data", "psfex", 2), ("image_sims", "psfex", 0), ("image_sims", "fake", 0)],
+    [("data", "fitted", 2), ("image_sims", "fitted", 0), ("image_sims", "fake", 0)],
 )
 def test_mask_users(input_type, psf_model, n_users):
     assert len(_lift("mask_users")(input_type, psf_model)) == n_users
 
 
 def test_data_without_masks_are_refused():
-    users = _lift("mask_users")("data", "psfex")
+    users = _lift("mask_users")("data", "fitted")
     with pytest.raises(WorkflowError) as exc:
         _lift("refuse_missing_masks")(users, None, "here")
     assert "config_exp_jax_psf.ini" in str(exc.value)
 
 
-@pytest.mark.parametrize("psf_model", ["fake", "psfex"])
+@pytest.mark.parametrize("psf_model", ["fake", "fitted"])
 def test_sims_need_no_masks(psf_model):
     users = _lift("mask_users")("image_sims", psf_model)
     _lift("refuse_missing_masks")(users, None, "here")
@@ -90,9 +90,9 @@ def test_missing_gaia_catalogues_are_all_named(tmp_path):
     here = tmp_path / "stars.npz"
     here.touch()
     guard = _lift("refuse_missing_gaia_cats")
-    guard("psfex", {"gaia_binary_cat": str(here)}, "here")
+    guard("fitted", {"gaia_binary_cat": str(here)}, "here")
     with pytest.raises(WorkflowError) as exc:
-        guard("psfex", {"gaia_binary_cat": "", "gaia_star_cat": "/no/such"}, "here")
+        guard("fitted", {"gaia_binary_cat": "", "gaia_star_cat": "/no/such"}, "here")
     assert "gaia_binary_cat (got '') and gaia_star_cat (got '/no/such')" in str(exc.value)
 
 

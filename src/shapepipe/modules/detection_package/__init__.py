@@ -60,7 +60,7 @@ MAPS : list
 ``tile_detection``:
 
 PSF_MODEL : str
-    ``psfex`` to make the filters from the fitted PSFs; otherwise ``KERNEL_FILE``
+    ``fitted`` to make the filters from the fitted PSFs; otherwise ``KERNEL_FILE``
     is the only one
 PSF_EXP_DIR, PSF_PATTERN : str
     Where the exposures' PSF models are, and how their files are named

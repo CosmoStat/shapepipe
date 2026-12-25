@@ -89,7 +89,7 @@ def test_zero_object_tile_modules_and_publication(
     psfpath = psfout / f"galaxy_psf{number}.sqlite"
     with SqliteDict(str(psfpath)) as db:
         assert len(db) == 0
-    monkeypatch.setenv("SP_PSF", "psfex")
+    monkeypatch.setenv("SP_PSF", "fitted")
     manifest("tile_vignets")
 
     # Run both chunks as the workflow does, on an exposure without a PSF; merge their

@@ -3,9 +3,8 @@
 Module runner for ``fake_psf`` under the ``<psf>_interp_runner`` name.
 
 The Snakemake workflow's configs read the galaxy PSF from
-``${SP_PSF}_interp_runner`` for every PSF model, so with ``psf_model: fake``
-(image simulations, true PSF) this runner stands where ``psfex_interp_runner``
-and ``mccd_interp_runner`` stand for the real data. It writes the same
+``${SP_PSF_RUNNER}`` (``fake_interp_runner`` for ``psf_model: fake``,
+``psfex_interp_runner`` for ``psf_model: fitted``). It writes the same
 ``galaxy_psf`` SqliteDict, taken from the simulation's PSF dictionary instead
 of a fitted model. Bash job scripts use the equivalent ``fake_psf_runner``.
 

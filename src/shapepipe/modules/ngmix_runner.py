@@ -44,7 +44,7 @@ def open_exposures(
     Reads, from the module's config section, where the per-exposure runners
     wrote each kind of image (``ME_IMAGE_EXP_DIR``, ``ME_IMAGE_EXP_RUNNERS``,
     ``ME_IMAGE_PATTERN``, as ``vignetmaker_runner``) and the PSFs. With
-    ``PSF_MODEL`` ``psfex`` these are fitted models (``ME_DOT_PSF_PATTERN``,
+    ``PSF_MODEL`` ``fitted`` these are fitted models (``ME_DOT_PSF_PATTERN``,
     ``STAR_THRESH``, ``CHI2_THRESH``, ``FROSTZ_SED``, as
     ``psfex_interp_runner``); with ``fake``, the stamps of a simulation's dictionary (``PSF_DICT_PATH``, as
     ``fake_interp_runner``).

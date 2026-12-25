@@ -8,7 +8,7 @@ from snakemake.exceptions import WorkflowError
 from tests.workflow.harness import MODES, Campaign
 
 
-def _make_campaign(path, mode="data", psf="psfex", **extra):
+def _make_campaign(path, mode="data", psf="fitted", **extra):
     c = Campaign(path, mode, psf)
     if extra:
         c.config.update(extra)

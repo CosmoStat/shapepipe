@@ -45,7 +45,7 @@ def tile_detection_runner(
     image, header = fits.getdata(image_path, header=True)
     image = image.astype(np.float32)
     weight = fits.getdata(weight_path).astype(np.float32)
-    if option("PSF_MODEL") == "psfex":
+    if option("PSF_MODEL") == "fitted":
         with open(exp_numbers) as f:
             exposures = f.read().split()
         ccds = psf_filter.collect_ccds(

@@ -27,7 +27,7 @@ from workflow.scripts import build_index, stage_cadc
 
 REPO = Path(__file__).resolve().parents[2]
 EXAMPLES = REPO / "workflow" / "examples"
-MODES = [("data", "psfex"), ("image_sims", "fake")]
+MODES = [("data", "fitted"), ("image_sims", "fake")]
 
 
 @dataclass
@@ -106,7 +106,7 @@ class Campaign:
             "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
             # Data read those of the survey; a simulation names its own.
             **({"gaia_star_cat": str(gaia_cat)}
-               if (self.input_type, self.psf_model) == ("image_sims", "psfex") else {}),
+               if (self.input_type, self.psf_model) == ("image_sims", "fitted") else {}),
             "clean": True,
         }
         self.write_config()

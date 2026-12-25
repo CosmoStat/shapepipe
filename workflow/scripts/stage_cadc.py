@@ -146,7 +146,7 @@ def _dust_map(cfg):
     needs_dust = bool(
         cfg["tractor"].get("bands")
         or (
-            cfg.get("psf_model") == "psfex"
+            cfg.get("psf_model") == "fitted"
             and run_config.fitted_psf_prior(cfg)[0] in run_config.COLOUR_PSF_PRIORS
         )
     )
