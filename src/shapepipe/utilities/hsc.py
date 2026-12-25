@@ -48,15 +48,14 @@ PSF_WRONG_REACH = 1.5
 # (2.016") circular aperture, so each visit enters the coadd weighted by 1/f_ap12.
 HSC_PHOTOCALIB_APERTURE_RADIUS = 12.0
 
-# Maximum distance [native CCD pixels] inside a REJECTED+SENSOR_EDGE validPolygon
-# edge where the edge-rejected visit is absent across the object's core.
-SENSOR_EDGE_REPAIR_REACH = 3.0
-
 # Hardware-dead HSC amplifiers verified per entry on the coadd's REJECTED mask:
 # single dead amplifiers (ccd_id, amp_index) and paired half-CCD dead amplifiers
 # (ccd_id -> (amp_a, amp_b) that fail together, separating live early epochs).
 _KNOWN_SINGLE_DEAD_AMPS = frozenset({(43, 0), (94, 2), (0, 1)})
 _KNOWN_PAIRED_DEAD_AMPS = {33: (0, 1)}
+_KNOWN_DEAD_CCDS = frozenset(
+    {ccd for ccd, _ in _KNOWN_SINGLE_DEAD_AMPS} | set(_KNOWN_PAIRED_DEAD_AMPS)
+)
 
 
 def psf_wrong_at(psf_wrong, row, col):
@@ -571,42 +570,6 @@ def _points_in_polygon(x, y, poly):
     return inside
 
 
-def _entry_polygon_points(entry):
-    """Return CCD boundary vertices ``(M, 2)`` from ``polygon`` or ``bbox``."""
-    if entry.polygon is not None and len(entry.polygon) >= 3:
-        return entry.polygon
-    x0, y0, x1, y1 = entry.bbox
-    return np.array([[x0, y0], [x1, y0], [x1, y1], [x0, y1]], dtype=np.float64)
-
-
-def _dist_to_flagged_edges(xc, yc, pts, seg_flags):
-    """Minimum distance from scalar or array ``(xc, yc)`` to flagged edges."""
-    p = pts[seg_flags]
-    q = np.roll(pts, -1, axis=0)[seg_flags]
-    pq = q - p
-    len2 = np.maximum(np.sum(pq * pq, axis=1), 1e-12)
-    if np.ndim(xc) == 0:
-        t = np.clip(
-            ((xc - p[:, 0]) * pq[:, 0] + (yc - p[:, 1]) * pq[:, 1]) / len2,
-            0.0,
-            1.0,
-        )
-        return float(
-            np.min(np.hypot(xc - (p[:, 0] + t * pq[:, 0]), yc - (p[:, 1] + t * pq[:, 1])))
-        )
-    xa = np.asarray(xc, dtype=np.float64)[..., None]
-    ya = np.asarray(yc, dtype=np.float64)[..., None]
-    t = np.clip(
-        ((xa - p[:, 0]) * pq[:, 0] + (ya - p[:, 1]) * pq[:, 1]) / len2,
-        0.0,
-        1.0,
-    )
-    return np.min(
-        np.hypot(xa - (p[:, 0] + t * pq[:, 0]), ya - (p[:, 1] + t * pq[:, 1])),
-        axis=-1,
-    )
-
-
 def _psfex_monomials(u, v, degree):
     """Evaluate PSFEx 2D polynomial monomials in LSST/PSFEx order."""
     # PSFEx orders terms by total y-power outer, x-power inner:
@@ -635,10 +598,8 @@ def ap12_fraction(basis, poly, ap12_mask):
         return 1.0 if p.ndim == 1 else np.ones(p.shape[:-1], dtype=np.float64)
     msum = p @ np.sum(basis, axis=(1, 2))
     ap12 = p @ np.sum(basis[:, ap12_mask], axis=1)
-    good = msum > 0.0
-    f12 = np.divide(ap12, msum, out=np.zeros_like(msum), where=good)
-    ok = good & (f12 >= 0.5) & (f12 <= 1.2)
-    out = np.where(ok, f12, 1.0)
+    good = (msum > 0.0) & (ap12 > 0.0)
+    out = np.divide(ap12, msum, out=np.ones_like(msum, dtype=np.float64), where=good)
     return float(out) if p.ndim == 1 else out
 
 
@@ -657,15 +618,14 @@ class _CcdPsfEntry:
     ctx_offset: np.ndarray
     ctx_scale: np.ndarray
     coadd_bbox: tuple
-    ap12_mask: Optional[np.ndarray] = None
+    f_ap12: float = 1.0
 
 
 @dataclass
 class _CoaddDefectModel:
-    """Per-tile missing-visit defect map inferred from coadd mask and variance."""
+    """Per-tile dead-amplifier defect map and sky inverse-variance calibration."""
 
     dead_amps: dict
-    edge_seg_rej: dict
     c_clean_grid: Optional[np.ndarray]
     grid_step: int
 
@@ -939,6 +899,9 @@ class HscCoaddPsf:
             ap12_key = (ny, nx, pixstep)
             if ap12_key not in ap12_cache:
                 ap12_cache[ap12_key] = ap12_mask_for(ny, nx, pixstep)
+            p0 = np.zeros(ncomp, dtype=np.float64)
+            p0[0] = 1.0
+            f_ap12 = ap12_fraction(basis, p0, ap12_cache[ap12_key])
 
             det_val = int(row["detector"])
             if det_val == 0 and "id" in inp_tab.dtype.names:
@@ -959,7 +922,7 @@ class HscCoaddPsf:
                     ctx_offset=ctx_offset,
                     ctx_scale=ctx_scale,
                     coadd_bbox=coadd_bbox,
-                    ap12_mask=ap12_cache[ap12_key],
+                    f_ap12=f_ap12,
                 )
             )
 
@@ -1009,16 +972,13 @@ class HscCoaddPsf:
             covering.append((ei, entry, xc, yc, dxc_dx, dyc_dx, dxc_dy, dyc_dy))
         return covering
 
-    def entry_weight(self, entry, poly):
-        """Effective coadd weight for ``entry`` at PSFEx monomial vector(s) ``poly``."""
-        p = np.asarray(poly, dtype=np.float64)
-        if not self.ap12_normalize or entry.ap12_mask is None:
-            return (
-                float(entry.weight)
-                if p.ndim == 1
-                else np.full(p.shape[:-1], entry.weight, dtype=np.float64)
-            )
-        return entry.weight / ap12_fraction(entry.basis, p, entry.ap12_mask)
+    def entry_weight(self, entry, poly=None):
+        """Effective coadd weight for ``entry`` (chip PSF-center 12-px flux scale)."""
+        wt = entry.weight / entry.f_ap12 if self.ap12_normalize else float(entry.weight)
+        if poly is None:
+            return wt
+        p = np.asarray(poly)
+        return wt if p.ndim <= 1 else np.full(p.shape[:-1], wt, dtype=np.float64)
 
     def _render_from_covering(
         self,
@@ -1046,7 +1006,7 @@ class HscCoaddPsf:
             v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
             poly = _psfex_monomials(u, v, entry.degree)
             model = np.tensordot(poly, entry.basis, axes=(0, 0))
-            wt = self.entry_weight(entry, poly)
+            wt = self.entry_weight(entry)
 
             ny, nx = model.shape
             inv_step = 1.0 / entry.pixstep
@@ -1346,38 +1306,34 @@ class HscCoadd:
         return self._defect_model
 
     def _build_defect_model(self):
-        """Identify dead amplifiers and rejected CCD edges from coadd planes alone."""
+        """Verify known dead amplifiers on ``REJECTED`` and calibrate sky inverse variance."""
         rej_bit = self.bad_bitmask(("REJECTED",))
         if (
             not rej_bit
             or "AR_HDU" not in self._h0
             or "PSF_ID" not in self._h0
         ):
-            return _CoaddDefectModel({}, {}, None, 16)
+            return _CoaddDefectModel({}, None, 16)
+
+        entries = self.psf.entries
+        dead_cands = [
+            (ei, entry)
+            for ei, entry in enumerate(entries)
+            if entry.ccd_id in _KNOWN_DEAD_CCDS
+        ]
+        if not dead_cands:
+            return _CoaddDefectModel({}, None, 16)
 
         mask = self.mask
         rej = (mask & rej_bit) != 0
         if not np.any(rej):
-            return _CoaddDefectModel({}, {}, None, 16)
+            return _CoaddDefectModel({}, None, 16)
 
         ny, nx = self.shape
-        var = self.variance
-        clp_bit = self.bad_bitmask(("CLIPPED",))
-        se_bit = self.bad_bitmask(("SENSOR_EDGE",))
-        det_bit = self.bad_bitmask(("DETECTED",))
-        bad_bits = self.bad_bitmask(DEFAULT_BAD_MASK_PLANES)
-
-        clp = (mask & clp_bit) != 0 if clp_bit else np.zeros((ny, nx), dtype=bool)
-        se = (mask & se_bit) != 0 if se_bit else np.zeros((ny, nx), dtype=bool)
-        det = (mask & det_bit) != 0 if det_bit else np.zeros((ny, nx), dtype=bool)
-        bad = ((mask & bad_bits) != 0) | ~np.isfinite(var) | (var <= 0)
-        sky_ok = (~bad) & (~det) & (~clp)
-        clean_sky = sky_ok & (~rej)
-
         step = 16 if min(ny, nx) >= 1024 else max(4, min(16, min(ny, nx) // 32))
         gy_n, gx_n = ny // step, nx // step
         if gy_n < 2 or gx_n < 2:
-            return _CoaddDefectModel({}, {}, None, step)
+            return _CoaddDefectModel({}, None, step)
         ny_t, nx_t = gy_n * step, gx_n * step
         gxx, gyy = np.meshgrid(
             np.arange(gx_n, dtype=np.float64) * step + (step - 1) / 2.0,
@@ -1385,52 +1341,22 @@ class HscCoadd:
         )
         gra, gdec = self.wcs.all_pix2world(gxx, gyy, 0)
 
-        rej_blk = (
+        f_rej_grid = (
             rej[:ny_t, :nx_t]
             .reshape(gy_n, step, gx_n, step)
             .transpose(0, 2, 1, 3)
             .reshape(gy_n, gx_n, step * step)
+            .mean(axis=2)
         )
-        f_rej_grid = rej_blk.mean(axis=2)
-        iv_full = np.where(
-            sky_ok[:ny_t, :nx_t],
-            1.0 / np.where(sky_ok[:ny_t, :nx_t], var[:ny_t, :nx_t], 1.0),
-            np.nan,
-        )
-        iv_cln = np.where(clean_sky[:ny_t, :nx_t], iv_full, np.nan)
-        iv_blk = (
-            iv_full.reshape(gy_n, step, gx_n, step)
-            .transpose(0, 2, 1, 3)
-            .reshape(gy_n, gx_n, step * step)
-        )
-        ivc_blk = (
-            iv_cln.reshape(gy_n, step, gx_n, step)
-            .transpose(0, 2, 1, 3)
-            .reshape(gy_n, gx_n, step * step)
-        )
-        min_pix = max(4, (step * step) // 32)
-        iv_sky_grid = np.full((gy_n, gx_n), np.nan)
-        iv_cln_grid = np.full((gy_n, gx_n), np.nan)
-        ms = np.isfinite(iv_blk).sum(axis=2) >= min_pix
-        mc = np.isfinite(ivc_blk).sum(axis=2) >= min_pix
-        if np.any(ms):
-            iv_sky_grid[ms] = np.nanmedian(iv_blk[ms], axis=1)
-        if np.any(mc):
-            iv_cln_grid[mc] = np.nanmedian(ivc_blk[mc], axis=1)
 
-        W_all_grid = np.zeros((gy_n, gx_n), dtype=np.float64)
-        entry_amp_stats = []
-        entry_masks = {}
-        entries = self.psf.entries
-
-        for ei, entry in enumerate(entries):
+        def _project_entry(entry):
             x0, x1, y0, y1 = entry.coadd_bbox
             ix0 = max(0, int(np.floor(x0 / step)))
             ix1 = min(gx_n, int(np.ceil(x1 / step)) + 1)
             iy0 = max(0, int(np.floor(y0 / step)))
             iy1 = min(gy_n, int(np.ceil(y1 / step)) + 1)
             if ix0 >= ix1 or iy0 >= iy1:
-                continue
+                return None
             xc, yc = entry.wcs.sky_to_pixel(gra[iy0:iy1, ix0:ix1], gdec[iy0:iy1, ix0:ix1])
             inside = (
                 (xc >= entry.bbox[0])
@@ -1444,8 +1370,15 @@ class HscCoadd:
                 flat[np.flatnonzero(inside)[in_p]] = True
                 inside = flat.reshape(inside.shape)
             if not np.any(inside):
+                return None
+            return iy0, iy1, ix0, ix1, xc, yc, inside
+
+        dead_amps = {}
+        for ei, entry in dead_cands:
+            proj = _project_entry(entry)
+            if proj is None:
                 continue
-            W_all_grid[iy0:iy1, ix0:ix1][inside] += entry.weight
+            iy0, iy1, ix0, ix1, xc, yc, inside = proj
             inner = (
                 inside
                 & (xc >= entry.bbox[0] + 24.0)
@@ -1464,9 +1397,59 @@ class HscCoadd:
                 n_a[a] = int(ma.sum())
                 if n_a[a] >= 4:
                     f_a[a] = float(fr_sub[ma].mean())
-            entry_amp_stats.append((ei, entry.ccd_id, entry.weight, f_a, n_a, iy0, iy1, ix0, ix1))
-            if np.isfinite(f_a).any() and float(np.nanmax(f_a)) >= 0.85:
-                entry_masks[ei] = (inner, xc, yc)
+
+            found = set()
+            ccd = entry.ccd_id
+            if ccd in _KNOWN_PAIRED_DEAD_AMPS:
+                a0, a1 = _KNOWN_PAIRED_DEAD_AMPS[ccd]
+                has0, has1 = (n_a[a0] >= 4), (n_a[a1] >= 4)
+                if has0 and has1:
+                    if min(f_a[a0], f_a[a1]) >= 0.85:
+                        found.update((a0, a1))
+                elif has0 and f_a[a0] >= 0.90:
+                    found.add(a0)
+                elif has1 and f_a[a1] >= 0.90:
+                    found.add(a1)
+            for a in range(4):
+                if (ccd, a) in _KNOWN_SINGLE_DEAD_AMPS and n_a[a] >= 4 and f_a[a] >= 0.85:
+                    found.add(a)
+            if found:
+                dead_amps[ei] = tuple(sorted(found))
+
+        if not dead_amps:
+            return _CoaddDefectModel({}, None, step)
+
+        var = self.variance
+        clp_bit = self.bad_bitmask(("CLIPPED",))
+        det_bit = self.bad_bitmask(("DETECTED",))
+        bad_bits = self.bad_bitmask(DEFAULT_BAD_MASK_PLANES)
+        clean_sky = (
+            ((mask & (bad_bits | det_bit | clp_bit | rej_bit)) == 0)
+            & np.isfinite(var)
+            & (var > 0)
+        )
+        iv_cln = np.where(
+            clean_sky[:ny_t, :nx_t],
+            1.0 / np.where(clean_sky[:ny_t, :nx_t], var[:ny_t, :nx_t], 1.0),
+            np.nan,
+        )
+        ivc_blk = (
+            iv_cln.reshape(gy_n, step, gx_n, step)
+            .transpose(0, 2, 1, 3)
+            .reshape(gy_n, gx_n, step * step)
+        )
+        min_pix = max(4, (step * step) // 32)
+        iv_cln_grid = np.full((gy_n, gx_n), np.nan)
+        mc = np.isfinite(ivc_blk).sum(axis=2) >= min_pix
+        if np.any(mc):
+            iv_cln_grid[mc] = np.nanmedian(ivc_blk[mc], axis=1)
+
+        W_all_grid = np.zeros((gy_n, gx_n), dtype=np.float64)
+        for entry in entries:
+            proj = _project_entry(entry)
+            if proj is not None:
+                iy0, iy1, ix0, ix1, _, _, inside = proj
+                W_all_grid[iy0:iy1, ix0:ix1][inside] += entry.weight
 
         good_cal = np.isfinite(iv_cln_grid) & (W_all_grid > 0)
         ratio = np.where(good_cal, iv_cln_grid / np.maximum(W_all_grid, 1e-12), 0.0)
@@ -1482,119 +1465,8 @@ class HscCoadd:
             np.where(d2 > 0.01, n2 / np.maximum(d2, 1e-12), c_med),
         )
 
-        by_ca_live = {}
-        for _, ccd, _, f_a, n_a, *_ in entry_amp_stats:
-            for a in range(4):
-                if n_a[a] >= 8 and f_a[a] < 0.70:
-                    by_ca_live[(ccd, a)] = by_ca_live.get((ccd, a), 0) + 1
-
-        dead_amps_map = {}
-        W_known_dead_grid = np.zeros((gy_n, gx_n), dtype=np.float64)
-        for ei, ccd, wt, f_a, n_a, iy0, iy1, ix0, ix1 in entry_amp_stats:
-            if ccd in _KNOWN_PAIRED_DEAD_AMPS:
-                a0, a1 = _KNOWN_PAIRED_DEAD_AMPS[ccd]
-                has0, has1 = (n_a[a0] >= 4), (n_a[a1] >= 4)
-                if has0 and has1:
-                    if min(f_a[a0], f_a[a1]) >= 0.85:
-                        dead_amps_map.setdefault(ei, set()).update((a0, a1))
-                elif has0 and f_a[a0] >= 0.90:
-                    dead_amps_map.setdefault(ei, set()).add(a0)
-                elif has1 and f_a[a1] >= 0.90:
-                    dead_amps_map.setdefault(ei, set()).add(a1)
-
-            for a in range(4):
-                if n_a[a] < 4 or not np.isfinite(f_a[a]):
-                    continue
-                if (ccd, a) in _KNOWN_SINGLE_DEAD_AMPS and f_a[a] >= 0.85:
-                    dead_amps_map.setdefault(ei, set()).add(a)
-
-            if ei in dead_amps_map and ei in entry_masks:
-                inner, xc, _ = entry_masks[ei]
-                amp_id = np.clip((xc // 512.0).astype(int), 0, 3)
-                W_known_dead_grid[iy0:iy1, ix0:ix1][
-                    inner & np.isin(amp_id, list(dead_amps_map[ei]))
-                ] += wt
-
-        for ei, ccd, wt, f_a, n_a, iy0, iy1, ix0, ix1 in entry_amp_stats:
-            for a in range(4):
-                if n_a[a] < 12 or not np.isfinite(f_a[a]):
-                    continue
-                if (ccd, a) in _KNOWN_SINGLE_DEAD_AMPS:
-                    continue
-                if ccd in _KNOWN_PAIRED_DEAD_AMPS and a in _KNOWN_PAIRED_DEAD_AMPS[ccd]:
-                    continue
-                if f_a[a] >= 0.95 and by_ca_live.get((ccd, a), 0) == 0:
-                    inner, xc, _ = entry_masks[ei]
-                    fr_sub = f_rej_grid[iy0:iy1, ix0:ix1]
-                    iv_sub = iv_sky_grid[iy0:iy1, ix0:ix1]
-                    c_sub = c_clean_grid[iy0:iy1, ix0:ix1]
-                    wkd_sub = W_known_dead_grid[iy0:iy1, ix0:ix1]
-                    for side_b, is_left in ((a * 512.0, True), ((a + 1) * 512.0, False)):
-                        if (is_left and a == 0) or ((not is_left) and a == 3):
-                            continue
-                        lo_in, hi_in = (side_b + 20.0, side_b + 84.0) if is_left else (side_b - 84.0, side_b - 20.0)
-                        lo_out, hi_out = (side_b - 84.0, side_b - 20.0) if is_left else (side_b + 20.0, side_b + 84.0)
-                        m_in = inner & (xc >= lo_in) & (xc <= hi_in)
-                        m_out = inner & (xc >= lo_out) & (xc <= hi_out)
-                        if int(m_in.sum()) >= 6 and int(m_out.sum()) >= 6:
-                            rdrop = float(fr_sub[m_in].mean() - fr_sub[m_out].mean())
-                            vin, vout = iv_sub[m_in], iv_sub[m_out]
-                            if (
-                                rdrop >= 0.70
-                                and int(np.isfinite(vin).sum()) >= 6
-                                and int(np.isfinite(vout).sum()) >= 6
-                            ):
-                                c_loc = float(np.nanmedian(c_sub[m_in]))
-                                if np.isfinite(c_loc) and c_loc > 0.0:
-                                    kd_step = float(
-                                        np.median(wkd_sub[m_in]) - np.median(wkd_sub[m_out])
-                                    )
-                                    dw_w = (
-                                        (float(np.nanmedian(vout)) - float(np.nanmedian(vin)))
-                                        / c_loc
-                                        - kd_step
-                                    ) / max(wt, 1e-12)
-                                    if 0.70 <= dw_w <= 1.35:
-                                        dead_amps_map.setdefault(ei, set()).add(a)
-                                        break
-
-        dead_amps = {ei: tuple(sorted(amps)) for ei, amps in dead_amps_map.items()}
-
-        edge_seg_rej = {}
-        if se_bit and np.any(se):
-            for ei, entry in enumerate(entries):
-                pts = _entry_polygon_points(entry)
-                n_seg = len(pts)
-                q_pts = np.roll(pts, -1, axis=0)
-                area2 = float(np.sum(pts[:, 0] * q_pts[:, 1] - q_pts[:, 0] * pts[:, 1]))
-                sign_in = 1.0 if area2 > 0.0 else -1.0
-                seg_flags = np.zeros(n_seg, dtype=bool)
-                for si in range(n_seg):
-                    dv = q_pts[si] - pts[si]
-                    seg_len = float(np.hypot(dv[0], dv[1]))
-                    if seg_len < 20.0:
-                        continue
-                    nx_i = -sign_in * dv[1] / seg_len
-                    ny_i = sign_in * dv[0] / seg_len
-                    n_samp = max(20, int(seg_len // 20))
-                    ts = np.linspace(0.02, 0.98, n_samp)
-                    px = pts[si, 0] + ts * dv[0] + 3.0 * nx_i
-                    py = pts[si, 1] + ts * dv[1] + 3.0 * ny_i
-                    ra_s, dec_s = entry.wcs.pixel_to_sky(px, py)
-                    cx_s, cy_s = self.wcs.all_world2pix(ra_s, dec_s, 0)
-                    ix_s = np.rint(cx_s).astype(int)
-                    iy_s = np.rint(cy_s).astype(int)
-                    ok = (ix_s >= 0) & (ix_s < nx) & (iy_s >= 0) & (iy_s < ny)
-                    if int(ok.sum()) >= 4 and float(
-                        (rej[iy_s[ok], ix_s[ok]] & se[iy_s[ok], ix_s[ok]]).mean()
-                    ) >= 0.40:
-                        seg_flags[si] = True
-                if np.any(seg_flags):
-                    edge_seg_rej[ei] = seg_flags
-
         return _CoaddDefectModel(
             dead_amps=dead_amps,
-            edge_seg_rej=edge_seg_rej,
             c_clean_grid=c_clean_grid,
             grid_step=step,
         )
@@ -1610,96 +1482,63 @@ class HscCoadd:
         bad_bits_mask,
         rej_bit,
         clp_bit,
-        se_bit,
         det_bit,
         rc_r,
         rc_c,
         raw_wrong,
     ):
-        """Evaluate the PSF excluding identified missing visits, and update ``psf_wrong``."""
+        """Evaluate the PSF excluding verified dead amplifiers, and update ``psf_wrong``."""
         dm = self.defect_model
         covering = self.psf._project_covering_entries(x, y)
         if not covering:
             return None, raw_wrong
-        if not dm.dead_amps and not dm.edge_seg_rej:
+        if not dm.dead_amps:
             return self.psf._render_from_covering(covering, stamp_size, offset), raw_wrong
 
-        has_se = bool(se_bit and psf_wrong_at((mask_st & se_bit) != 0, rc_r, rc_c))
-        drop_blk = set()
-        drop_se = set()
+        drop = set()
         for ei, entry, xc, yc, *_ in covering:
             if ei in dm.dead_amps:
                 amp = int(np.clip(xc // 512.0, 0, 3))
                 if amp in dm.dead_amps[ei]:
-                    drop_blk.add(ei)
-                    continue
-            if has_se and ei in dm.edge_seg_rej:
-                pts = _entry_polygon_points(entry)
-                if _dist_to_flagged_edges(xc, yc, pts, dm.edge_seg_rej[ei]) <= SENSOR_EDGE_REPAIR_REACH:
-                    drop_se.add(ei)
+                    drop.add(ei)
 
-        n_cov = len(covering)
-        if not drop_blk and not drop_se:
+        if not (0 < len(drop) < len(covering)):
             return self.psf._render_from_covering(covering, stamp_size, offset), raw_wrong
 
         wts = np.array([e.weight for _, e, *_ in covering], dtype=np.float64)
         W_all = float(np.sum(wts))
-        w_med = float(np.median(wts))
-        tol = max(0.80 * w_med, 0.05 * W_all)
+        tol = max(0.80 * float(np.median(wts)), 0.05 * W_all)
+        dW_drop = sum(e.weight for ei, e, *_ in covering if ei in drop)
 
-        dW_rej = np.nan
         if dm.c_clean_grid is not None:
             gy_i = int(np.clip(y // dm.grid_step, 0, dm.c_clean_grid.shape[0] - 1))
             gx_i = int(np.clip(x // dm.grid_step, 0, dm.c_clean_grid.shape[1] - 1))
             c_loc = float(dm.c_clean_grid[gy_i, gx_i])
             if np.isfinite(c_loc) and c_loc > 0.0:
                 good = ((mask_st & bad_bits_mask) == 0) & np.isfinite(var_st) & (var_st > 0)
-                r_sky = good & ((mask_st & det_bit) == 0) & ((mask_st & rej_bit) != 0)
-                if clp_bit:
-                    r_sky &= (mask_st & clp_bit) == 0
+                r_sky = good & ((mask_st & (det_bit | clp_bit)) == 0) & ((mask_st & rej_bit) != 0)
                 if int(r_sky.sum()) >= 8:
                     dW_rej = W_all - float(np.median(1.0 / var_st[r_sky])) / c_loc
-
-        yy_s, xx_s = np.mgrid[0:stamp_size, 0:stamp_size]
-        f_r3 = float(((mask_st & rej_bit) != 0)[np.hypot(xx_s - rc_c, yy_s - rc_r) <= 3.0].mean())
-
-        cand_sets = []
-        union = drop_blk | drop_se
-        if 0 < len(union) < n_cov and (drop_blk or f_r3 >= 0.45):
-            cand_sets.append(union)
-        if drop_blk and drop_se and 0 < len(drop_blk) < n_cov:
-            cand_sets.append(drop_blk)
-
-        chosen = None
-        wt_by_ei = {ei: e.weight for ei, e, *_ in covering}
-        for dset in cand_sets:
-            dW_drop = sum(wt_by_ei[ei] for ei in dset)
-            if (not np.isfinite(dW_rej)) or abs(dW_rej - dW_drop) <= tol:
-                chosen = dset
-                break
-
-        if chosen is None:
-            return self.psf._render_from_covering(covering, stamp_size, offset), raw_wrong
+                    if abs(dW_rej - dW_drop) > tol:
+                        return self.psf._render_from_covering(covering, stamp_size, offset), raw_wrong
 
         psf_stamp = self.psf._render_from_covering(
-            covering, stamp_size, offset, exclude_entries=chosen
+            covering, stamp_size, offset, exclude_entries=drop
         )
         if psf_stamp is None:
             return None, raw_wrong
 
-        # Build exact pixel-level psf_wrong across the stamp for neighbor rows:
-        # clipped pixels stay wrong, pixels where a dropped visit turns back on
-        # (crossing into a live amp or past a rejected edge strip) are marked
-        # wrong, and any unexplained REJECTED pixels keep raw_wrong.
-        rej_st = (mask_st & rej_bit) != 0
+        # Build pixel-level psf_wrong across the stamp for neighbor rows:
+        # clipped pixels stay wrong, live sides of dropped dead amps and dead
+        # amps of non-dropped entries are marked wrong, and unexplained REJECTED
+        # pixels keep raw_wrong.
+        yy_s, xx_s = np.mgrid[0:stamp_size, 0:stamp_size]
         pw = ((mask_st & clp_bit) != 0) if clp_bit else np.zeros((stamp_size, stamp_size), dtype=bool)
         explained_rej = np.zeros((stamp_size, stamp_size), dtype=bool)
         gx = xx_s.astype(np.float64) - rc_c
         gy = yy_s.astype(np.float64) - rc_r
-        used_blk = chosen & drop_blk
-        used_se = chosen & drop_se
         for ei, entry, xc, yc, dxc_dx, dyc_dx, dxc_dy, dyc_dy in covering:
-            if ei not in used_blk and ei not in used_se and ei not in dm.dead_amps:
+            if ei not in dm.dead_amps:
                 continue
             xc_st = xc + dxc_dx * gx + dxc_dy * gy
             yc_st = yc + dyc_dx * gx + dyc_dy * gy
@@ -1709,24 +1548,12 @@ class HscCoadd:
                 & (yc_st >= entry.bbox[1])
                 & (yc_st <= entry.bbox[3])
             )
-            if ei in used_se and entry.polygon is not None and len(entry.polygon) >= 3 and np.any(in_ccd):
-                in_p = _points_in_polygon(xc_st[in_ccd], yc_st[in_ccd], entry.polygon)
-                flat = np.zeros(in_ccd.size, dtype=bool)
-                flat[np.flatnonzero(in_ccd)[in_p]] = True
-                in_ccd = flat.reshape(in_ccd.shape)
-            if ei in used_blk:
-                amp_st = np.clip((xc_st // 512.0).astype(int), 0, 3)
-                dead_mask = np.isin(amp_st, dm.dead_amps[ei])
+            amp_st = np.clip((xc_st // 512.0).astype(int), 0, 3)
+            dead_mask = np.isin(amp_st, dm.dead_amps[ei])
+            if ei in drop:
                 explained_rej |= in_ccd & dead_mask
                 pw |= in_ccd & (~dead_mask)
-            elif ei in used_se:
-                pts = _entry_polygon_points(entry)
-                d_st = _dist_to_flagged_edges(xc_st, yc_st, pts, dm.edge_seg_rej[ei])
-                explained_rej |= rej_st & (d_st <= 8.5)
-                pw |= in_ccd & (~rej_st) & (d_st > SENSOR_EDGE_REPAIR_REACH)
-            elif ei in dm.dead_amps:
-                amp_st = np.clip((xc_st // 512.0).astype(int), 0, 3)
-                dead_mask = np.isin(amp_st, dm.dead_amps[ei])
+            else:
                 pw |= in_ccd & dead_mask
         pw |= raw_wrong & (~explained_rej)
 
@@ -1771,8 +1598,8 @@ class HscCoadd:
             If ``True`` (default), evaluate the native ``CoaddPsf`` at every
             in-bounds position with matched sub-pixel phase.
         repair_missing_visits : bool, optional
-            If ``True`` (default), exclude identified dead-amplifier and
-            rejected-edge visits when ``REJECTED`` touches the object core.
+            If ``True`` (default), exclude verified dead-amplifier visits when
+            ``REJECTED`` touches the object core.
 
         Returns
         -------
@@ -1867,7 +1694,6 @@ class HscCoadd:
         if eval_psf:
             rej_bit = self.bad_bitmask(("REJECTED",))
             clp_bit = self.bad_bitmask(("CLIPPED",))
-            se_bit = self.bad_bitmask(("SENSOR_EDGE",))
             det_bit = self.bad_bitmask(("DETECTED",))
             wrong_bits = rej_bit | clp_bit
             for k, gi in enumerate(idx):
@@ -1888,7 +1714,6 @@ class HscCoadd:
                         bad_bits_mask,
                         rej_bit,
                         clp_bit,
-                        se_bit,
                         det_bit,
                         rc_r,
                         rc_c,
