@@ -394,6 +394,19 @@ def _match_list(cat_ra, cat_dec, ra, dec, cat_path):
     return dist < 1.0
 
 
+def gaia_star(ra, dec):
+    """Whether Gaia DR4 (``$SP_GAIA_BINARY_CAT``, ``.h5``) has a source within 1 arcsec
+    that is not a galaxy candidate. A simulation's list of binaries names no star."""
+    cat_path = os.environ["SP_GAIA_BINARY_CAT"]
+    out = np.zeros(len(ra), dtype=bool)
+    ok, ra, dec = _on_sky(ra, dec)
+    if cat_path.endswith((".h5", ".hdf5")) and ok.any():
+        src = _gaia_dr4_sources(cat_path, ra, dec)
+        dist, i = _nearest(src["ra"], src["dec"], ra, dec)
+        out[ok] = (dist < 1.0) & (src["nss_flags"][i] & NSS_GALAXY_CANDIDATE == 0)
+    return out
+
+
 def gaia_binary(ra, dec):
     """Return 1 for objects within 1 arcsec of a Gaia binary in ``$SP_GAIA_BINARY_CAT``, else 0.
 

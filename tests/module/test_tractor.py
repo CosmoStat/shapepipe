@@ -2107,3 +2107,25 @@ def test_all_bands_without_clean_psf_stars_zeroes_metadata(tmp_path: Path, monke
     assert meta["n_fit"] == 0
     assert meta["n_psf_stars_sel"] == 0
     assert meta["bands_present"] == []
+
+
+def test_a_saturated_star_is_measured_by_its_wings():
+    """A point source keeps its flux when the coadd has cut off its core."""
+    yy, xx = np.mgrid[:201, :201].astype(float)
+    r2 = (xx - 100.3) ** 2 + (yy - 99.8) ** 2
+    moffat = (1 + r2 / 3.0**2) ** -3.0
+    img = np.minimum(2e5 * moffat / moffat.sum(), 9000.0).astype(np.float32)[None]
+    ivar = np.full_like(img, 1 / 25.0)
+    stamp = (1 + (np.hypot(*np.mgrid[-20:21, -20:21]) / 3.0) ** 2) ** -3.0
+    x, y = np.array([100.3]), np.array([99.8])
+    lost = tile.mask_saturated(img[0], ivar[0], "r", x, y)
+    assert lost[0] and (ivar == 0).any()
+    assert not tile.mask_saturated(img[0], ivar[0].copy(), "r", x + 40, y)[0]
+    fit = dict(
+        img=img, ivar=ivar, psf=(stamp / stamp.sum()).astype(np.float32)[None, None],
+        cells=np.zeros(1, int), x=x, y=y, rmag=np.array([16.7]),
+        flux_radius=np.array([4.0]), fr_star=2.0, noise_corr=np.ones(1), backend="cpu",
+    )
+    star, _ = fit_tile_arrays(**fit, point=lost)
+    assert star["re_arcsec"][0] == 0.0
+    np.testing.assert_allclose(star["flux"][0, 0], 2e5, rtol=0.02)

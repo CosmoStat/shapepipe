@@ -45,6 +45,12 @@ LONE_BANDS: tuple[str, ...] = ("g", "i", "z", "z2")
 LONE_CELL: int = 10
 LONE_AREA: int = 40
 
+# Counts above which a pixel no longer follows the light (:func:`mask_saturated`).
+# The cores of bright stars level off at 7,400 to 11,300 in the r coadds of 30
+# tiles, well below their headers' SATURATE; Pan-STARRS fills saturated pixels
+# with some 4e5 in i and 3e5 in z. Subaru's mask planes have a bit for them.
+SATURATED: dict[str, float] = {"r": 5500.0, "i": 1e5, "z2": 1.5e5}
+
 HSC_BAD_PLANES: tuple[str, ...] = (
     "BAD",
     "SAT",
@@ -711,6 +717,21 @@ def mask_lone_light(
     ivar[:rows, :cols][mask] = 0.0
     if img is not None:
         img[:rows, :cols][mask] = 0.0
+
+
+def mask_saturated(img, ivar, band, x, y) -> np.ndarray:
+    """Give a band's saturated pixels zero weight, in place.
+
+    Returns which of the positions have one within a pixel of their centre.
+    """
+    over = img > SATURATED[band]
+    ivar[over] = 0.0
+    height, width = img.shape
+    ix = np.clip(np.nan_to_num(np.round(x)), 1, width - 2).astype(int)
+    iy = np.clip(np.nan_to_num(np.round(y)), 1, height - 2).astype(int)
+    return np.any(
+        [over[iy + j, ix + i] for j in (-1, 0, 1) for i in (-1, 0, 1)], axis=0
+    )
 
 
 def select_stars(
