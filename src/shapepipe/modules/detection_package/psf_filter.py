@@ -1,19 +1,9 @@
-"""FILTERS MADE FROM THE COADD'S PSF.
+"""FILTER MADE FROM THE COADD'S PSF.
 
-A tile is detected through two filters, both made from the PSF models of its
-exposures:
-
-* its *PSF-filtered image* (:func:`psf_filtered`), the tile cross-correlated
-  with its local PSF, decides which objects exist
-  (:mod:`~shapepipe.modules.detection_package.choice`). Where a noise
-  fluctuation passes the threshold through a filter F, its expected excess has
-  F's shape. Near the limit a detected object carries that excess on top of its
-  PSF-convolved light: with a round F and an elliptical PSF it deconvolves
-  anti-aligned with the PSF. A filter with the PSF's anisotropy leaves no such
-  bias.
-* a Gaussian *stretched across the PSF* (:func:`counter_kernel`) draws the
-  outlines and splits the blends. Through a round filter, close pairs lying
-  along the PSF's major axis merge more often than pairs across it.
+The coadd cross-correlated with its local PSF (:func:`psf_filtered`) decides
+which objects of a tile exist (:mod:`~shapepipe.modules.detection_package.choice`),
+while a round Gaussian (``KERNEL_FILE``) draws their outlines and splits
+blends.
 
 The coadd PSF at a tile position is the unweighted mean of the exposures' PSFs
 there, each evaluated at the position's CCD pixel by :func:`evaluate_psfex`,
@@ -32,14 +22,10 @@ import numpy as np
 from astropy.io import fits
 from scipy import ndimage
 from scipy.fft import irfft2, next_fast_len, rfft2
-from scipy.signal import fftconvolve
 
 from shapepipe.modules.detection_package.epochs import ccd_candidate_mask
 from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_psfex
 from shapepipe.utilities import threads
-
-# Sigma [pixels] of the round detection filter, gauss_3.0_7x7.conv.
-SIGMA_REF = 3.0 / (2.0 * np.sqrt(2.0 * np.log(2.0)))
 
 
 def collect_ccds(headers_path, exp_ids, psf_dirs, pattern):
@@ -344,47 +330,8 @@ def psf_filtered(img, weight, grid, size=15):
     return out
 
 
-def _gaussian(size, d1, d2):
-    """Gaussian of covariance ``[[a - d1, -d2], [-d2, a + d1]]``, whose
-    determinant is ``SIGMA_REF**4``."""
-    s4 = SIGMA_REF**4
-    a = np.sqrt(s4 + d1 * d1 + d2 * d2)
-    yy, xx = np.mgrid[:size, :size] - 0.5 * (size - 1)
-    q = ((a + d1) * xx * xx + 2.0 * d2 * xx * yy + (a - d1) * yy * yy) / s4
-    ker = np.exp(-0.5 * q)
-    return ker / ker.sum()
-
-
-def counter_kernel(psf, strength=0.6, size=15, max_iter=12, tol=1e-4):
-    """Gaussian filter stretched across ``psf``.
-
-    The stretch that makes ``psf * filter`` round is found by iteration, and the
-    filter takes ``strength`` of it. At 0.6 close pairs merge equally in all
-    directions; at 1 the filtered PSF is round. Its determinant is that of the
-    round filter of sigma :data:`SIGMA_REF`, so the noise it leaves is within
-    1.5% of that filter's.
-    """
-    g1, g2, sigma = moments(psf)
-    scale = 2 * sigma**2 / (1 - min(g1**2 + g2**2, 0.25))
-    d1, d2 = scale * g1, scale * g2
-    # Longest stretch that stays well inside the stamp.
-    cap = 3 * SIGMA_REF**2
-    for _ in range(max_iter):
-        shrink = min(1, cap / max(np.hypot(d1, d2), 1e-30))
-        d1, d2 = shrink * d1, shrink * d2
-        g1, g2, sigma = moments(
-            fftconvolve(psf, _gaussian(size, d1, d2), mode="full")
-        )
-        if np.hypot(g1, g2) < tol:
-            break
-        # Damped a little for the PSF's wings.
-        d1 += 1.6 * sigma**2 * g1
-        d2 += 1.6 * sigma**2 * g2
-    return _gaussian(size, strength * d1, strength * d2)
-
-
-def tile_filters(image, weight, wcs, ccds, **gates):
-    """The filter of a tile's outlines, and its PSF-filtered image.
+def tile_filtered(image, weight, wcs, ccds, **gates):
+    """A tile's PSF-filtered image and mean PSF.
 
     @sc [decision:detection.detection_kernel]
 
@@ -401,7 +348,8 @@ def tile_filters(image, weight, wcs, ccds, **gates):
 
     Returns
     -------
-    kernel, filtered : numpy.ndarray
+    filtered : numpy.ndarray
+        The tile cross-correlated with its local coadd PSF
     mean : numpy.ndarray
         The tile's mean PSF
     """
@@ -411,4 +359,4 @@ def tile_filters(image, weight, wcs, ccds, **gates):
         raise ValueError("no accepted PSF model covers the tile")
     mean = grid["psf"][covered].mean(axis=0)
     mean /= mean.sum()
-    return counter_kernel(mean), psf_filtered(image, weight, grid), mean
+    return psf_filtered(image, weight, grid), mean

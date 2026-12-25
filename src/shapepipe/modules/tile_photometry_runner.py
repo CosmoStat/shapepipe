@@ -63,6 +63,7 @@ def tile_photometry_runner(
     header["SATURATE"] = SATURATED["r"]  # the coadd's own card is too high
     weight = fits.getdata(weight_path).astype(np.float32)
 
+    kernel = detection.read_kernel(option("KERNEL_FILE"))
     if option("PSF_MODEL") == "fitted":
         with open(exp_numbers) as f:
             exposures = f.read().split()
@@ -71,7 +72,7 @@ def tile_photometry_runner(
             get_exp_output_dirs(option("PSF_EXP_DIR"), exp_numbers, "psfex_runner"),
             option("PSF_PATTERN"),
         )
-        kernel, filtered, mean = psf_filter.tile_filters(
+        filtered, mean = psf_filter.tile_filtered(
             image, weight, WCS(header), ccds,
             star_thresh=option("STAR_THRESH", int),
             chi2_thresh=option("CHI2_THRESH", float),
@@ -82,7 +83,7 @@ def tile_photometry_runner(
             )
         )
     else:
-        kernel, filtered = detection.read_kernel(option("KERNEL_FILE")), None
+        filtered = None
 
     pixels = 1 / np.sqrt(np.sum((kernel / kernel.sum()) ** 2))
     columns, labels, _, _ = detection.detect_image(

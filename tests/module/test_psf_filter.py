@@ -1,7 +1,6 @@
 """Unit tests for shapepipe.modules.detection_package.psf_filter."""
 
 import math
-from pathlib import Path
 
 import galsim
 import numpy as np
@@ -9,10 +8,8 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 from scipy import ndimage
-from scipy.signal import fftconvolve
 
 from shapepipe.modules.detection_package import psf_filter as pf
-from shapepipe.modules.detection_package.detection import read_kernel
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     BAD_CHI2,
     BAD_RESERVE,
@@ -255,38 +252,8 @@ def test_grid_averages_accepted_models(tmp_path):
     assert (grid["n_exp"] == 1).all()
     assert grid["n_ccd_models"] == 1
     image = np.zeros((1000, 1000), np.float32)
-    kernel, filtered, mean = pf.tile_filters(image, image + 1, w, ccds)
+    filtered, mean = pf.tile_filtered(image, image + 1, w, ccds)
     assert filtered.shape == image.shape
     assert pf.moments(mean)[:2] == pytest.approx((0.04, 0.06), abs=5e-3)
-    g1, g2, _ = pf.moments(kernel)
-    assert g1 < 0 and g2 < 0
     with pytest.raises(ValueError, match="no accepted PSF"):
-        pf.tile_filters(image, image + 1, w, ccds[1:])
-
-
-def _moffat_stamp(fwhm, g1, g2):
-    psf = galsim.Moffat(beta=3.5, fwhm=fwhm).shear(g1=g1, g2=g2)
-    img = psf.drawImage(nx=25, ny=25, scale=1.0).array.astype(float)
-    return img / img.sum()
-
-
-@pytest.mark.parametrize("fwhm, g1, g2", [
-    (4.0, 0.0, 0.0), (3.5, 0.04, 0.0), (4.2, -0.05, 0.04), (5.0, 0.03, -0.06),
-    (5.5, -0.07, -0.03),
-])
-def test_counter_kernel_rounds_the_psf_and_keeps_the_noise(fwhm, g1, g2):
-    """At full strength the filtered PSF is round, and the noise is that of the
-    round filter."""
-    psf = _moffat_stamp(fwhm, g1, g2)
-    kernel = pf.counter_kernel(psf, strength=1.0)
-    assert kernel.shape == (15, 15) and kernel.sum() == pytest.approx(1)
-    assert np.hypot(*pf.moments(fftconvolve(psf, kernel))[:2]) < 2e-4
-    round_filter = read_kernel(
-        Path(__file__).parents[2] / "workflow/config/cfis/gauss_3.0_7x7.conv"
-    )
-    round_filter /= round_filter.sum()
-    assert np.sum(kernel**2) == pytest.approx(np.sum(round_filter**2), rel=0.05)
-    # The default strength leaves 0.4 of what the round filter does.
-    left = pf.moments(fftconvolve(psf, pf.counter_kernel(psf)))
-    alone = pf.moments(fftconvolve(psf, pf.counter_kernel(psf, strength=0)))
-    np.testing.assert_allclose(left[:2], 0.4 * np.array(alone[:2]), atol=3e-3)
+        pf.tile_filtered(image, image + 1, w, ccds[1:])

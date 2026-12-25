@@ -408,7 +408,7 @@ universes:
       shape_measurement.metacal_scheme: fusion_filter
       shape_measurement.metacal_engine: numba
       detection.tile_detection: own
-      detection.detection_kernel: psf_and_counter_stretched
+      detection.detection_kernel: psf_and_round
       detection.detection_threshold_policy: psf_matched_tiles
       detection.deblending_policy: saddle_2sigma
       detection.zero_weight_interpolation: left_out

@@ -99,19 +99,24 @@ decisions:
   detection_kernel:
     label: Filters through which a tile is detected
     rationale: >-
-      Which objects exist is decided on the tile cross-correlated with its local coadd PSF: a
-      round filter selects noise excesses that deconvolve anti-aligned with the PSF, which
-      metacalibration cannot see. Outlines and splits come from a Gaussian stretched across
-      the tile's mean PSF, of the round filter's determinant: on the PSF-filtered tile, close
-      pairs along the PSF merge into one unflagged object, and through a round filter they
-      merge more often than pairs across it. On 16 real tiles the excess of pairs merged along
-      the PSF goes from +0.309 +- 0.081 with the round filter to -0.003 +- 0.088 at 0.6 of
-      the stretch that makes PSF * filter round. The coadd PSF is the mean of the exposures'
-      PSF models on a 16x16 grid, interpolated linearly. Simulations whose PSF is known have
-      no fitted model, and the round filter does both.
+      Which objects exist is decided on the tile cross-correlated with its local coadd PSF,
+      while footprints and blend splits come from a compact round Gaussian (gauss_3.0_7x7.conv).
+      Using the wider PSF-filtered image alone merges 14.5% of close pairs within 3 arcsec,
+      degrades Tractor colours and photo-z for close pairs (8.1% shifting by more than 0.15
+      within 2 arcsec), and misses zero-weight pixel defects. Because the shear sample is
+      detected independently on each metacalibrated image (per_image_detection), the coadd's
+      outline filter does not require an anisotropic counter-stretch: across 10 diverse real
+      tiles (177,512 shear galaxies, 5,271 DESI redshifts), the round Gaussian leaves 99.995%
+      of the shear sample, median colours (<0.2 mmag), DESI photo-z scatter (-0.00028 +- 0.00016),
+      response (+0.36 +- 0.59 x 10^-3), mean shear (~10^-5), and PSF leakage (+0.43 +- 0.47 x 10^-3)
+      unchanged. The coadd PSF is the mean of the exposures' PSF models on a 16x16 grid,
+      interpolated linearly. Simulations whose PSF is known have no fitted model, and the
+      round filter does both.
     options:
+      psf_and_round:
+        label: Existence on the PSF-filtered tile, outlines through the round 3-pixel Gaussian
       psf_and_counter_stretched:
-        label: Existence on the PSF-filtered tile, outlines through the stretched Gaussian
+        label: Existence on the PSF-filtered tile, outlines through a PSF-counter-stretched Gaussian
       round:
         label: A round Gaussian of FWHM 3 pixels for both
   detection_threshold_policy:
