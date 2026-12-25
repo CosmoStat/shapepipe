@@ -135,6 +135,10 @@ class HscStampBundle:
     valid: np.ndarray
 
 
+class TooFewMatches(ValueError):
+    """Too few reference positions match on a coadd to align it with them."""
+
+
 def estimate_astrometric_offset(
     ra_ref,
     dec_ref,
@@ -170,7 +174,7 @@ def estimate_astrometric_offset(
 
     Raises
     ------
-    ValueError
+    TooFewMatches
         If fewer than ``min_matches`` sources survive matching and clipping.
 
     """
@@ -184,7 +188,7 @@ def estimate_astrometric_offset(
     ra_r, dec_r = ra_r[m_r], dec_r[m_r]
     ra_h, dec_h = ra_h[m_h], dec_h[m_h]
     if len(ra_r) < min_matches or len(ra_h) < min_matches:
-        raise ValueError(
+        raise TooFewMatches(
             f"Need at least {min_matches} finite positions in both catalogues "
             f"(got {len(ra_r)} ref, {len(ra_h)} hsc)."
         )
@@ -211,7 +215,7 @@ def estimate_astrometric_offset(
     dist, idx = tree.query(xy_r, distance_upper_bound=max_sep_arcsec)
     matched = np.isfinite(dist) & (idx < len(xy_h))
     if int(np.sum(matched)) < min_matches:
-        raise ValueError(
+        raise TooFewMatches(
             f"Only {int(np.sum(matched))} matches within {max_sep_arcsec}\" "
             f"(need {min_matches})."
         )
@@ -243,7 +247,7 @@ def estimate_astrometric_offset(
 
     n_used = int(np.sum(keep))
     if n_used < min_matches:
-        raise ValueError(
+        raise TooFewMatches(
             f"Only {n_used} clipped matches remain (need {min_matches})."
         )
 
@@ -1383,7 +1387,7 @@ class HscCoadd:
         return paths
 
 
-def galaxy_astrometric_offset(coadd, ra_gal, dec_gal, max_gal=1500):
+def galaxy_astrometric_offset(coadd, ra_gal, dec_gal):
     """Per-Tile Astrometric Offset of an HSC Coadd, Measured on Galaxies.
 
     Centroids reference-catalogue galaxies on the HSC coadd with an iterated
@@ -1398,9 +1402,8 @@ def galaxy_astrometric_offset(coadd, ra_gal, dec_gal, max_gal=1500):
     coadd : HscCoadd
         The HSC coadd.
     ra_gal, dec_gal : array-like
-        Reference positions (degrees) of bright, resolved galaxies.
-    max_gal : int, optional
-        At most this many galaxies, taken evenly from the input order.
+        Reference positions (degrees) of bright, resolved galaxies. All count:
+        the coadd may cover any part of the tile.
 
     Returns
     -------
@@ -1410,8 +1413,6 @@ def galaxy_astrometric_offset(coadd, ra_gal, dec_gal, max_gal=1500):
     """
     ra_gal = np.asarray(ra_gal, dtype=np.float64)
     dec_gal = np.asarray(dec_gal, dtype=np.float64)
-    step = max(1, len(ra_gal) // max_gal)
-    ra_gal, dec_gal = ra_gal[::step][:max_gal], dec_gal[::step][:max_gal]
 
     size = 21
     h = size // 2

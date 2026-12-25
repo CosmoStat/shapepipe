@@ -205,6 +205,22 @@ class _Log:
     warning = error = info
 
 
+def test_a_z_coadd_without_galaxies_to_align_it_is_left_out(tmp_path, monkeypatch):
+    from shapepipe.utilities.hsc import TooFewMatches
+
+    def too_few(*args):
+        raise TooFewMatches("Need at least 10 finite positions.")
+
+    monkeypatch.setattr(sp_ngmix, "HscZBand", too_few)
+    inst = object.__new__(sp_ngmix.Ngmix)
+    inst._w_log = _Log()
+    inst._tile_cat_path = "in-memory-tile"
+    inst._hsc_z_path = str(tmp_path / "WISHES.000.000.z.fits")
+    (tmp_path / "WISHES.000.000.z.fits").touch()
+    assert inst._open_hsc_z(np.zeros(1), np.zeros(1)) is None
+    assert "can't be aligned" in inst._w_log.lines[0]
+
+
 @pytest.mark.parametrize("backend", ["numba", "jax"])
 @pytest.mark.usefixtures("small_jax_batches")
 def test_process_writes_the_z_columns(tmp_path, monkeypatch, backend):
