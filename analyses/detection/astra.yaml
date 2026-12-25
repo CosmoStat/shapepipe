@@ -232,13 +232,15 @@ decisions:
       blank:
         label: Zero
   saturation_level:
-    label: Saturation level read from each image's header
+    label: Saturation level of exposures from their headers, one level for the r coadds
     rationale: >-
       The level is the image's SATURATE header card, less the median sky, and an object with a
       pixel above it has FLAGS bit 4; without the card nothing is saturated. Delivered
-      exposures carry it (every CCD of 2114045p: 65535) and split_exp keeps each CCD's header; a
-      sampled tile (CFIS.186.307) has 9558.7. The PSF-star masks require FLAGS == 0, so the level can
-      remove bright stars from the PSF sample. Values: MASK:star_selection.FLAGS = "== 0";
+      exposures carry it (every CCD of 2114045p: 65535) and split_exp keeps each CCD's header.
+      The r coadds level off at 0.57 to 0.83 of their card, 7,400 to 11,300 counts on 30 tiles.
+      tile_photometry_runner puts tractor_package/tile.py's SATURATED in its place, 5,500 counts,
+      above which Tractor gives a pixel no weight. The PSF-star masks require FLAGS == 0, so the
+      level can remove bright stars from the PSF sample. Values: MASK:star_selection.FLAGS = "== 0";
       MASK:flag.FLAGS = "== 0".
     options:
       header_saturate:

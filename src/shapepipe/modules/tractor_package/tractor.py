@@ -278,7 +278,7 @@ def fit_tile_arrays(
     budget : float or None, optional
         Memory budget in bytes per batch for :func:`jax_backend.chunk_for`.
     point : numpy.ndarray of bool, optional
-        Catalogue rows fitted as point sources, whatever their size.
+        Catalogue rows whose own fit is that of a point source, whatever their size.
 
     Returns
     -------
@@ -435,7 +435,9 @@ def fit_tile_arrays(
             x0=bucket.x0[part],
             y0=bucket.y0[part],
             theta0=theta0[b][part],
-            point=point[bucket.nbr[part]] & bucket.active[part],
+            # Only as the target: in a neighbour's fit a point would leave the
+            # star's halo to the galaxy.
+            point=point[bucket.nbr[part]] & (np.arange(bucket.K) == 0),
             active=bucket.active[part],
             free=bucket.free[part],
             start=fitted[b][part],

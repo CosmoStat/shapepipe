@@ -19,7 +19,7 @@ from shapepipe.modules.detection_package.epochs import epochs
 from shapepipe.modules.detection_package.native_detection import native_columns
 from shapepipe.modules.module_decorator import module_runner
 from shapepipe.modules.tractor_package import TractorPhotometry
-from shapepipe.modules.tractor_package.tile import tile_name_dash
+from shapepipe.modules.tractor_package.tile import SATURATED, tile_name_dash
 from shapepipe.modules.tractor_package.tractor import (
     catalogue_from_dict,
     prepare_hsc_z,
@@ -59,6 +59,7 @@ def tile_photometry_runner(
     image_path, weight_path, headers, exp_numbers = input_file_list
     image, header = fits.getdata(image_path, header=True)
     image = image.astype(np.float32)
+    header["SATURATE"] = SATURATED["r"]  # the coadd's own card is too high
     weight = fits.getdata(weight_path).astype(np.float32)
 
     if option("PSF_MODEL") == "fitted":
