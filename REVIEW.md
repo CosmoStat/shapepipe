@@ -8,7 +8,7 @@
   - `workflow/scripts/completeness.py` `expect` counts kept in sync with stage outputs (and `tile_detect` single `sexcat*.fits` assumption).
   - `workflow/bin/sp` safety (no destructive in-place patterns; preserve atomic replacement assumptions) and `scripts/sh/*v2.0.bash` compatibility with `sp_validation` image simulations.
   - PSF hold-out star semantics (`validation_psf-*` / `full_starcat_<run>.hdf5` 20% hold-out vs 80% fit stars).
-- **Real verification**: science or workflow PRs should state what ran (container `pytest`, `verify.py` fixture stage, and plots when a scientific quantity changes).
+- **Real verification**: science or workflow PRs should state what ran (container `pytest`, `sp run` + `workflow/scripts/compare_runs.py` on real tiles, and plots when a scientific quantity changes).
 
 ## How to report findings
 - Cite exact `file:line` evidence and explain the concrete pipeline, scientific, or workflow failure mode.

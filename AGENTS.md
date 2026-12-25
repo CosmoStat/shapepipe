@@ -23,7 +23,7 @@ See `tests/README.md`, `workflow/README.md`, and `docs/source/workflow.md` for d
 ## Development workflow
 
 - **`develop` is the integration branch** (`main` / `master` are release branches). Redesign what you touch into the cleanest shape rather than stapling onto an old design. Open a PR when a human should review the change (a new interface, a change in a scientific quantity, or anything collaborators run by hand).
-- **Rapid iteration:** a PR that changes science defaults does not need a completed full rerun to merge — state what the rerun is expected to show and verify on the real fixture (`.claude/skills/verify/SKILL.md`).
+- **Rapid iteration:** a PR that changes science defaults does not need a completed full rerun to merge — state what the rerun is expected to show and verify on real tiles with `sp run` and `workflow/scripts/compare_runs.py`.
 - **Project knowledge:** durable decisions live in PRs, issues, docstrings, `docs/`, and `astra.yaml`. Any local `.felt/` directory is gitignored and machine-local.
 
 ## Scientific decisions (`astra.yaml`)
@@ -50,7 +50,9 @@ See `tests/README.md`, `workflow/README.md`, and `docs/source/workflow.md` for d
   ```bash
   pytest --ignore=tests/science
   ```
-- Run the real-data 1-tile fixture check before committing science or workflow changes (see `.claude/skills/verify/SKILL.md`):
+- Compare a change against a baseline on real tiles with `sp run` and `workflow/scripts/compare_runs.py`:
   ```bash
-  uv run workflow/scripts/verify.py --stage <stage> --baseline <baseline-dir> --out <out-dir>
+  workflow/bin/sp run -c <run.yaml>
+  workflow/bin/sp container exec python workflow/scripts/compare_runs.py summarize <run-dir> -o run.json
+  workflow/bin/sp container exec python workflow/scripts/compare_runs.py compare baseline.json run.json
   ```
