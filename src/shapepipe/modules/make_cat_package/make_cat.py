@@ -16,11 +16,12 @@ import h5py
 import numpy as np
 from sqlitedict import decode as _sqlite_decode
 
+from shapepipe.modules.ngmix_package.batches import HSC_BANDS
 from shapepipe.modules.ngmix_package.exposures import doubles
 from shapepipe.modules.ngmix_package.ngmix import (
-    HSC_Z_COLUMNS,
     PER_IMAGE_COLUMNS,
     get_mcal_flags,
+    hsc_columns,
     get_mcal_types_fail,
     get_type_flags,
 )
@@ -808,27 +809,25 @@ class SaveCatalogue:
                     values[found] = data[col][src_idx]
                     self._add2dict(f"NGMIX_{col.upper()}_{key}", values)
 
-        # HSC z band columns (ngmix HSC_Z_DIR), present only in a joint
-        # r + z run: NGMIX_HSC_Z, NGMIX_SNR_R and NGMIX_FLUX[_ERR]_Z per
-        # metacal type, and the object's z PSF from the noshear table. Rows
-        # ngmix never fit get HSC_Z 0 and NaN elsewhere.
-        if "hsc_z" in ngmix_cat_file.get_data().dtype.names:
-            for key in self._key_ends:
-                data = ngmix_cat_file.get_data(key)
-                cols = {
-                    f"HSC_Z_{key}": "hsc_z", f"SNR_R_{key}": "s2n_r",
-                    f"FLUX_Z_{key}": "flux_z",
-                    f"FLUX_ERR_Z_{key}": "flux_err_z",
-                }
-                if key == "NOSHEAR":
-                    cols.update({
-                        c.upper(): c for c in HSC_Z_COLUMNS
-                        if c.endswith(("orig_z", "reconv_z"))
-                    })
-                for out, col in cols.items():
-                    values = np.full(n_obj, 0 if col == "hsc_z" else np.nan)
-                    values[found] = data[col][src_idx]
-                    self._add2dict(f"NGMIX_{out}", values)
+        # Columns of a fit joint with Subaru's coadds (ngmix HSC_Z_DIR and
+        # HSC_G_DIR): NGMIX_SNR_R, and for each band NGMIX_HSC_<B>,
+        # NGMIX_SNR_<B> and NGMIX_FLUX[_ERR]_<B> per metacal type, and the
+        # object's PSF in it from the noshear table. Rows ngmix never fit get
+        # HSC_<B> 0 and NaN elsewhere.
+        names = ngmix_cat_file.get_data().dtype.names
+        bands = [band for band in HSC_BANDS if f"hsc_{band}" in names]
+        for key in self._key_ends if bands else ():
+            data = ngmix_cat_file.get_data(key)
+            for col in ["s2n_r", *(c for b in bands for c in hsc_columns(b))]:
+                if "psf" not in col:
+                    out = f"{col.upper().replace('S2N', 'SNR')}_{key}"
+                elif key == "NOSHEAR":
+                    out = col.upper()
+                else:
+                    continue
+                values = np.full(n_obj, 0 if col.startswith("hsc") else np.nan)
+                values[found] = data[col][src_idx]
+                self._add2dict(f"NGMIX_{out}", values)
 
         ngmix_cat_file.close()
 

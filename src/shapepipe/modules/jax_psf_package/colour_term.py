@@ -128,6 +128,25 @@ GALAXY_MAG_VDCR = np.array(
     dtype=np.float64,
 )
 
+# The colour term of Subaru g. The PSF model that comes with the coadds is one for
+# every object; T of an object's PSF is the model's times exp(hsc_g_dlnT). Fitted on
+# 122,746 single stars in 743 coadds. ``b_ln_hsc_g`` is -<ln(lam / 480 nm)> of the
+# photons in the band; HSC_G_BLN_REF is the mean of stars of G = 18 to 20, and
+# HSC_G_OFFSET the model's error there.
+LAM_REF_HSC_G_NM: float = 480.0
+HSC_G_P_SEE: float = 0.514
+HSC_G_DT_OPT_ARCSEC2: float = -0.0173
+HSC_G_BLN_REF: float = -0.02445
+HSC_G_OFFSET: float = 0.00135
+# Mean b_ln_hsc_g of the shear sample, overall and at GALAXY_MAG_KNOTS, and its shift
+# per unit SFD E(B-V), by the dust law of MW_DUST_DBLN_PER_EBV.
+MEAN_GALAXY_BLN_HSC_G: float = -0.00794
+GALAXY_MAG_BLN_HSC_G = np.array(
+    [-0.02485, -0.02169, -0.01668, -0.01271, -0.00947, -0.00649, -0.00414, -0.00199, -0.00022, 0.00075],
+    dtype=np.float64,
+)
+MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
+
 
 @dataclass(frozen=True)
 class MegacamChromaticTensor:
@@ -219,34 +238,50 @@ def gaia_star_spectral_moments(
     return b_ln, v_dcr, valid
 
 
+def hsc_g_dlnT(b_ln_hsc_g, T_psf_arcsec2):
+    """ln(T of an object's PSF in Subaru g / T of the coadd's PSF model)."""
+    slope = HSC_G_P_SEE + HSC_G_DT_OPT_ARCSEC2 / T_psf_arcsec2
+    return HSC_G_OFFSET + slope * (b_ln_hsc_g - HSC_G_BLN_REF)
+
+
 def galaxy_fallback_spectral_moments(
     mag_r: Optional[np.ndarray],
     n: Optional[int] = None,
-) -> tuple[np.ndarray, np.ndarray]:
-    """Mean five-band shear-sample ``(b_ln, v_dcr_45)`` at each galaxy's r magnitude.
+) -> dict[str, np.ndarray]:
+    """Mean five-band shear-sample ``b_ln``, ``v_dcr_45`` and ``b_ln_hsc_g`` at each
+    galaxy's r magnitude.
 
-    Interpolates ``(GALAXY_MAG_KNOTS, GALAXY_MAG_BLN, GALAXY_MAG_VDCR)`` linearly
-    in ``mag_r`` with flat clamping beyond the end knots. Non-finite or unphysical
-    magnitudes (such as SExtractor's ``99.0`` sentinel), or ``mag_r is None``,
-    receive ``(MEAN_GALAXY_BLN_644, MEAN_GALAXY_VDCR)``.
+    Interpolates each moment's table linearly in ``mag_r`` with flat clamping beyond
+    the end knots. Non-finite or unphysical magnitudes (such as SExtractor's ``99.0``
+    sentinel), or ``mag_r is None``, receive the sample's mean.
     """
     if mag_r is None:
         if n is None:
             raise ValueError("n is required when mag_r is None")
-        return (
-            np.full(int(n), MEAN_GALAXY_BLN_644, dtype=np.float64),
-            np.full(int(n), MEAN_GALAXY_VDCR, dtype=np.float64),
-        )
+        mag_r = np.full(int(n), np.nan)
     mr = np.asarray(mag_r, dtype=np.float64)
     ok = np.isfinite(mr) & (mr > 0.0) & (mr < 50.0)
     safe = np.where(ok, mr, GALAXY_MAG_KNOTS[0])
-    b_ln = np.where(
-        ok, np.interp(safe, GALAXY_MAG_KNOTS, GALAXY_MAG_BLN), MEAN_GALAXY_BLN_644
-    )
-    v_dcr = np.where(
-        ok, np.interp(safe, GALAXY_MAG_KNOTS, GALAXY_MAG_VDCR), MEAN_GALAXY_VDCR
-    )
-    return b_ln, v_dcr
+    return {
+        name: np.where(ok, np.interp(safe, GALAXY_MAG_KNOTS, table), mean)
+        for name, table, mean in (
+            ("b_ln", GALAXY_MAG_BLN, MEAN_GALAXY_BLN_644),
+            ("v_dcr_45", GALAXY_MAG_VDCR, MEAN_GALAXY_VDCR),
+            ("b_ln_hsc_g", GALAXY_MAG_BLN_HSC_G, MEAN_GALAXY_BLN_HSC_G),
+        )
+    }
+
+
+def redden_moments(moments, ebv):
+    """Galaxy spectral ``moments`` as seen through the Milky Way's dust ``ebv``."""
+    return {
+        name: np.asarray(moments[name], dtype=np.float64) + slope * ebv
+        for name, slope in (
+            ("b_ln", MW_DUST_DBLN_PER_EBV),
+            ("v_dcr_45", MW_DUST_DVDCR_PER_EBV),
+            ("b_ln_hsc_g", MW_DUST_DBLN_HSC_G_PER_EBV),
+        )
+    }
 
 
 def _read_gaia_table(

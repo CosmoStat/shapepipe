@@ -112,6 +112,15 @@ def r_band_moments(wave, f_nu, z_grid):
     return b_ln, v_dcr
 
 
+def hsc_g_moment(wave_um, f_nu, z_grid, response):
+    """``-<ln(lam / LAM_REF_HSC_G_NM)>`` of every template's photons in Subaru g,
+    at every redshift node. ``response`` is that band's ``resp_cube``."""
+    from shapepipe.modules.jax_psf_package.colour_term import LAM_REF_HSC_G_NM
+
+    ln_lam = np.log(wave_um * 1e3 * (1 + z_grid[:, None]) / LAM_REF_HSC_G_NM)
+    return (-(response * ln_lam) @ f_nu.T / (response @ f_nu.T)).astype(np.float32)
+
+
 def _calzetti_k(wave_um: np.ndarray) -> np.ndarray:
     """Calzetti et al. (2000) dust attenuation curve k(lambda), R_V = 4.05."""
     w = np.clip(wave_um, 0.0912, 2.2)
@@ -882,17 +891,17 @@ class FrostzTrainer:
         bank_names: tuple[str, str] = ("own_deep", "own_all"),
     ) -> tuple[int, str]:
         """Write a ``frostz_bundle.npz`` and return ``(size_bytes, md5)``."""
-        b_ln, v_dcr = self.b_ln, self.v_dcr
+        b_ln, v_dcr, f_nu = self.b_ln, self.v_dcr, self.f_nu_raw
         if corrected_moments and mode in ("a0", "ag", "ak"):
             delta = (lik["a0"] - np.mean(lik["a0"]))[None, :].copy()
             if mode == "ag":
                 delta = delta + lik["ag"][self.group]
             elif mode == "ak":
                 delta = delta + lik["ak"]
-            f_corr = self.f_nu_raw * np.exp(
+            f_nu = self.f_nu_raw * np.exp(
                 np.clip(delta @ np.asarray(self.basis_j).T, -3.0, 3.0)
             )
-            b_ln, v_dcr = r_band_moments(self.wave_um, f_corr, self.z_grid)
+            b_ln, v_dcr = r_band_moments(self.wave_um, f_nu, self.z_grid)
 
         out_path.parent.mkdir(parents=True, exist_ok=True)
         np.savez_compressed(
@@ -905,6 +914,10 @@ class FrostzTrainer:
             flux=lik["flux"].astype(np.float32),
             b_ln=b_ln.astype(np.float32),
             v_dcr=v_dcr.astype(np.float32),
+            b_ln_hsc_g=hsc_g_moment(
+                self.wave_um, f_nu, self.z_grid,
+                np.asarray(self.resp_cube[:, BANDS.index("g")]),
+            ),
             err_scale=np.exp(lik["lnalpha"]).astype(np.float32),
             err_floor=np.exp(lik["lnsig"]).astype(np.float32),
             **{

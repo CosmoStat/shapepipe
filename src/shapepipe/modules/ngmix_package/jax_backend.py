@@ -294,10 +294,9 @@ class JaxEngine:
         for key, idx in sorted(buckets(objects, by_bands=by_bands).items()):
             if by_bands:
                 n_e, n, n_bands = key
-                joint = n_bands > 1
             else:
                 n_e, n = key
-                n_bands, joint = 1, None
+                n_bands = 1
             batch = lanes(self.batch_size, n)
             for k in range(0, len(idx), batch):
                 chunk = idx[k:k + batch]
@@ -306,7 +305,7 @@ class JaxEngine:
                 cs[:len(chunk)] = [cen_sigmas[i] for i in chunk]
                 out = jax.device_get(self._fn(n, program, n_bands)(*arrays.values(), cs))
                 for j, i in enumerate(chunk):
-                    results[i] = split(out, j, program, joint=joint)
+                    results[i] = split(out, j, program)
         return results
 
 

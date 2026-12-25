@@ -608,16 +608,17 @@ def fit_tile_arrays(
     return out, eng_name
 
 
-def prepare_hsc_z(
+def prepare_hsc(
     cat: dict[str, np.ndarray],
     tile_id: str | float | tuple[int, int],
-    hsc_z_dir: str | Path,
+    band: str,
+    hsc_dir: str | Path,
     prepared_dir: str | Path,
 ) -> Path:
-    """Align the tile's Subaru z coadd to its bright resolved galaxies and write
-    it to ``prepared_dir``.
+    """Align the tile's Subaru coadd in ``band``, z or g, to its bright resolved
+    galaxies and write it to ``prepared_dir``.
 
-    Returns ``hsc_z.pkl``, which :meth:`HscCoadd.load_prepared` opens. A tile
+    Returns ``hsc_<band>.pkl``, which :meth:`HscCoadd.load_prepared` opens. A tile
     without a coadd, or with one that can't be aligned, has the reason there.
     """
     from shapepipe.utilities.hsc import (
@@ -626,8 +627,8 @@ def prepare_hsc_z(
 
     prepared_dir = Path(prepared_dir)
     prepared_dir.mkdir(parents=True, exist_ok=True)
-    pkl = prepared_dir / "hsc_z.pkl"
-    paths = [Path(hsc_z_dir) / name for name in tile.band_filenames(tile_id, "z")]
+    pkl = prepared_dir / f"hsc_{band}.pkl"
+    paths = [Path(hsc_dir) / name for name in tile.band_filenames(tile_id, band)]
     path = next(filter(Path.exists, paths), None)
     # Bright, unflagged and resolved: FLUX_RADIUS above 1.3 times the stellar
     # locus, the peak of bright objects' FLUX_RADIUS.
@@ -637,7 +638,7 @@ def prepare_hsc_z(
     ref = bright & (radius > 1.3 * (edges[np.argmax(counts)] + 0.025))
     try:
         if path is None:
-            raise TooFewMatches(f"no Subaru z coadd in {hsc_z_dir}.")
+            raise TooFewMatches(f"no Subaru {band} coadd in {hsc_dir}.")
         coadd = HscCoadd(path)
         offset = galaxy_astrometric_offset(
             coadd, cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
@@ -645,7 +646,7 @@ def prepare_hsc_z(
     except TooFewMatches as err:
         pkl.write_bytes(pickle.dumps(str(err)))
     else:
-        coadd.save_prepared(prepared_dir, offset)
+        coadd.save_prepared(pkl, offset)
     return pkl
 
 
@@ -685,8 +686,8 @@ class TractorPhotometry:
         The detection catalogue, read from ``det_cat_path`` unless given.
     preloaded : dict, optional
         ``(image, inverse variance, header)`` of bands already in memory.
-    prepared_z : path-like, optional
-        ``hsc_z.pkl`` of :func:`prepare_hsc_z`, whose planes are the z band
+    prepared : dict, optional
+        ``{band: path}`` of :func:`prepare_hsc`, whose planes are that band's
         when it is the coadd that ``band_dirs`` holds.
     unfitted_map : path-like, optional
         Healsparse map of sky that no catalogue uses: objects inside it get no
@@ -719,7 +720,7 @@ class TractorPhotometry:
         sp_run: str | Path | None = None,
         cat: dict[str, np.ndarray] | None = None,
         preloaded: dict[str, tuple[np.ndarray, np.ndarray | None, fits.Header]] | None = None,
-        prepared_z: str | Path | None = None,
+        prepared: dict[str, str | Path] | None = None,
         unfitted_map: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
@@ -740,7 +741,7 @@ class TractorPhotometry:
         )
         self.cat = cat
         self.preloaded = dict(preloaded) if preloaded else {}
-        self.prepared_z = prepared_z
+        self.prepared = prepared or {}
         self.unfitted_map = unfitted_map
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
@@ -799,17 +800,16 @@ class TractorPhotometry:
             )[0]
             for b in self.bands if b not in self.preloaded
         }
-        z_coadd = None
-        if self.prepared_z and "z" in files:
+        coadds = {}
+        for band in self.prepared.keys() & files.keys():
             from shapepipe.utilities.hsc import HscCoadd, TooFewMatches
 
             try:
-                z_coadd = HscCoadd.load_prepared(self.prepared_z)
+                coadd = HscCoadd.load_prepared(self.prepared[band])
             except TooFewMatches:
-                pass
-            else:
-                if not os.path.samefile(z_coadd.path, files["z"]):
-                    z_coadd = None
+                continue
+            if os.path.samefile(coadd.path, files[band]):
+                coadds[band] = coadd
         bands_loaded: list[str] = list(self.bands)
         psfs: list[np.ndarray] = []
         band_info: dict[str, dict[str, Any]] = {}
@@ -819,10 +819,11 @@ class TractorPhotometry:
             if band_name in self.preloaded:
                 raw_im, raw_iv, hdr_b = self.preloaded[band_name]
                 img_b, iv_b, good_b = tile.prepare_band_arrays(raw_im, raw_iv)
-            elif band_name == "z" and z_coadd is not None:
-                hdr_b = z_coadd.wcs_header.copy()
+            elif band_name in coadds:
+                coadd = coadds[band_name]
+                hdr_b = coadd.wcs_header.copy()
                 img_b, iv_b, good_b = tile.hsc_phot_from_raw(
-                    z_coadd.image, z_coadd.mask, z_coadd.variance, z_coadd.mask_bits
+                    coadd.image, coadd.mask, coadd.variance, coadd.mask_bits
                 )
             else:
                 img_b, iv_b, hdr_b, good_b = tile.load_band_image(

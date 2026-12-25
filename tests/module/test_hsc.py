@@ -644,7 +644,7 @@ def test_coadd_psf_degree2_spatial_variation_and_header_filter(tmp_path):
     sky = coadd.wcs.all_pix2world(pos, 0).T
     off = hsc.AstrometricOffset(0.02, -0.01, 0.003, 0.004, 0.02, 0.02, 42)
     whole = coadd.extract_stamps(*sky, astrometric_offset=off)
-    coadd.save_prepared(tmp_path, off)
+    coadd.save_prepared(tmp_path / "hsc_z.pkl", off)
     loaded = hsc.HscCoadd.load_prepared(tmp_path / "hsc_z.pkl")
     assert loaded.offset == off
     assert isinstance(loaded.image, np.memmap) and not loaded.image.flags.writeable

@@ -75,7 +75,7 @@ def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag)
     assert re.search(r"^export SP_UNFITTED_MAP='.*_n8\.hsp'$", ph, re.MULTILINE)
     assert "export SP_PSFEX_REG_PRIOR='stack5'" in psf
     assert f"export SP_GAIA_COLOUR_CAT='{campaign.root}/inputs/aux/gaia_dr3_unions.h5'" in psf
-    for name in ("hsc_z", "per_image", "colour", "tractor", "frostz"):
+    for name in ("hsc", "hsc_z", "per_image", "colour", "tractor", "frostz"):
         assert f"final_cat_{name}.param" in merge
     assert "--aperture-param" in merge
 

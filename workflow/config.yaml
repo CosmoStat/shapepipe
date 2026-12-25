@@ -229,6 +229,10 @@ gaia_colour_cat:
 # hsc_z_dir holds the coadds, WISHES.<x>.<yyy>.z.fits: inputs.tiles unless set, on data with
 # photometry; with "", or unset on a simulation, shapes are fitted in r alone.
 hsc_z_dir:
+# The same with Subaru g, whose coadds are calexp-CFIS_<x>_<y>.fits: with both, shapes are
+# fitted in every one of r, z and g that an object has. The g PSF follows each galaxy's
+# colour on data. Unset, g stays out; for data its coadds are in inputs.tiles.
+hsc_g_dir:
 
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
 # gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its

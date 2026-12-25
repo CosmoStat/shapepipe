@@ -73,6 +73,7 @@ sheared image's own selected rows.
 """
 
 import math
+from typing import NamedTuple
 
 import numpy as np
 from numba import njit
@@ -837,65 +838,75 @@ def row_on_stamp(row, epochs, names, shape):
     return masks, origins
 
 
-def row_takes_z(
-    row, r_names, z_epoch, z_bmask, z_sigma, z_psf_wrong,
-    z_psf_offset=(0.0, 0.0),
-):
-    """Whether a detected row is fitted jointly with the HSC z stamp.
+class HscEpoch(NamedTuple):
+    """What decides whether a row is fitted on a Subaru coadd's stamp: its band,
+    the mask of its defects, its reconvolution sigma [arcsec], the pixels where
+    the coadd's PSF model is wrong, and the offset ``(row, col)`` of its PSF."""
 
-    A row takes z when it has at least one r epoch, the z stamp shows its
-    unsheared centre (not hidden by z defects), and the z coadd PSF is right
-    there. ``z_epoch`` is in the metacalibrated stamp's frame, shifted by
-    ``-z_psf_offset`` relative to the input stamp where ``z_bmask`` and
-    ``z_psf_wrong`` live, so both checks add ``z_psf_offset`` back.
+    band: str
+    bmask: np.ndarray
+    sigma: float
+    psf_wrong: np.ndarray
+    psf_offset: np.ndarray
+
+
+def hsc_epochs(hsc_obs, sigma, psf_offset):
+    """The :class:`HscEpoch` of each ``(band, observation)`` of ``hsc_obs``, whose
+    stamps end the lists ``sigma`` and ``psf_offset``."""
+    n = len(sigma) - len(hsc_obs)
+    return [
+        HscEpoch(band, defect_masks([obs])[0], s, obs.meta["psf_wrong"], offset)
+        for (band, obs), s, offset in zip(hsc_obs, sigma[n:], psf_offset[n:])
+    ]
+
+
+def row_takes(row, r_names, epoch, hsc):
+    """Whether a detected row is fitted jointly with a Subaru stamp.
+
+    It is when it has at least one r epoch, the stamp shows its unsheared
+    centre (not hidden by defects), and the coadd's PSF is right there.
+    ``epoch`` is in the metacalibrated stamp's frame, shifted by
+    ``-hsc.psf_offset`` relative to the input stamp where ``hsc.bmask`` and
+    ``hsc.psf_wrong`` live, so both checks add the offset back.
     """
-    z_raw = Epoch(
-        z_epoch.jmat,
-        (
-            z_epoch.cen[0] + float(z_psf_offset[0]),
-            z_epoch.cen[1] + float(z_psf_offset[1]),
-        ),
-    )
+    raw = Epoch(epoch.jmat, tuple(np.add(epoch.cen, hsc.psf_offset)))
     return (
         not row["epochs"].isdisjoint(r_names)
-        and visible(row, z_raw, z_bmask, z_sigma)
+        and visible(row, raw, hsc.bmask, hsc.sigma)
         and not psf_wrong_at(
-            z_psf_wrong,
-            *z_raw.pixel(*row["unshear"] @ (row["u"], row["v"])),
+            hsc.psf_wrong, *raw.pixel(*row["unshear"] @ (row["u"], row["v"])),
         )
     )
 
 
-def prepare_row_for_stamp(
-    row, epochs, r_names, shape, z_bmask=None, z_sigma=None, z_psf_wrong=None,
-    z_psf_offset=None,
-):
-    """Decide whether ``row`` takes z and build its neighbour masks and origins.
+def prepare_row_for_stamp(row, epochs, r_names, shape, hsc=()):
+    """Decide which Subaru bands ``row`` takes and build its masks and origins.
 
-    Shared by the numba and JAX engines so the z-selection rule and stamp
-    masking exist once. When ``z_bmask`` is given, ``epochs[-1]`` is the z
-    epoch and ``r_names`` names the r epochs before it.
+    Shared by the numba and JAX engines. ``epochs`` holds the r epochs, named
+    in ``r_names``, and then one for each :class:`HscEpoch` of ``hsc``.
 
     Returns
     -------
-    joint : bool
-    n : int
-        Number of leading epochs in ``epochs`` that enter this row's fit.
+    bands : list of str
+        The Subaru bands of this row's fit.
+    use : numpy.ndarray of int
+        The epochs of its fit.
     masks : numpy.ndarray
-        ``(n, N, N)`` bool mask from :func:`row_on_stamp`.
+        ``(len(use), N, N)`` bool mask from :func:`row_on_stamp`.
     origins : numpy.ndarray
-        ``(n, 2)`` row centres ``(row, col)`` on those epochs.
+        ``(len(use), 2)`` row centres ``(row, col)`` on those epochs.
     """
-    has_z = z_bmask is not None
-    joint = has_z and row_takes_z(
-        row, r_names, epochs[-1], z_bmask, z_sigma, z_psf_wrong,
-        z_psf_offset=(0.0, 0.0) if z_psf_offset is None else z_psf_offset,
+    n_r = len(epochs) - len(hsc)
+    taken = [
+        k for k, h in enumerate(hsc) if row_takes(row, r_names, epochs[n_r + k], h)
+    ]
+    bands = [hsc[k].band for k in taken]
+    use = np.array([*range(n_r), *(n_r + k for k in taken)])
+    masks, origins = row_on_stamp(
+        dict(row, epochs=row["epochs"] | set(bands)),
+        [epochs[e] for e in use], [*r_names, *bands], shape,
     )
-    row_use = dict(row, epochs=row["epochs"] | {"z"}) if joint else row
-    n = len(epochs) - (has_z and not joint)
-    names = list(r_names) + (["z"] if has_z else [])
-    masks, origins = row_on_stamp(row_use, epochs[:n], names, shape)
-    return joint, n, masks, origins
+    return bands, use, masks, origins
 
 
 def stamp_epochs(jac, offset, shape):

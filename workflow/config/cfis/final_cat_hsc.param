@@ -1,0 +1,9 @@
+# Column that a joint fit of r and Subaru's coadds adds, in z, g or both: the workflow
+# appends this list to final_cat.param when hsc_z_dir or hsc_g_dir is set.
+
+# matched-filter S/N of the r epochs alone (NGMIX_SNR_<TYPE> counts all fitted bands)
+NGMIX_SNR_R_1M
+NGMIX_SNR_R_1P
+NGMIX_SNR_R_2M
+NGMIX_SNR_R_2P
+NGMIX_SNR_R_NOSHEAR

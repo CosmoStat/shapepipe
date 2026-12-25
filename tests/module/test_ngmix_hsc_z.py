@@ -60,15 +60,15 @@ def _fit(stamp):
 
 def test_joint_fit_has_two_fluxes_and_the_z_psf():
     stamp, z = _stamp_and_z()
-    stamp.z = z
+    stamp.hsc = {"z": z}
     res, psf, _ = _fit(stamp)
     for t in sp_ngmix.METACAL_TYPES:
         assert res[t]["flags"] == 0
-        assert np.shape(res[t]["flux"]) == (2,)
+        assert res[t]["flux_z"] > 0
         assert res[t]["hsc_z"] == 1
         assert res[t]["s2n"] > 1.1 * res[t]["s2n_r"]
-    assert stamp.z_psf is not None
-    assert stamp.z_psf["orig"]["n_epoch"] == 1
+    assert "z" in stamp.hsc_psf
+    assert stamp.hsc_psf["z"]["orig"]["n_epoch"] == 1
     assert psf["n_epoch"] == 3
 
 
@@ -77,7 +77,7 @@ def test_without_z_the_fit_is_r_only():
     res, psf, _ = _fit(stamp)
     assert np.ndim(res["noshear"]["flux"]) == 0
     assert res["noshear"]["hsc_z"] == 0
-    assert stamp.z_psf is None
+    assert not stamp.hsc_psf
     assert psf["n_epoch"] == 3
 
 
@@ -85,16 +85,72 @@ def test_z_raises_the_signal_to_noise():
     stamp, z = _stamp_and_z()
     s2n_r = _fit(stamp)[0]["noshear"]["s2n"]
     stamp, z = _stamp_and_z()
-    stamp.z = z
+    stamp.hsc = {"z": z}
     s2n_rz = _fit(stamp)[0]["noshear"]["s2n"]
     assert s2n_rz > 1.1 * s2n_r
 
 
-def test_catalogue_z_columns_only_with_hsc_z():
-    off = sp_ngmix.empty_metacal_output()
-    on = sp_ngmix.empty_metacal_output(hsc_z=True)
-    assert not set(sp_ngmix.HSC_Z_COLUMNS) & set(off["noshear"])
-    assert set(sp_ngmix.HSC_Z_COLUMNS) <= set(on["noshear"])
+def test_catalogue_has_the_columns_of_the_bands_it_fits():
+    z, g = (set(sp_ngmix.hsc_columns(b)) for b in "zg")
+    for bands, has in (((), set()), (("z",), z), (("g",), g), (("z", "g"), z | g)):
+        cols = sp_ngmix.empty_metacal_output(hsc_bands=bands)["noshear"]
+        assert set(cols) & (z | g) == has
+        assert ("s2n_r" in cols) == bool(bands)
+
+
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_r_z_and_g_are_fitted_together(backend):
+    """Three bands give three fluxes and PSFs. The same stamp as z or as g gives
+    one fit under the other name, and more bands more S/N."""
+    if backend == "jax":
+        pytest.importorskip("jax")
+    be = sp_ngmix.make_backend(backend, weight_source="exposure_weight")
+
+    def fit(**hsc):
+        stamp, _ = _stamp_and_z(seed=21)
+        stamp.hsc = hsc
+        prior, rng = sp_ngmix.object_prior(stamp)
+        return be.fit([sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)])[0], stamp
+
+    z, g = (_stamp_and_z(seed=s)[1] for s in (21, 22))
+    g["gal"] = 0.5 * g["gal"]
+    (three, stamp), (as_z, _), (as_g, _) = fit(z=z, g=g), fit(z=z), fit(g=z)
+    assert stamp.hsc_failure is None and list(stamp.hsc_psf) == ["z", "g"]
+    assert three.orig["n_epoch"] == as_z.orig["n_epoch"]
+    for t in sp_ngmix.METACAL_TYPES:
+        a, b, c = (r.resdict[t] for r in (three, as_z, as_g))
+        assert [(x["hsc_z"], x["hsc_g"]) for x in (a, b, c)] == [(1, 1), (1, 0), (0, 1)]
+        assert (b["flux_z"], b["s2n_z"], b["s2n_r"]) == (c["flux_g"], c["s2n_g"], c["s2n_r"])
+        assert "flux_g" not in b and "flux_z" not in c
+        assert np.isclose(a["flux_z"] / a["flux_g"], 2 * b["flux_z"] / a["flux_z"], rtol=0.15)
+        assert a["s2n"] > b["s2n"] > b["s2n_r"]
+        assert np.isclose(
+            a["s2n"], np.sqrt(sum(a[f"s2n_{x}"] ** 2 for x in "rzg")), rtol=0.02)
+
+
+def test_the_g_psf_is_stretched_to_the_colour():
+    """T changes as the colour term says, the flux and the centre don't."""
+    from shapepipe.modules.jax_psf_package import colour_term as ct
+
+    offset, scale = np.array([0.3, -0.4]), 0.168
+    psf = galsim.Convolve(
+        galsim.Moffat(beta=3.0, fwhm=0.6).shear(g1=0.05), galsim.Pixel(scale)
+    ).drawImage(nx=51, ny=51, scale=scale, method="no_pixel", offset=offset[::-1]).array.astype(float)
+
+    def moments(im):
+        m = galsim.hsm.FindAdaptiveMom(galsim.ImageD(im))
+        T = 2 * (m.moments_sigma * scale) ** 2 / np.sqrt(1 - m.observed_shape.e**2)
+        return T, m.observed_shape.g1, m.moments_centroid.x, m.moments_centroid.y
+
+    before = moments(psf)
+    for b_ln in (-0.06, ct.HSC_G_BLN_REF, 0.01):
+        out = sp_ngmix.hsc_g_psf(psf, offset, scale, b_ln)
+        after = moments(out)
+        dlnT = ct.HSC_G_OFFSET + (0.514 - 0.0173 / before[0]) * (b_ln - ct.HSC_G_BLN_REF)
+        assert np.isclose(np.log(after[0] / before[0]), dlnT, atol=2e-5)
+        assert np.allclose(after[1:], before[1:], atol=1e-4)
+        assert np.isclose(out.sum(), psf.sum(), rtol=2e-3)
 
 
 @pytest.mark.parametrize("backend", ["numba", "jax"])
@@ -104,13 +160,13 @@ def test_failed_joint_fit_is_the_r_only_fit(backend):
         pytest.importorskip("jax")
     stamp, z = _stamp_and_z()
     z["offset"] = None
-    stamp.z = z
+    stamp.hsc = {"z": z}
     be = sp_ngmix.make_backend(backend, weight_source="exposure_weight")
     prior, rng = sp_ngmix.object_prior(stamp)
     job = sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)
     res, psf, orig = be.fit([job])[0]
-    assert isinstance(stamp.z_failure, ValueError)
-    assert stamp.z is None and stamp.z_psf is None
+    assert isinstance(stamp.hsc_failure, ValueError)
+    assert not stamp.hsc and not stamp.hsc_psf
 
     r_stamp, _ = _stamp_and_z()
     prior, rng = sp_ngmix.object_prior(r_stamp)
@@ -138,12 +194,12 @@ def test_failed_z_psf_falls_back_to_r_only(backend):
 
     stamp, z = _stamp_and_z()
     z["psf"] = np.zeros_like(z["psf"])
-    stamp.z = z
+    stamp.hsc = {"z": z}
     be = sp_ngmix.make_backend(backend, weight_source="exposure_weight")
     prior, rng = sp_ngmix.object_prior(stamp)
     res, psf, orig = be.fit([sp_ngmix.ObjectJob(1, -1, stamp, prior, rng)])[0]
-    assert isinstance(stamp.z_failure, BootPSFFailure)
-    assert stamp.z is None and stamp.z_psf is None
+    assert isinstance(stamp.hsc_failure, BootPSFFailure)
+    assert not stamp.hsc and not stamp.hsc_psf
 
     r_stamp, _ = _stamp_and_z()
     prior, rng = sp_ngmix.object_prior(r_stamp)
@@ -173,17 +229,17 @@ class _Log:
 
 def test_a_tile_whose_z_coadd_is_missing_is_fitted_in_r_and_says_why(tmp_path):
     """The tile step always writes hsc_z.pkl, so a lost one is an error."""
-    from shapepipe.modules.tractor_package.tractor import prepare_hsc_z
+    from shapepipe.modules.tractor_package.tractor import prepare_hsc
 
     no_objects = dict.fromkeys(
         ("FLAGS", "SNR_WIN", "FLUX_RADIUS", "XWIN_WORLD", "YWIN_WORLD"), np.zeros(0))
     inst = object.__new__(sp_ngmix.Ngmix)
     inst._w_log = _Log()
-    inst._hsc_z_path = str(tmp_path / "prepared" / "hsc_z.pkl")
+    inst._hsc_paths = {"z": str(tmp_path / "prepared" / "hsc_z.pkl")}
     with pytest.raises(FileNotFoundError):
-        inst._open_hsc_z()
-    prepare_hsc_z(no_objects, "123.456", tmp_path, tmp_path / "prepared")
-    assert inst._open_hsc_z() is None
+        inst._open_hsc()
+    prepare_hsc(no_objects, "123.456", "z", tmp_path, tmp_path / "prepared")
+    assert inst._open_hsc() == {}
     assert "no Subaru z coadd" in inst._w_log.lines[0]
 
 
@@ -267,9 +323,9 @@ def test_z_changes_no_decision_and_joins_every_row(backend):
     stamp, z = _scene(RED_PAIR)
     r_rows = _rows(stamp, backend)
     stamp, z = _scene(RED_PAIR)
-    stamp.z = z
+    stamp.hsc = {"z": z}
     rz_rows = _rows(stamp, backend)
-    assert stamp.z_failure is None and stamp.z_psf["orig"]["n_epoch"] == 1
+    assert stamp.hsc_failure is None and stamp.hsc_psf["z"]["orig"]["n_epoch"] == 1
     for t in sp_ngmix.METACAL_TYPES:
         assert len(rz_rows[t]) == len(r_rows[t]) == 2
         for a, b in zip(rz_rows[t], r_rows[t]):
@@ -293,12 +349,12 @@ def test_z_fluxes_shapes_and_centres_are_the_galaxies():
     stamp, z = _scene(bright)
     r_rows = _rows(stamp)["noshear"]
     stamp, z = _scene(bright)
-    stamp.z = z
+    stamp.hsc = {"z": z}
     rows = _rows(stamp)["noshear"]
     colour = {}
     for row, r_row in zip(rows, r_rows):
         truth = min(bright, key=lambda g: abs(g[0] - row["det_u"]))
-        colour[truth[0]] = row["flux"][1] / row["flux"][0]
+        colour[truth[0]] = row["flux_z"] / row["flux"]
         assert colour[truth[0]] == pytest.approx(truth[3] / truth[2], rel=0.15)
         np.testing.assert_allclose(row["g"], r_row["g"], atol=0.05)
         np.testing.assert_allclose(row["pars"][:2], r_row["pars"][:2], atol=0.01)
@@ -318,7 +374,7 @@ def test_a_z_defect_hides_only_the_rows_under_it(backend):
     row, col = int(round(row)), int(round(col))
     z["flag"][row - 1 : row + 2, col - 1 : col + 2] = 1
     z["weight"][row - 1 : row + 2, col - 1 : col + 2] = 0
-    stamp.z = z
+    stamp.hsc = {"z": z}
     for t, rows in _rows(stamp, backend).items():
         for a, b in zip(rows, r_rows[t]):
             hidden = a["det_u"] < 0
@@ -341,7 +397,7 @@ def test_a_rejected_visit_takes_z_from_the_rows_on_it(backend):
     epoch = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
     row, col = np.round(epoch.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])).astype(int)
     z["psf_wrong"][row, col] = True
-    stamp.z = z
+    stamp.hsc = {"z": z}
     for t, rows in _rows(stamp, backend).items():
         for a, b in zip(rows, r_rows[t]):
             assert a["hsc_z"] == int(a["det_u"] > 0), (t, a["det_u"])
@@ -367,7 +423,7 @@ def test_row_takes_z_accounts_for_z_psf_offset(backend):
     centre_gal = [(0.0, 0.0, 4000.0, 6000.0, 0.4, 0.1, -0.05)]
     stamp, z = _scene(centre_gal, z_phase=(-0.45, -0.45))
     z["psf_wrong"][26, 26] = True
-    stamp.z = z
+    stamp.hsc = {"z": z}
     for t, rows in _rows(stamp, backend).items():
         assert len(rows) == 1 and rows[0]["hsc_z"] == 1, t
 
@@ -381,26 +437,48 @@ def test_row_takes_z_accounts_for_z_psf_offset(backend):
     psf_wrong = np.zeros((N, N), dtype=bool)
     psf_wrong[23, 25] = True  # 1.55 px from (24.55, 25), 2.0 px from (25, 25)
     # With z_psf_offset = (-0.6, 0.0), raw centre is (24.4, 25.0): dist 1.4 <= 1.5 -> False.
-    assert not pid.row_takes_z(
-        row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(-0.6, 0.0)
-    )
+    def takes(offset):
+        return pid.row_takes(
+            row, ["0-1"], z_epoch, pid.HscEpoch("z", bmask, 0.25, psf_wrong, offset))
+
+    assert not takes((-0.6, 0.0))
     # Same offset applied to visible(): MISSING pixel at (14, 25) is
     # 11.45 * 0.187 = 2.14" (> MISSING_LIGHT_REACH=2.1") from raw (25.45, 25.0),
     # vs 11.0 * 0.187 = 2.06" (< 2.1") from unshifted (25.0, 25.0).
     bmask[14, 25] = pid.MISSING
     psf_wrong[:] = False
-    assert pid.row_takes_z(
-        row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(0.45, 0.0)
-    )
-    assert not pid.row_takes_z(
-        row, ["0-1"], z_epoch, bmask, 0.25, psf_wrong, z_psf_offset=(0.0, 0.0)
-    )
+    assert takes((0.45, 0.0))
+    assert not takes((0.0, 0.0))
 
 
-@pytest.mark.parametrize("name", ["WISHES.52.336.z.fits", "WISHES.052.336.z.fits"])
-def test_the_z_coadd_is_found_under_the_archives_name(tmp_path, monkeypatch, name):
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+@pytest.mark.usefixtures("small_jax_batches")
+def test_each_row_takes_each_band_or_not(backend):
+    """A rejected visit of z under one galaxy takes z from its rows, not g."""
+    if backend == "jax":
+        pytest.importorskip("jax")
+    stamp, z = _scene(RED_PAIR, seed=31)
+    _, g = _scene(RED_PAIR, seed=32)
+    at = sp_ngmix.ngmix.Jacobian(row=25.3, col=24.6, wcs=z["wcs"])
+    row, col = np.round(at.get_rowcol(RED_PAIR[0][1], RED_PAIR[0][0])).astype(int)
+    z["psf_wrong"][row, col] = True
+    stamp.hsc = {"z": z, "g": g}
+    left = np.sign(RED_PAIR[0][0])
+    for t, rows in _rows(stamp, backend).items():
+        assert len(rows) == 2
+        for r in rows:
+            assert r["hsc_g"] == 1 and r["s2n_g"] > 5
+            assert r["hsc_z"] == int(np.sign(r["det_u"]) != left), t
+            assert ("flux_z" in r) == bool(r["hsc_z"])
+
+
+@pytest.mark.parametrize("band, name", [
+    ("z", "WISHES.52.336.z.fits"), ("z", "WISHES.052.336.z.fits"),
+    ("g", "calexp-CFIS_52_336.fits"), ("g", "calexp-CFIS_052_336.fits"),
+])
+def test_a_coadd_is_found_under_the_archives_name(tmp_path, monkeypatch, band, name):
     """The tile step finds both unpadded and zero-padded names of a coadd."""
-    from shapepipe.modules.tractor_package.tractor import prepare_hsc_z
+    from shapepipe.modules.tractor_package.tractor import prepare_hsc
     from shapepipe.utilities import hsc
 
     def opened(path):
@@ -409,5 +487,5 @@ def test_the_z_coadd_is_found_under_the_archives_name(tmp_path, monkeypatch, nam
     (tmp_path / name).touch()
     monkeypatch.setattr(hsc, "HscCoadd", opened)
     none = {c: np.zeros(0) for c in ("FLAGS", "SNR_WIN", "FLUX_RADIUS", "XWIN_WORLD", "YWIN_WORLD")}
-    pkl = prepare_hsc_z(none, "-052-336", tmp_path, tmp_path / "prepared")
+    pkl = prepare_hsc(none, "-052-336", band, tmp_path, tmp_path / "prepared")
     assert pickle.loads(pkl.read_bytes()) == f"opened {tmp_path / name}"

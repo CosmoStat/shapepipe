@@ -69,6 +69,9 @@ LM_STEP_PARS = {
     "diag_reg": 1.0e-12,
     "cov_reg": 1.0e-15,
 }
+# The Subaru coadds that can join the r epochs in a fit, in the order their
+# stamps follow the epochs'.
+HSC_BANDS = ("z", "g")
 # Per-epoch PSF arrays returned by the JAX engine for shared epoch averaging.
 PSF_EPOCH_KEYS = (
     "psf_orig_g",
@@ -166,17 +169,34 @@ def assemble_fit_result(pars, cov, s2n, flags, nfev, s2n_band=None):
     return res
 
 
-def tag_band_result(res, joint):
-    """Record whether a fit was joint with HSC z and expose ``s2n_r``."""
-    res["hsc_z"] = int(joint)
-    if "s2n_band" in res:
-        res["s2n_r"] = float(res.pop("s2n_band")[0])
+def tag_band_result(res, bands):
+    """Name the bands of a fit of r and the Subaru ``bands``.
+
+    ``hsc_<band>`` says whether the fit had that band. ``flux`` and ``s2n_r``
+    are r's, ``flux_<band>`` and ``s2n_<band>`` each Subaru band's, and ``s2n``
+    stays that of all of them.
+    """
+    for band in HSC_BANDS:
+        res[f"hsc_{band}"] = int(band in bands)
+    if bands and "flux" in res:
+        s2n, flux, err = (res.pop(k) for k in ("s2n_band", "flux", "flux_err"))
+        res.update(s2n_r=float(s2n[0]), flux=float(flux[0]), flux_err=float(err[0]))
+        for k, band in enumerate(bands, start=1):
+            res[f"s2n_{band}"] = float(s2n[k])
+            res[f"flux_{band}"] = float(flux[k])
+            res[f"flux_err_{band}"] = float(err[k])
     return res
+
+
+def epoch_bands(n_epoch, n_hsc):
+    """``(n_epoch,)`` int32 band of each epoch: 0 for r, then one for each of
+    the ``n_hsc`` Subaru stamps that end the list."""
+    return np.maximum(np.arange(n_epoch, dtype=np.int32) - (n_epoch - n_hsc) + 1, 0)
 
 
 def psf_epoch_fits(out, n_e):
     """Convert per-epoch PSF arrays from the JAX engine into
-    ``(reconv_fits, orig_fits)`` lists for :func:`ngmix.split_z_psf`."""
+    ``(reconv_fits, orig_fits)`` lists for :func:`ngmix.split_hsc_psf`."""
     from ngmix.gexceptions import BootPSFFailure
 
     if not np.all(out["psf_ok"][:n_e]):
@@ -220,22 +240,18 @@ def shear_matrices(step=SHEAR_STEP):
     return mats
 
 
-def obs_arrays(gal_obs_list, joint=False):
+def obs_arrays(gal_obs_list, n_hsc=0):
     """One object's observations as arrays.
 
     Returns a dict of ``image``, ``weight``, ``noise``, ``psf`` (E, N, N),
     ``jac`` (E, 2, 2) as ``[[dudcol, dudrow], [dvdcol, dvdrow]]``, the
     Jacobian origins as offsets from the stamp centre, ``offset`` (galaxy)
-    and ``psf_offset`` (E, 2), each ``[row, col]``, and ``band`` (E,) int32
-    (0 for r epochs, 1 for the trailing z epoch when ``joint`` is true).
+    and ``psf_offset`` (E, 2), each ``[row, col]``, and ``band``
+    (:func:`epoch_bands`, the last ``n_hsc`` observations being Subaru's).
     """
     def cen_offset(jacobian, shape):
         row, col = jacobian.get_cen()
         return (row - (shape[0] - 1) / 2, col - (shape[1] - 1) / 2)
-
-    band = np.zeros(len(gal_obs_list), dtype=np.int32)
-    if joint:
-        band[-1] = 1
 
     return {
         "image": np.stack([o.image for o in gal_obs_list]),
@@ -254,7 +270,7 @@ def obs_arrays(gal_obs_list, joint=False):
             cen_offset(o.psf.jacobian, o.psf.image.shape)
             for o in gal_obs_list
         ]),
-        "band": band,
+        "band": epoch_bands(len(gal_obs_list), n_hsc),
     }
 
 
@@ -280,21 +296,18 @@ def lanes(batch_size, n):
     return max(1, min(batch_size, batch_size * 51**2 // n**2))
 
 
-def row_arrays(image, weight, jac, offset, psf_irr, joint=False):
+def row_arrays(image, weight, jac, offset, psf_irr, n_hsc=0):
     """One row of per-image detection as arrays, for the ``fit_rows`` program.
 
     ``image`` and ``weight`` (E, N, N) are one metacalibrated image of an
     object and its weight with the row's neighbour mask at zero; ``jac``
     (E, 2, 2) as :func:`obs_arrays`; ``offset`` (E, 2) the row's centre on
     each epoch's stamp, ``[row, col]`` from the stamp centre; ``psf_irr``
-    (E,) the reconvolution PSF's sigma squared [arcsec^2]; ``band`` (E,)
-    int32 with the trailing epoch as band 1 when ``joint`` is true.
+    (E,) the reconvolution PSF's sigma squared [arcsec^2]; the last ``n_hsc``
+    epochs are Subaru's.
     """
-    band = np.zeros(len(image), dtype=np.int32)
-    if joint:
-        band[-1] = 1
     return {"image": image, "weight": weight, "jac": jac, "offset": offset,
-            "psf_irr": psf_irr, "band": band}
+            "psf_irr": psf_irr, "band": epoch_bands(len(image), n_hsc)}
 
 
 def pack(objs, n_e, batch):
@@ -317,17 +330,17 @@ def pack(objs, n_e, batch):
     return arrays
 
 
-def unpack(out, j, joint=None):
+def unpack(out, j):
     """Object ``j`` of a ``pipeline`` program output: ``resdict`` and per-epoch
     PSF arrays."""
     resdict = {
-        name: fit_one(out, j, t, joint=joint) for t, name in enumerate(TYPES)
+        name: fit_one(out, j, t) for t, name in enumerate(TYPES)
     }
     psf = {k: out[k][j] for k in PSF_EPOCH_KEYS if k in out}
     return {"resdict": resdict, "psf": psf}
 
 
-def fit_one(out, j, t=None, joint=None):
+def fit_one(out, j, t=None):
     """The stock fit's dict of lane ``j`` (and type ``t``) of a fit output.
 
     A fit that did not converge has ``flags`` and ``nfev`` and no values, as
@@ -335,7 +348,7 @@ def fit_one(out, j, t=None, joint=None):
     """
     ix = (j,) if t is None else (j, t)
     s2n_band = out["s2n_band"][ix] if "s2n_band" in out else None
-    res = assemble_fit_result(
+    return assemble_fit_result(
         out["pars"][ix],
         out["pars_cov"][ix],
         out["s2n"][ix],
@@ -343,21 +356,18 @@ def fit_one(out, j, t=None, joint=None):
         out["niter"][ix],
         s2n_band=s2n_band,
     )
-    if joint is not None:
-        tag_band_result(res, joint)
-    return res
 
 
-def split(out, j, program="pipeline", joint=None):
+def split(out, j, program="pipeline"):
     """Object ``j`` of a JAX program's output.
 
     ``pipeline``: :func:`unpack`. ``fit_rows``: :func:`fit_one`.
     ``metacal`` / ``patches``: ``{key: value of object j}``.
     """
     if program == "pipeline":
-        return unpack(out, j, joint=joint)
+        return unpack(out, j)
     if program == "fit_rows":
-        return fit_one(out, j, joint=joint)
+        return fit_one(out, j)
     return {k: v[j] for k, v in out.items()}
 
 
@@ -382,7 +392,6 @@ def fit_remote(client, objects, cen_sigmas, program="pipeline"):
     out = client.run(stream)
     results = [None] * len(objects)
     for key, idx in groups.items():
-        joint = (key[3] > 1) if by_bands else None
         for j, i in enumerate(idx):
-            results[i] = split(out[key], j, program, joint=joint)
+            results[i] = split(out[key], j, program)
     return results

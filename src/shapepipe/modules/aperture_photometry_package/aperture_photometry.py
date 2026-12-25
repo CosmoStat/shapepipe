@@ -24,7 +24,11 @@ import numpy as np
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.frostz_package.frostz import load_bundle
-from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
+from shapepipe.modules.ngmix_package.batches import (
+    HSC_BANDS,
+    TYPES,
+    shear_matrices,
+)
 from shapepipe.modules.tractor_package import tile
 from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
 from shapepipe.modules.tractor_package.constants import (
@@ -53,19 +57,16 @@ EMPTY = 6.0
 
 def fitted_flux(cat, name, band="r"):
     """Flux and variance [counts] of each fitted Gaussian in the aperture, in r
-    or in the z of a joint fit; NaN for a source without a fit.
+    or in a Subaru band of a joint fit; NaN for a source without a fit.
 
-    The error is that of the fit's matched filter in that band, falling back
-    to ``NGMIX_FLUX_ERR_Z_<TYPE>`` in a joint fit when z adds no net S/N
-    (``NGMIX_SNR <= NGMIX_SNR_R`` or zero z flux).
+    The error is that of the fit's matched filter in that band, or the fit's own
+    of the flux where the matched filter has no positive S/N.
     """
-    flux, snr = cat[f"NGMIX_FLUX_{name}"], cat[f"NGMIX_SNR_{name}"]
-    snr_r = cat.get(f"NGMIX_SNR_R_{name}", snr)
-    if band == "z":
-        flux = cat[f"NGMIX_FLUX_Z_{name}"]
-        snr = np.sqrt(np.maximum(snr**2 - snr_r**2, 0.0))
+    if band == "r":
+        flux = cat[f"NGMIX_FLUX_{name}"]
+        snr = cat.get(f"NGMIX_SNR_R_{name}", cat[f"NGMIX_SNR_{name}"])
     else:
-        snr = snr_r
+        flux, snr = (cat[f"NGMIX_{k}_{band.upper()}_{name}"] for k in ("FLUX", "SNR"))
     size = np.maximum(cat[f"NGMIX_T_{name}"], 0)
     g_sq = cat[f"NGMIX_G1_{name}"] ** 2 + cat[f"NGMIX_G2_{name}"] ** 2
     round_part = (1 - g_sq) / (1 + g_sq)
@@ -75,8 +76,8 @@ def fitted_flux(cat, name, band="r"):
         scale = SIGMA**2 / np.sqrt(det)
         flux = flux * scale
         err = np.abs(flux) / snr
-        if band == "z" and f"NGMIX_FLUX_ERR_Z_{name}" in cat:
-            fallback = cat[f"NGMIX_FLUX_ERR_Z_{name}"] * scale
+        if band != "r":
+            fallback = cat[f"NGMIX_FLUX_ERR_{band.upper()}_{name}"] * scale
             err = np.where((snr > 0) & np.isfinite(err) & (err > 0), err, fallback)
     fitted = (cat[f"NGMIX_FLAGS_{name}"] == 0) & np.isfinite(err) & (err > 0)
     return np.where(fitted, flux, np.nan), np.where(fitted, err**2, np.nan)
@@ -175,13 +176,14 @@ class AperturePhotometry:
                 "OBJECT_ID", "NGMIX_SLOT", "XWIN_WORLD", "YWIN_WORLD",
                 "MAG_AUTO", "FLAGS",
             ]
-            if "NGMIX_HSC_Z_NOSHEAR" in f:
-                names += [
-                    f"NGMIX_{k}_{t.upper()}"
-                    for k in ("HSC_Z", "SNR_R", "FLUX_Z") for t in TYPES
+            hsc = [b for b in HSC_BANDS if f"NGMIX_HSC_{b.upper()}_NOSHEAR" in f]
+            names += [
+                f"NGMIX_{k}_{t.upper()}" for t in TYPES
+                for k in (["SNR_R"] if hsc else []) + [
+                    f"{k}_{b.upper()}"
+                    for b in hsc for k in ("HSC", "SNR", "FLUX", "FLUX_ERR")
                 ]
-                if "NGMIX_FLUX_ERR_Z_NOSHEAR" in f:
-                    names += [f"NGMIX_FLUX_ERR_Z_{t.upper()}" for t in TYPES]
+            ]
             cat = {name: f[name][()] for name in names}
         ebv = tile.lookup_ebv(
             cat["XWIN_WORLD"], cat["YWIN_WORLD"], self.dust_map_path
@@ -203,11 +205,11 @@ class AperturePhotometry:
                 [fitted_flux(cat, name.upper()) for name in TYPES]
                 if band == "r" else list(self.measure_band(band, cat, r_light))
             )
-            if band == "z" and "NGMIX_HSC_Z_NOSHEAR" in cat:
+            if band in hsc:
                 measured = [
                     np.where(
-                        cat[f"NGMIX_HSC_Z_{name.upper()}"] == 1,
-                        fitted_flux(cat, name.upper(), "z"), coadd,
+                        cat[f"NGMIX_HSC_{band.upper()}_{name.upper()}"] == 1,
+                        fitted_flux(cat, name.upper(), band), coadd,
                     )
                     for name, coadd in zip(TYPES, measured)
                 ]

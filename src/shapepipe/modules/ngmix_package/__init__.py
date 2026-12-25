@@ -26,8 +26,11 @@ WEIGHT_SOURCE : {"exposure_weight", "bkg_rms"}, optional
 NGMIX_BACKEND : {"numba", "jax", "auto", "cpu", "gpu"}, optional
     Engine running metacalibration (FusionFilter, fitgauss target) and the
     multi-epoch Gaussian fits.
-HSC_Z_DIR : str, optional
-    Directory of WISHES HSC z coadds for joint r + z fits.
+HSC_Z_DIR, HSC_G_DIR : str, optional
+    Directories of Subaru's z (WISHES) and g (WHIGS) coadds. An object is fitted
+    on its r epochs and every one of these that has it, together.
+HSC_G_COLOUR : bool, optional
+    Stretch the g coadd's PSF to each object's colour (default ``False``).
 BKG_SUB : bool, optional
     Subtract per-exposure background maps (default ``True``).
 

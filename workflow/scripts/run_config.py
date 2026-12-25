@@ -112,8 +112,9 @@ def derive(config):
             fill(config.setdefault("frostz", {}), "bundle", f"{aux}/{FROSTZ_BUNDLE}")
         if data:
             fill(config, "hsc_z_dir", inputs.get("tiles"))
-    if config.get("hsc_z_dir") is None:
-        config.pop("hsc_z_dir", None)
+    for band in "zg":
+        if config.get(f"hsc_{band}_dir") is None:
+            config.pop(f"hsc_{band}_dir", None)
     if aux:
         fill(config, "gaia_star_cat", f"{aux}/{GAIA_DR3}")
         fill(config, "gaia_binary_cat", f"{aux}/{GAIA_DR4}")

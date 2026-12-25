@@ -1056,7 +1056,7 @@ class HscCoadd:
         self._image = None
         self._mask = None
         self._variance = None
-        self._plane_dir = None
+        self._plane_stem = None
         self.offset = None
 
         if fitsio is not None:
@@ -1095,11 +1095,8 @@ class HscCoadd:
         return self.psf.band
 
     def _plane(self, name, hdu_index, dtype):
-        if self._plane_dir is not None:
-            return np.load(
-                os.path.join(self._plane_dir, f"hsc_z_{name}.npy"),
-                mmap_mode="r",
-            )
+        if self._plane_stem is not None:
+            return np.load(f"{self._plane_stem}_{name}.npy", mmap_mode="r")
         if fitsio is not None:
             with fitsio.FITS(self.path, "r") as f:
                 return np.asarray(f[hdu_index].read(), dtype=dtype)
@@ -1127,16 +1124,17 @@ class HscCoadd:
             self._variance = self._plane("variance", 3, np.float32)
         return self._variance
 
-    def save_prepared(self, dest, offset):
-        """Write raw image, mask, and variance planes as ``.npy`` files and
-        pickle this coadd (without planes, PSF, or WCS) beside them."""
+    def save_prepared(self, path, offset):
+        """Pickle this coadd (without planes, PSF, or WCS) to ``path``, and write
+        its raw image, mask, and variance planes as ``.npy`` files beside it."""
+        stem = os.path.splitext(path)[0]
         for name in ("image", "mask", "variance"):
-            np.save(os.path.join(dest, f"hsc_z_{name}.npy"), getattr(self, name))
+            np.save(f"{stem}_{name}.npy", getattr(self, name))
         state = dict(self.__dict__)
-        for key in ("_image", "_mask", "_variance", "_psf", "_plane_dir", "wcs"):
+        for key in ("_image", "_mask", "_variance", "_psf", "_plane_stem", "wcs"):
             state[key] = None
         state["offset"] = offset
-        with open(os.path.join(dest, "hsc_z.pkl"), "wb") as f:
+        with open(path, "wb") as f:
             pickle.dump(state, f)
 
     @classmethod
@@ -1152,7 +1150,7 @@ class HscCoadd:
             raise TooFewMatches(state)
         obj = cls.__new__(cls)
         obj.__dict__.update(state)
-        obj._plane_dir = os.path.dirname(path)
+        obj._plane_stem = os.path.splitext(path)[0]
         obj.wcs = WCS(obj.wcs_header)
         return obj
 

@@ -1,7 +1,7 @@
 """TILE PHOTOMETRY RUNNER.
 
 One unified tile stage from coadd pixels to detection catalogue, prepared
-Subaru z planes (``$SP_RUN/prepared/``), multi-band Tractor photometry, and
+Subaru z and g planes (``$SP_RUN/prepared/``), multi-band Tractor photometry, and
 fused ``frostz`` photo-z.
 """
 
@@ -18,11 +18,12 @@ from shapepipe.modules.detection_package import detection, psf_filter
 from shapepipe.modules.detection_package.epochs import epochs
 from shapepipe.modules.detection_package.native_detection import native_columns
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.modules.ngmix_package.batches import HSC_BANDS
 from shapepipe.modules.tractor_package import TractorPhotometry
 from shapepipe.modules.tractor_package.tile import SATURATED, tile_name_dash
 from shapepipe.modules.tractor_package.tractor import (
     catalogue_from_dict,
-    prepare_hsc_z,
+    prepare_hsc,
 )
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
 from shapepipe.utilities import cfis
@@ -41,7 +42,7 @@ from shapepipe.utilities import cfis
 def tile_photometry_runner(
     input_file_list, run_dirs, file_number_string, config, module_config_sec, w_log,
 ):
-    """Run r coadd detection, Subaru z preparation, Tractor photometry, and frostz.
+    """Run r coadd detection, Subaru z and g preparation, Tractor photometry, and frostz.
 
     @sc [decision:detection.detection_source_mode]
     """
@@ -115,11 +116,11 @@ def tile_photometry_runner(
     )
     del catalogue, columns, exp_hdus, ldac_data
 
-    prepared_z = None
-    if hsc_z_dir := _opt("HSC_Z_DIR"):
-        prepared_z = str(
-            prepare_hsc_z(cat, file_number_string, hsc_z_dir, option("PREPARED_DIR"))
-        )
+    prepared = {
+        band: str(prepare_hsc(
+            cat, file_number_string, band, folder, option("PREPARED_DIR")))
+        for band in HSC_BANDS if (folder := _opt(f"HSC_{band.upper()}_DIR"))
+    }
     if not bands:
         return None, None
 
@@ -149,7 +150,7 @@ def tile_photometry_runner(
         "frostz_flux_mode": _opt("FROSTZ_FLUX_MODE", "shape_weighted") or "shape_weighted",
         "frostz_min_bands": int(_opt("FROSTZ_MIN_BANDS", "2") or "2"),
         "sp_run": os.environ.get("SP_RUN", "").strip() or None,
-        "prepared_z": prepared_z,
+        "prepared": prepared,
         "unfitted_map": _opt("UNFITTED_MAP") or None,
     }
 

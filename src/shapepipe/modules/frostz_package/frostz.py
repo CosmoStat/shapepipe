@@ -1,12 +1,12 @@
 """FROSTZ PHOTOMETRIC REDSHIFTS.
 
-Template-fit redshifts, and the r-band spectral moments that set a galaxy's
-PSF, from the Tractor's six-band fluxes.
+Template-fit redshifts, and the spectral moments in r and Subaru g that set a
+galaxy's PSF, from the Tractor's six-band fluxes.
 
 Each template has one free amplitude, marginalised analytically. The prior
 depends on the r magnitude. All outputs are summaries of the joint posterior
-in redshift and template; ``B_LN`` and ``V_DCR`` are its means for the
-dereddened galaxy above the Milky Way.
+in redshift and template; ``B_LN``, ``V_DCR`` and ``B_LN_HSC_G`` are its means
+for the dereddened galaxy above the Milky Way.
 
 Supports adaptive execution across ``backend`` in
 ``{'auto', 'gpu', 'cpu', 'jax', 'numba', 'numpy'}``:
@@ -35,6 +35,11 @@ from shapepipe.utilities import threads
 BANDS = ("u", "g", "r", "i", "z", "z2")
 BACKENDS = ("auto", "gpu", "cpu", "jax", "numba", "numpy")
 FLUX_MODES = ("shape_weighted", "tractor", "gaap")
+
+# The spectral moments that a fit averages over the posterior: output column, and
+# name in the weights. Weights without one give NaN.
+MOMENTS = {"B_LN": "b_ln", "V_DCR": "v_dcr", "B_LN_HSC_G": "b_ln_hsc_g"}
+SUMMARIES = ("Z_PHOT", "Z_MC", "Z_SIGMA", "ODDS", "CHI2_MIN")
 
 MAG_PIVOT = 22.0
 MAG_RANGE = (17.0, 26.5)
@@ -120,8 +125,7 @@ def _get_numba_kernel():
         draw,
         flux_g,
         flux2_g,
-        b_ln_g,
-        v_dcr_g,
+        moments_g,
         mem0_g,
         mem1_g,
         g_offsets,
@@ -132,14 +136,14 @@ def _get_numba_kernel():
         nz = z_grid.shape[0]
         nk = flux_g.shape[1]
         ng = g_offsets.shape[0] - 1
+        nm = moments_g.shape[2]
 
         z_phot = np.empty(n, dtype=np.float32)
         z_mc = np.empty(n, dtype=np.float32)
         z_sigma = np.empty(n, dtype=np.float32)
         odds = np.empty(n, dtype=np.float32)
         chi2_min = np.empty(n, dtype=np.float32)
-        out_bln = np.empty(n, dtype=np.float32)
-        out_vdcr = np.empty(n, dtype=np.float32)
+        out_mom = np.empty((n, nm), dtype=np.float32)
         underflow = np.zeros(n, dtype=np.bool_)
 
         f32_min_den = np.float32(1e-30)
@@ -168,8 +172,7 @@ def _get_numba_kernel():
             pr_buf = np.empty(nk, dtype=np.float32)
             mz_arr = np.empty(nz, dtype=np.float32)
             sz_arr = np.empty(nz, dtype=np.float64)
-            sb_arr = np.empty(nz, dtype=np.float64)
-            sv_arr = np.empty(nz, dtype=np.float64)
+            sm_arr = np.zeros((nz, nm), dtype=np.float64)
 
             best_lnl = np.float32(-1e38)
             m_glob = np.float32(-1e38)
@@ -239,16 +242,14 @@ def _get_numba_kernel():
 
                 best_like_w = np.float32(0.0)
                 sz = 0.0
-                sb = 0.0
-                sv = 0.0
                 for k in range(nk):
                     el = np.exp(hchi2_buf[k] - hchi2_max) * rat_buf[k]
                     if el > best_like_w:
                         best_like_w = el
                     w = float(el * pr_buf[k])
                     sz += w
-                    sb += w * float(b_ln_g[iz, k])
-                    sv += w * float(v_dcr_g[iz, k])
+                    for m in range(nm):
+                        sm_arr[iz, m] += w * float(moments_g[iz, k, m])
                 if best_like_w > np.float32(0.0):
                     lnl_z = hchi2_max + np.float32(math.log(float(best_like_w)))
                     if lnl_z > best_lnl:
@@ -256,12 +257,11 @@ def _get_numba_kernel():
 
                 zw = float(z_weight[iz])
                 sz_arr[iz] = sz * zw
-                sb_arr[iz] = sb * zw
-                sv_arr[iz] = sv * zw
+                for m in range(nm):
+                    sm_arr[iz, m] *= zw
 
             norm = 0.0
-            sum_b = 0.0
-            sum_v = 0.0
+            sum_m = np.zeros(nm, dtype=np.float64)
             p_z = np.empty(nz, dtype=np.float64)
             best_dens = -1.0
             mode_iz = 0
@@ -270,8 +270,8 @@ def _get_numba_kernel():
                 pz = sz_arr[iz] * sc
                 p_z[iz] = pz
                 norm += pz
-                sum_b += sb_arr[iz] * sc
-                sum_v += sv_arr[iz] * sc
+                for m in range(nm):
+                    sum_m[m] += sm_arr[iz, m] * sc
                 dens = pz / float(z_weight[iz])
                 if dens > best_dens:
                     best_dens = dens
@@ -284,13 +284,12 @@ def _get_numba_kernel():
                 z_sigma[i] = np.nan
                 odds[i] = np.nan
                 chi2_min[i] = np.float32(-2.0 * float(best_lnl))
-                out_bln[i] = np.nan
-                out_vdcr[i] = np.nan
+                out_mom[i] = np.nan
                 continue
 
             inv_norm = 1.0 / norm
-            out_bln[i] = np.float32(sum_b * inv_norm)
-            out_vdcr[i] = np.float32(sum_v * inv_norm)
+            for m in range(nm):
+                out_mom[i, m] = np.float32(sum_m[m] * inv_norm)
             chi2_min[i] = np.float32(-2.0 * float(best_lnl))
 
             mode_z = float(z_grid[mode_iz])
@@ -335,7 +334,7 @@ def _get_numba_kernel():
             z_mc[i] = np.float32(q_out[3])
             z_sigma[i] = np.float32(0.5 * (q_out[2] - q_out[0]))
 
-        return z_phot, z_mc, z_sigma, odds, chi2_min, out_bln, out_vdcr, underflow
+        return z_phot, z_mc, z_sigma, odds, chi2_min, out_mom, underflow
 
     _NUMBA_KERNEL = _frostz_numba_kernel
     return _NUMBA_KERNEL
@@ -371,7 +370,7 @@ def _get_jax_kernel():
         return val
 
     def _batch_fn(bundle, wf_b, iv_b, c0_b, gz0_b, gz1_b, dr_b):
-        nz, nk = bundle["b_ln"].shape
+        nz, nk = bundle["moments"].shape[1:]
         zg, zw, grp = bundle["z_grid"], bundle["z_weight"], bundle["group"]
         num = (wf_b @ bundle["flux_t"]).reshape(-1, nz, nk)
         den = jnp.maximum((iv_b @ bundle["flux2_t"]).reshape(-1, nz, nk), 1e-30)
@@ -389,8 +388,10 @@ def _get_jax_kernel():
 
         p_z_unnorm = jnp.sum(w, axis=2)  # (B, nz)
         norm = jnp.sum(p_z_unnorm, axis=1)  # (B,)
-        b_ln_out = jnp.sum(w * bundle["b_ln"][None, :, :], axis=(1, 2)) / norm
-        v_dcr_out = jnp.sum(w * bundle["v_dcr"][None, :, :], axis=(1, 2)) / norm
+        moments = [
+            jnp.sum(w * m[None, :, :], axis=(1, 2)) / norm
+            for m in bundle["moments"]
+        ]
 
         p_z = p_z_unnorm / norm[:, None]
         cdf = jnp.cumsum(p_z, axis=1) - 0.5 * p_z
@@ -409,8 +410,7 @@ def _get_jax_kernel():
             0.5 * (z84 - z16),
             odds,
             chi2_min,
-            b_ln_out,
-            v_dcr_out,
+            *moments,
         )
 
     _JAX_KERNEL = jax.jit(_batch_fn)
@@ -441,8 +441,13 @@ class FrostzBundle:
             self.nz = len(self.z_grid)
             self.n_template = len(self.group)
             self.flux = flux_3d.reshape(-1, len(BANDS))
-            self.b_ln = np.asarray(data["b_ln"], dtype=np.float32).ravel()
-            self.v_dcr = np.asarray(data["v_dcr"], dtype=np.float32).ravel()
+            self.moments = {
+                col: np.asarray(
+                    data[key] if key in data else np.full(flux_3d.shape[:2], np.nan),
+                    dtype=np.float32,
+                )
+                for col, key in MOMENTS.items()
+            }
             self.err_scale = np.asarray(data["err_scale"], dtype=np.float32)
             self.err_floor = np.asarray(data["err_floor"], dtype=np.float32)
             mix = float(data["prior_mix"])
@@ -477,13 +482,8 @@ class FrostzBundle:
         f3 = flux_3d[:, order, :]
         self._flux_g = np.ascontiguousarray(f3, dtype=np.float32)
         self._flux2_g = np.ascontiguousarray(f3 * f3, dtype=np.float32)
-        self._b_ln_g = np.ascontiguousarray(
-            self.b_ln.reshape(self.nz, self.n_template)[:, order],
-            dtype=np.float32,
-        )
-        self._v_dcr_g = np.ascontiguousarray(
-            self.v_dcr.reshape(self.nz, self.n_template)[:, order],
-            dtype=np.float32,
+        self._moments_g = np.ascontiguousarray(
+            np.stack([m[:, order] for m in self.moments.values()], axis=-1)
         )
         self._ln_mem0_g = np.ascontiguousarray(
             self.priors[0]["ln_member"][order], dtype=np.float32
@@ -604,8 +604,7 @@ class FrostzBundle:
             Z_SIGMA=0.5 * (z84 - z16),
             ODDS=(p_z * near).sum(1),
             CHI2_MIN=-2 * ln_like.max(1),
-            B_LN=post @ self.b_ln / norm,
-            V_DCR=post @ self.v_dcr / norm,
+            **{col: post @ m.ravel() / norm for col, m in self.moments.items()},
         )
 
     def _fit_rows_numba(self, flux, err, ok, mag, draw, n_workers):
@@ -618,7 +617,7 @@ class FrostzBundle:
         target_threads = max(1, min(int(n_workers), numba.config.NUMBA_NUM_THREADS))
         numba.set_num_threads(target_threads)
         try:
-            z_phot, z_mc, z_sigma, odds, chi2_min, b_ln, v_dcr, underflow = kernel(
+            z_phot, z_mc, z_sigma, odds, chi2_min, moments, underflow = kernel(
                 wf,
                 ivar,
                 chi2_null,
@@ -627,8 +626,7 @@ class FrostzBundle:
                 np.ascontiguousarray(draw, dtype=np.float64),
                 self._flux_g,
                 self._flux2_g,
-                self._b_ln_g,
-                self._v_dcr_g,
+                self._moments_g,
                 self._mem0_g,
                 self._mem1_g,
                 self._g_offsets,
@@ -643,8 +641,7 @@ class FrostzBundle:
             Z_SIGMA=z_sigma,
             ODDS=odds,
             CHI2_MIN=chi2_min,
-            B_LN=b_ln,
-            V_DCR=v_dcr,
+            **{col: moments[:, m] for m, col in enumerate(MOMENTS)},
         )
         if np.any(underflow):
             idx = np.flatnonzero(underflow)
@@ -670,12 +667,10 @@ class FrostzBundle:
             return self._jax_state[state_key], dev
 
         put = lambda a: jax.device_put(jnp.asarray(a), dev)  # noqa: E731
-        nz, nk = self.nz, self.n_template
         state = dict(
             flux_t=put(self._flux_t),
             flux2_t=put(self._flux2_t),
-            b_ln=put(self.b_ln.reshape(nz, nk)),
-            v_dcr=put(self.v_dcr.reshape(nz, nk)),
+            moments=put(np.stack(list(self.moments.values()))),
             group=put(self.group.astype(np.int32)),
             ln_mem0=put(self.priors[0]["ln_member"].astype(np.float32)),
             ln_mem1=put(self.priors[1]["ln_member"].astype(np.float32)),
@@ -694,15 +689,7 @@ class FrostzBundle:
         n = len(wf)
         batch = JAX_BATCH if n >= JAX_BATCH else max(32, 1 << (n - 1).bit_length())
         fn = _get_jax_kernel()
-        names = (
-            "Z_PHOT",
-            "Z_MC",
-            "Z_SIGMA",
-            "ODDS",
-            "CHI2_MIN",
-            "B_LN",
-            "V_DCR",
-        )
+        names = (*SUMMARIES, *MOMENTS)
         out = {k: np.empty(n, dtype=np.float32) for k in names}
         draw_f32 = np.asarray(draw, dtype=np.float32)
 
@@ -787,15 +774,7 @@ class FrostzBundle:
         draw = np.random.default_rng(seed).random(len(flux))
         rows = np.flatnonzero((n_band >= int(min_bands)) & np.isfinite(mag))
 
-        names = (
-            "Z_PHOT",
-            "Z_MC",
-            "Z_SIGMA",
-            "ODDS",
-            "CHI2_MIN",
-            "B_LN",
-            "V_DCR",
-        )
+        names = (*SUMMARIES, *MOMENTS)
         out = {k: np.full(len(flux), np.nan, np.float32) for k in names}
         resolved = _resolve_backend(backend)
 
@@ -939,13 +918,13 @@ def load_frostz_sed(path, cat, tile_token):
     Returns
     -------
     dict of str to numpy.ndarray
-        ``b_ln``, ``v_dcr_45`` and ``valid``.
+        ``b_ln``, ``v_dcr_45``, ``b_ln_hsc_g`` and ``valid``.
 
     """
     import pyarrow.parquet as pq
 
     sed = pq.read_table(
-        path, columns=["OBJECT_ID", "B_LN", "V_DCR", "CHROM_VALID"]
+        path, columns=["OBJECT_ID", *MOMENTS, "CHROM_VALID"]
     )
     if not np.array_equal(
         sed["OBJECT_ID"].to_numpy(), object_ids(cat, tile_token)
@@ -954,5 +933,6 @@ def load_frostz_sed(path, cat, tile_token):
     return dict(
         b_ln=sed["B_LN"].to_numpy(),
         v_dcr_45=sed["V_DCR"].to_numpy(),
+        b_ln_hsc_g=sed["B_LN_HSC_G"].to_numpy(),
         valid=sed["CHROM_VALID"].to_numpy(),
     )

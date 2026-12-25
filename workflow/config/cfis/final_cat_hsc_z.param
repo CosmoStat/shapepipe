@@ -9,12 +9,12 @@ NGMIX_HSC_Z_2M
 NGMIX_HSC_Z_2P
 NGMIX_HSC_Z_NOSHEAR
 
-# matched-filter S/N of the r epochs alone (NGMIX_SNR_<TYPE> counts both bands)
-NGMIX_SNR_R_1M
-NGMIX_SNR_R_1P
-NGMIX_SNR_R_2M
-NGMIX_SNR_R_2P
-NGMIX_SNR_R_NOSHEAR
+# matched-filter S/N of the z coadd alone
+NGMIX_SNR_Z_1M
+NGMIX_SNR_Z_1P
+NGMIX_SNR_Z_2M
+NGMIX_SNR_Z_2P
+NGMIX_SNR_Z_NOSHEAR
 
 # z flux per metacal type
 NGMIX_FLUX_Z_1M

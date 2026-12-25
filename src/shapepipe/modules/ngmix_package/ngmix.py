@@ -10,7 +10,8 @@ import functools
 import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
-from itertools import compress, repeat
+from functools import partial
+from itertools import compress
 from threading import Lock
 from typing import NamedTuple
 
@@ -18,9 +19,10 @@ import galsim
 import ngmix
 import numpy as np
 from astropy.io import fits
+from astropy.wcs.utils import proj_plane_pixel_area
 from modopt.math.stats import sigma_mad
 from ngmix.observation import Observation, ObsList
-from scipy.ndimage import binary_dilation
+from scipy.ndimage import affine_transform, binary_dilation
 from scipy.sparse import coo_array
 from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
@@ -143,21 +145,19 @@ STAMP_SIZE = 51
 PATCH_MARGIN = 78
 PATCH_BATCH = 24
 
-# Columns the HSC z band adds: per metacal type, whether the fit was joint with
-# z, the S/N of the r epochs alone (s2n is that of both bands) and the z flux;
-# and the z band's original and reconvolution PSF shape and size.
-HSC_Z_COLUMNS = [
-    "hsc_z",
-    "s2n_r",
-    "flux_z",
-    "flux_err_z",
-    "g1_psf_orig_z",
-    "g2_psf_orig_z",
-    "T_psf_orig_z",
-    "g1_psf_reconv_z",
-    "g2_psf_reconv_z",
-    "T_psf_reconv_z",
-]
+
+def hsc_columns(band):
+    """Columns that a Subaru coadd adds to a table of the ngmix catalogue.
+
+    Per metacal type whether the fit had the band, and the band's S/N and
+    flux; and the band's PSF shape and size, original and reconvolved, in the
+    names that contain ``psf``. ``s2n_r``, the S/N of the r epochs alone, joins
+    them once (``s2n`` is that of all fitted bands).
+    """
+    return [f"{key}_{band}" for key in ("hsc", "s2n", "flux", "flux_err")] + [
+        f"{key}_psf_{family}_{band}"
+        for family in ("orig", "reconv") for key in ("g1", "g2", "T")
+    ]
 
 
 class MetacalResult(NamedTuple):
@@ -240,7 +240,7 @@ def log_run_health(w_log, count, n_fitted, n_flagged):
         )
 
 
-def empty_metacal_output(hsc_z=False):
+def empty_metacal_output(hsc_bands=()):
     """Five-HDU empty output dict matching :meth:`Ngmix.compile_results`."""
     # Fixed HDU order so output catalogues stay byte-reproducible.
     names = ["1m", "1p", "2m", "2p", "noshear"]
@@ -285,7 +285,11 @@ def empty_metacal_output(hsc_z=False):
         "g2_err_psf_reconv",
         "T_psf_reconv",
         "T_err_psf_reconv",
-    ] + (HSC_Z_COLUMNS if hsc_z else []) + [*PER_IMAGE_COLUMNS, *STAMP_COLUMNS]
+        *(["s2n_r"] if hsc_bands else []),
+        *(col for band in hsc_bands for col in hsc_columns(band)),
+        *PER_IMAGE_COLUMNS,
+        *STAMP_COLUMNS,
+    ]
     return {k: {col: [] for col in cols} for k in names}
 
 
@@ -427,9 +431,9 @@ class Postage_stamp:
         self.min_dist_interp = np.inf
         self.min_dist_noisefill = np.inf
         self.bkg_sub = bkg_sub
-        self.z = None
-        self.z_psf = None
-        self.z_failure = None
+        self.hsc = {}  # {band: stamp} of the Subaru coadds, in HSC_BANDS order
+        self.hsc_psf = {}
+        self.hsc_failure = None
 
     def keep_epochs(self, names):
         """Drop epochs not in ``names`` while keeping recorded defect diagnostics."""
@@ -479,8 +483,24 @@ class Postage_stamp:
         }
 
 
-class HscZBand:
-    """The tile's prepared WISHES HSC z coadd, a second band in the ngmix fit.
+def hsc_g_psf(psf, offset, scale, b_ln):
+    """A Subaru g coadd's PSF stamp, stretched to the size of an object's of
+    colour ``b_ln`` (``b_ln_hsc_g``) about its centre, ``offset`` ``(row, col)``
+    from the middle pixel. ``scale`` is that of its pixels [arcsec]."""
+    from shapepipe.modules.jax_psf_package.colour_term import hsc_g_dlnT
+
+    shape = galsim.hsm.FindAdaptiveMom(galsim.ImageD(psf))
+    e = shape.observed_shape.e
+    T = 2 * (shape.moments_sigma * scale) ** 2 / np.sqrt(1 - e**2)
+    stretch = np.exp(hsc_g_dlnT(b_ln, T) / 2)
+    centre = np.add(offset, (np.array(psf.shape) - 1) / 2)
+    return affine_transform(
+        psf, np.full(2, 1 / stretch), centre * (1 - 1 / stretch), order=5,
+    ) / stretch**2
+
+
+class HscBand:
+    """The tile's prepared Subaru HSC coadd in z or g, one more band in the ngmix fit.
 
     Opens the :class:`shapepipe.utilities.hsc.HscCoadd` prepared by the tile
     step, with its image, mask and variance planes mapped read-only from disk
@@ -495,9 +515,14 @@ class HscZBand:
         self._coadd = HscCoadd.load_prepared(path)
         self.offset = self._coadd.offset
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
+        self._pixel_scale = 3600 * np.sqrt(proj_plane_pixel_area(self._coadd.wcs))
 
-    def stamps(self, ra, dec, noise=None):
-        """Yield a z stamp dict per position, or ``None`` where unusable."""
+    def stamps(self, ra, dec, noise=None, b_ln=None):
+        """Yield a stamp dict per position, or ``None`` where unusable.
+
+        ``b_ln``, in g alone, is each position's colour (``b_ln_hsc_g``), which
+        the coadd's PSF is stretched to; without it the PSF is the coadd's.
+        """
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
         )
@@ -510,13 +535,16 @@ class HscZBand:
             if not b.valid[k] or defect.mean() > EPOCH_MASKED_FRACTION_CUT:
                 yield None
                 continue
+            psf = b.psf[k]
+            if b_ln is not None:
+                psf = hsc_g_psf(psf, b.offsets[k], self._pixel_scale, b_ln[k])
             sky = ~defect & ~detected[k]
             w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
             yield dict(
                 gal=b.image[k].astype(np.float64),
                 weight=np.where(defect, 0.0, w_sky),
                 flag=defect.astype(np.int32),
-                psf=b.psf[k],
+                psf=psf,
                 wcs=self._wcs.jacobian(world_pos=galsim.CelestialCoord(
                     *(x * galsim.degrees for x in world[k])
                 )),
@@ -557,7 +585,8 @@ class Ngmix:
 
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
-    _hsc_z_path = None
+    _hsc_paths = {}
+    _hsc_g_colour = False
 
     def __init__(
         self,
@@ -572,7 +601,8 @@ class Ngmix:
         id_obj_max=-1,
         weight_source=WEIGHT_SOURCE,
         backend=NGMIX_BACKEND,
-        hsc_z_path=None,
+        hsc_paths=None,
+        hsc_g_colour=False,
     ):
         if weight_source not in WEIGHT_SOURCES:
             raise ValueError(
@@ -596,7 +626,8 @@ class Ngmix:
         self._id_obj_max = id_obj_max
         self._weight_source = weight_source
         self._backend = resolve_ngmix_backend(backend)
-        self._hsc_z_path = hsc_z_path
+        self._hsc_paths = hsc_paths or {}
+        self._hsc_g_colour = hsc_g_colour and sed is not None
 
         self._w_log.info(
             "Per-object RNG seeded from sky position (ngmix#796): results are"
@@ -605,8 +636,7 @@ class Ngmix:
 
     def compile_results(self, results):
         """Compile per-object metacal results into the five-HDU output dict."""
-        hsc_z = self._hsc_z_path is not None
-        output_dict = empty_metacal_output(hsc_z=hsc_z)
+        output_dict = empty_metacal_output(hsc_bands=self._hsc_paths)
         names = list(output_dict)
         for row in results:
             mcal_flags = get_mcal_flags(row)
@@ -617,10 +647,6 @@ class Ngmix:
 
                 flux = fit.get("flux", np.nan)
                 flux_err = fit.get("flux_err", np.nan)
-                flux_z = flux_err_z = np.nan
-                if np.ndim(flux) > 0:
-                    flux, flux_z = flux
-                    flux_err, flux_err_z = flux_err
                 g = np.asarray(fit.get("g", (np.nan, np.nan)))
                 g_cov = np.asarray(
                     fit.get("g_cov", np.full((2, 2), np.nan))
@@ -678,13 +704,14 @@ class Ngmix:
 
                 per_image_entries(out, fit, row)
 
-                if hsc_z:
-                    out["flux_z"].append(flux_z)
-                    out["flux_err_z"].append(flux_err_z)
-                    out["hsc_z"].append(fit.get("hsc_z", 0))
+                if self._hsc_paths:
                     out["s2n_r"].append(fit.get("s2n_r", fit.get("s2n", np.nan)))
-                    for key in HSC_Z_COLUMNS[4:]:
-                        out[key].append(row[key])
+                for band in self._hsc_paths:
+                    for col in hsc_columns(band):
+                        out[col].append(
+                            row[col] if "psf" in col
+                            else fit.get(col, 0 if col == f"hsc_{band}" else np.nan)
+                        )
 
         return output_dict
 
@@ -757,7 +784,7 @@ class Ngmix:
         @sc [decision:shape_measurement.fit_initialisation,decision:shape_measurement.ngmix_seed_mode,decision:shape_measurement.galaxy_model]
         """
         tile_cat = Tile_cat(self._tile_cat_path)
-        n_hsc_z = 0
+        n_hsc = Counter()
         final_res = []
         n_ngmix_fail = 0
         n_fitted = 0
@@ -765,7 +792,7 @@ class Ngmix:
         tally = Counter()
 
         def fit_and_record(jobs):
-            nonlocal n_ngmix_fail, n_fitted, n_flagged, n_hsc_z
+            nonlocal n_ngmix_fail, n_fitted, n_flagged
             results = backend.fit(jobs)
             for job, result in zip(jobs, results):
                 obj_id, stamp = job.obj_id, job.stamp
@@ -776,11 +803,11 @@ class Ngmix:
                         + f" {obj_id} epoch {epoch_name} dropped:"
                         + f" {type(err).__name__}: {err}"
                     )
-                if self._hsc_z_path is not None and stamp.z_failure is not None:
+                if stamp.hsc_failure is not None:
                     self._w_log.info(
-                        f"ngmix: joint r + z fit failed for object ID={obj_id}"
-                        + f" ({type(stamp.z_failure).__name__}:"
-                        + f" {stamp.z_failure}); refitted on r"
+                        f"ngmix: joint fit failed for object ID={obj_id}"
+                        + f" ({type(stamp.hsc_failure).__name__}:"
+                        + f" {stamp.hsc_failure}); refitted on r"
                     )
                 if isinstance(result, Exception):
                     self._w_log.info(
@@ -810,15 +837,14 @@ class Ngmix:
                         res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
                         res[f"T_psf_{family}"] = psf["T_psf"]
                         res[f"T_err_psf_{family}"] = psf["T_psf_err"]
-                    if self._hsc_z_path is not None:
-                        psf_z = stamp.z_psf
-                        n_hsc_z += res.get("noshear", {}).get("hsc_z", 0)
+                    for band in self._hsc_paths:
+                        n_hsc[band] += res.get("noshear", {}).get(f"hsc_{band}", 0)
                         for family in ("reconv", "orig"):
-                            psf = psf_z[family] if psf_z is not None else None
+                            psf = stamp.hsc_psf.get(band, {}).get(family)
                             g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
-                            res[f"g1_psf_{family}_z"] = g_psf[0]
-                            res[f"g2_psf_{family}_z"] = g_psf[1]
-                            res[f"T_psf_{family}_z"] = (
+                            res[f"g1_psf_{family}_{band}"] = g_psf[0]
+                            res[f"g2_psf_{family}_{band}"] = g_psf[1]
+                            res[f"T_psf_{family}_{band}"] = (
                                 psf["T_psf"] if psf else np.nan
                             )
                     final_res.append(res)
@@ -865,36 +891,35 @@ class Ngmix:
             + f" objects_emptied={tally['emptied']}"
         )
         log_run_health(self._w_log, tally["iterated"], n_fitted, n_flagged)
-        if self._hsc_z_path is not None:
+        for band in self._hsc_paths:
             self._w_log.info(
-                f"HSC z band: {n_hsc_z} unsheared fits joint with z,"
+                f"HSC {band} band: {n_hsc[band]} unsheared fits joint with {band},"
                 + f" of {n_fitted} fitted objects"
             )
 
         self.save_results(self.compile_results(final_res))
         self.log_mean_ellipticity()
 
-    def _open_hsc_z(self):
-        """The tile's :class:`HscZBand`, ``None`` for a fit in r alone and
-        where the tile has no coadd or one with too few galaxies to be aligned."""
+    def _open_hsc(self):
+        """The tile's Subaru coadds, ``{band: HscBand}``, without a band where
+        the tile has no coadd or one with too few galaxies to be aligned."""
         from shapepipe.utilities.hsc import TooFewMatches
 
-        if self._hsc_z_path is None:
-            return None
-        try:
-            hsc_z = HscZBand(self._hsc_z_path)
-        except TooFewMatches as err:
+        bands = {}
+        for band, path in self._hsc_paths.items():
+            try:
+                hsc = HscBand(path)
+            except TooFewMatches as err:
+                self._w_log.info(f"HSC {band} band: no object fitted on it: {err}")
+                continue
             self._w_log.info(
-                f"HSC z band: every object fitted on its epochs alone: {err}"
+                f"HSC {band} band: {path}, galaxy-calibrated"
+                + f" offset ({hsc.offset.dra_arcsec * 1e3:+.1f},"
+                + f" {hsc.offset.ddec_arcsec * 1e3:+.1f}) mas from"
+                + f" {hsc.offset.n_matched} galaxies"
             )
-            return None
-        self._w_log.info(
-            f"HSC z band: {self._hsc_z_path}, galaxy-calibrated"
-            + f" offset ({hsc_z.offset.dra_arcsec * 1e3:+.1f},"
-            + f" {hsc_z.offset.ddec_arcsec * 1e3:+.1f}) mas from"
-            + f" {hsc_z.offset.n_matched} galaxies"
-        )
-        return hsc_z
+            bands[band] = hsc
+        return bands
 
     def _patch_jobs(self, tile_cat, backend, tally):
         """Yield an :class:`ObjectJob` for each stamp that per-image detection fits.
@@ -906,7 +931,7 @@ class Ngmix:
             return
         objects = cKDTree(grid.plane(tile_cat.ra, tile_cat.dec))
         patches = chunk_rows(N_PATCHES, self._id_obj_min, self._id_obj_max)
-        hsc_z = self._open_hsc_z()
+        hsc = self._open_hsc()
         for start in range(0, len(patches), PATCH_BATCH):
             batch = patches[start:start + PATCH_BATCH]
             ra, dec = grid.sky(grid.xy[batch])
@@ -948,42 +973,43 @@ class Ngmix:
             xy = np.array([pts[g].mean(axis=0) for g in groups])
             ra_s, dec_s = grid.sky(xy)
             dist, nearest = objects.query(xy)
+            sed = None
             if self._sed is not None:
                 from shapepipe.modules.jax_psf_package.colour_term import (
-                    MEAN_GALAXY_BLN_644,
-                    MEAN_GALAXY_VDCR,
-                    MW_DUST_DBLN_PER_EBV,
-                    MW_DUST_DVDCR_PER_EBV,
+                    galaxy_fallback_spectral_moments,
+                    redden_moments,
                 )
                 matched = dist <= 1.0
-                fb_b = MEAN_GALAXY_BLN_644
-                fb_v = MEAN_GALAXY_VDCR
+                mean = galaxy_fallback_spectral_moments(None, n=len(xy))
                 if "ebv" in self._sed:
-                    ebv_near = self._sed["ebv"][nearest]
-                    fb_b = fb_b + MW_DUST_DBLN_PER_EBV * ebv_near
-                    fb_v = fb_v + MW_DUST_DVDCR_PER_EBV * ebv_near
+                    mean = redden_moments(mean, self._sed["ebv"][nearest])
                 sed = {
-                    "b_ln": np.where(matched, self._sed["b_ln"][nearest], fb_b),
-                    "v_dcr_45": np.where(
-                        matched, self._sed["v_dcr_45"][nearest], fb_v
-                    ),
-                    "valid": np.where(matched, self._sed["valid"][nearest], True),
+                    name: np.where(matched, self._sed[name][nearest], other)
+                    for name, other in (*mean.items(), ("valid", True))
                 }
-            else:
-                sed = None
             fitted = self._exposures.stamps(ra_s, dec_s, STAMP_SIZE, sed=sed)
-            z_stamps = repeat(None) if hsc_z is None else hsc_z.stamps(
-                ra_s, dec_s,
-                noise=lambda r, c: self._exposures.noise_at("z", r, c, STAMP_SIZE),
-            )
-            for idx_group, stamp, z, i_tile, ra0, dec0 in zip(
-                groups, fitted, z_stamps, nearest, ra_s, dec_s
+            hsc_stamps = {
+                band: coadd.stamps(
+                    ra_s, dec_s,
+                    noise=partial(self._exposures.noise_at, band, size=STAMP_SIZE),
+                    b_ln=(
+                        sed["b_ln_hsc_g"]
+                        if band == "g" and self._hsc_g_colour else None
+                    ),
+                )
+                for band, coadd in hsc.items()
+            }
+            for idx_group, stamp, i_tile, ra0, dec0, *on_hsc in zip(
+                groups, fitted, nearest, ra_s, dec_s, *hsc_stamps.values()
             ):
                 if not stamp.gals:
                     tally["no_epoch"] += 1
                     continue
                 tally["considered"] += len(stamp.gals) + len(stamp.epoch_failures)
-                stamp.z = z
+                stamp.hsc = {
+                    band: cut for band, cut in zip(hsc_stamps, on_hsc)
+                    if cut is not None
+                }
                 for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
                     defect = defect_mask(*planes, weight_source=self._weight_source)
                     stamp.record_defects(
@@ -1336,9 +1362,10 @@ def named_epochs(rows, stamp):
     return rows
 
 
-def _reset_job_without_z(job, err):
-    """Clear a failed z stamp and rebuild the object's r-only prior and RNG."""
-    job.stamp.z, job.stamp.z_psf, job.stamp.z_failure = None, None, err
+def _reset_job_to_r(job, err):
+    """Drop the Subaru stamps of a joint fit that failed with ``err`` and
+    rebuild the object's r-only prior and RNG."""
+    job.stamp.hsc, job.stamp.hsc_psf, job.stamp.hsc_failure = {}, {}, err
     job.stamp.epoch_failures.clear()
     prior, rng = object_prior(job.stamp)
     return job._replace(prior=prior, rng=rng)
@@ -1347,9 +1374,9 @@ def _reset_job_without_z(job, err):
 class NumbaBackend:
     """One object at a time on the CPU through :mod:`.numba_metacal`.
 
-    An object whose joint fit with HSC z raises is refitted on its r epochs
+    An object whose joint fit with Subaru raises is refitted on its r epochs
     alone with a fresh position seed; the joint fit's exception stays in
-    ``stamp.z_failure``.
+    ``stamp.hsc_failure``.
     """
 
     batch_size = 1
@@ -1374,9 +1401,9 @@ class NumbaBackend:
                 weight_source=self._weight_source,
             )
         except Exception as err:
-            if job.stamp.z is None:
+            if not job.stamp.hsc:
                 return err
-            return self._fit(_reset_job_without_z(job, err))
+            return self._fit(_reset_job_to_r(job, err))
 
     def fit(self, jobs):
         """Fit each job: a PerImageResult/MetacalResult, or the exception raised."""
@@ -1458,10 +1485,10 @@ class JaxBackend(NumbaBackend):
             )
         return out
 
-    def _retry_without_z(self, jobs, out, retry_items):
+    def _retry_on_r(self, jobs, out, retry_items):
         if not retry_items:
             return
-        retry_jobs = [_reset_job_without_z(jobs[k], err) for k, err in retry_items]
+        retry_jobs = [_reset_job_to_r(jobs[k], err) for k, err in retry_items]
         for (k, _), res in zip(retry_items, self.fit(retry_jobs)):
             out[k] = res
 
@@ -1469,10 +1496,11 @@ class JaxBackend(NumbaBackend):
         from shapepipe.modules.ngmix_package.batches import (
             obs_arrays,
             psf_epoch_fits,
+            tag_band_result,
         )
 
         out = [None] * len(jobs)
-        idx, objs, cen_sigmas, z_obs_list = [], [], [], []
+        idx, objs, cen_sigmas, hsc_obs_list = [], [], [], []
         for k, job in enumerate(jobs):
             try:
                 obs = build_observations(
@@ -1483,31 +1511,28 @@ class JaxBackend(NumbaBackend):
             except Exception as err:
                 out[k] = err
                 continue
-            z_obs = None
-            if job.stamp.z is not None:
-                try:
-                    z_obs = z_observation(
-                        job.stamp, job.rng,
-                        defect_weighting=self._defect_weighting,
-                    )
-                except Exception as err:
-                    job.stamp.z = None
-                    job.stamp.z_psf = None
-                    job.stamp.z_failure = err
-            all_obs = list(obs) + ([z_obs] if z_obs is not None else [])
+            try:
+                hsc_obs = hsc_observations(
+                    job.stamp, job.rng, defect_weighting=self._defect_weighting,
+                )
+            except Exception as err:
+                job.stamp.hsc, job.stamp.hsc_failure = {}, err
+                hsc_obs = []
             idx.append(k)
-            objs.append(obs_arrays(all_obs, joint=z_obs is not None))
+            objs.append(obs_arrays(
+                [*obs, *(o for _, o in hsc_obs)], n_hsc=len(hsc_obs)
+            ))
             cen_sigmas.append(job.prior.cen_prior.sigma1)
-            z_obs_list.append(z_obs)
+            hsc_obs_list.append(hsc_obs)
         if not idx:
             return out
         retry_items = []
         if self._per_image:
             results = self._fit_per_image(
-                [jobs[k] for k in idx], objs, cen_sigmas, z_obs_list
+                [jobs[k] for k in idx], objs, cen_sigmas, hsc_obs_list
             )
             for k, r in zip(idx, results):
-                if isinstance(r, Exception) and jobs[k].stamp.z is not None:
+                if isinstance(r, Exception) and jobs[k].stamp.hsc:
                     retry_items.append((k, r))
                 else:
                     out[k] = r
@@ -1518,20 +1543,22 @@ class JaxBackend(NumbaBackend):
                     reconv_fits, orig_fits = psf_epoch_fits(
                         r["psf"], len(o["image"])
                     )
-                    reconv, orig = split_z_psf(
+                    reconv, orig = split_hsc_psf(
                         jobs[k].stamp, reconv_fits, orig_fits
                     )
                 except Exception as err:
-                    if jobs[k].stamp.z is not None:
+                    if jobs[k].stamp.hsc:
                         retry_items.append((k, err))
                     else:
                         out[k] = err
                     continue
+                for fit in r["resdict"].values():
+                    tag_band_result(fit, list(jobs[k].stamp.hsc))
                 out[k] = MetacalResult(r["resdict"], reconv, orig)
-        self._retry_without_z(jobs, out, retry_items)
+        self._retry_on_r(jobs, out, retry_items)
         return out
 
-    def _fit_per_image(self, jobs, objs, cen_sigmas, z_obs_list):
+    def _fit_per_image(self, jobs, objs, cen_sigmas, hsc_obs_list):
         """Metacalibrate every stamp, then fit every detected row on it.
 
         @sc [decision:detection.per_image_detection]
@@ -1541,19 +1568,20 @@ class JaxBackend(NumbaBackend):
             TYPES,
             psf_epoch_fits,
             row_arrays,
+            tag_band_result,
         )
 
         mcal = self._run(objs, cen_sigmas, "metacal")
         results = [None] * len(jobs)
         psfs = {}
         rows, row_cs, owners = [], [], []
-        for k, (job, o, m, z_obs) in enumerate(
-            zip(jobs, objs, mcal, z_obs_list)
+        for k, (job, o, m, hsc_obs) in enumerate(
+            zip(jobs, objs, mcal, hsc_obs_list)
         ):
             n_e, n = o["image"].shape[:2]
             try:
                 reconv_fits, orig_fits = psf_epoch_fits(m, n_e)
-                psfs[k] = split_z_psf(job.stamp, reconv_fits, orig_fits)
+                psfs[k] = split_hsc_psf(job.stamp, reconv_fits, orig_fits)
             except Exception as err:
                 results[k] = err
                 continue
@@ -1561,30 +1589,25 @@ class JaxBackend(NumbaBackend):
             wts, sigma = m["weights"][:n_e], m["sigma"][:n_e]
             epochs = pid.stamp_epochs(o["jac"], o["offset"], (n, n))
             r_names = fitted_epochs(job.stamp)
-            z_bmask = pid.defect_masks([z_obs])[0] if z_obs is not None else None
-            z_sigma = sigma[-1] if z_obs is not None else None
-            z_psf_wrong = z_obs.meta["psf_wrong"] if z_obs is not None else None
-            z_psf_offset = o["psf_offset"][-1] if z_obs is not None else None
+            hsc = pid.hsc_epochs(hsc_obs, sigma, o["psf_offset"])
             for row in job.rows:
-                joint, n_use, masks, origins = pid.prepare_row_for_stamp(
-                    row, epochs, r_names, (n, n),
-                    z_bmask, z_sigma, z_psf_wrong,
-                    z_psf_offset=z_psf_offset,
+                bands, use, masks, origins = pid.prepare_row_for_stamp(
+                    row, epochs, r_names, (n, n), hsc
                 )
                 rows.append(row_arrays(
-                    m["images"][row["type"], :n_use], wts[:n_use] * ~masks,
-                    o["jac"][:n_use], origins - c, sigma[:n_use] ** 2,
-                    joint=joint,
+                    m["images"][row["type"], use], wts[use] * ~masks,
+                    o["jac"][use], origins - c, sigma[use] ** 2,
+                    n_hsc=len(bands),
                 ))
                 row_cs.append(cen_sigmas[k])
-                owners.append((k, row["type"], row))
+                owners.append((k, row, bands))
         per_type = [[[] for _ in TYPES] for _ in objs]
         if rows:
-            for (k, t, row), fit in zip(
+            for (k, row, bands), fit in zip(
                 owners, self._run(rows, row_cs, "fit_rows")
             ):
-                fit.update(pid.detection_columns(row))
-                per_type[k][t].append(fit)
+                tag_band_result(fit, bands).update(pid.detection_columns(row))
+                per_type[k][row["type"]].append(fit)
         for k in psfs:
             reconv, orig = psfs[k]
             results[k] = PerImageResult(
@@ -1651,32 +1674,36 @@ def build_observations(
     return gal_obs_list
 
 
-def z_observation(stamp, rng, defect_weighting=DEFECT_WEIGHTING):
-    """Build the observation of ``stamp.z`` after the r epochs, or ``None``.
+def hsc_observations(stamp, rng, defect_weighting=DEFECT_WEIGHTING):
+    """Build the ``(band, observation)`` of each of ``stamp.hsc``, after the r epochs'.
 
     @sc [decision:shape_measurement.hsc_z_band]
     """
-    if stamp.z is None:
-        return None
-    z = dict(stamp.z)
-    psf_wrong = z.pop("psf_wrong")
-    obs = make_ngmix_observation(
-        rng=rng, defect_weighting=defect_weighting,
-        weight_source="exposure_weight", **z,
-    )
-    obs.update_meta_data({"psf_wrong": psf_wrong})
-    return obs
+    out = []
+    for band, cut in stamp.hsc.items():
+        cut = dict(cut)
+        psf_wrong = cut.pop("psf_wrong")
+        obs = make_ngmix_observation(
+            rng=rng, defect_weighting=defect_weighting,
+            weight_source="exposure_weight", **cut,
+        )
+        obs.update_meta_data({"psf_wrong": psf_wrong})
+        out.append((band, obs))
+    return out
 
 
-def split_z_psf(stamp, reconv_fits, orig_fits):
-    """Average r-epoch PSF fits and store z-band PSF fits on ``stamp.z_psf``."""
-    if stamp.z is not None:
-        stamp.z_psf = {
-            "reconv": _average_psf_fits(reconv_fits[-1:]),
-            "orig": _average_psf_fits(orig_fits[-1:]),
+def split_hsc_psf(stamp, reconv_fits, orig_fits):
+    """Average the r epochs' PSF fits, and store those of the Subaru bands,
+    which follow them in the lists, on ``stamp.hsc_psf``."""
+    n_r = len(orig_fits) - len(stamp.hsc)
+    stamp.hsc_psf = {
+        band: {
+            "reconv": _average_psf_fits(reconv_fits[e:e + 1]),
+            "orig": _average_psf_fits(orig_fits[e:e + 1]),
         }
-        reconv_fits, orig_fits = reconv_fits[:-1], orig_fits[:-1]
-    return _average_psf_fits(reconv_fits), _average_psf_fits(orig_fits)
+        for e, band in enumerate(stamp.hsc, start=n_r)
+    }
+    return _average_psf_fits(reconv_fits[:n_r]), _average_psf_fits(orig_fits[:n_r])
 
 
 def do_per_image_metacal(
@@ -1693,11 +1720,11 @@ def do_per_image_metacal(
         stamp, rng, defect_weighting=defect_weighting,
         weight_source=weight_source,
     )
-    z_obs = z_observation(stamp, rng, defect_weighting=defect_weighting)
+    hsc_obs = hsc_observations(stamp, rng, defect_weighting=defect_weighting)
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
-        gal_obs_list, fitted_epochs(stamp), prior, rows, z_obs
+        gal_obs_list, fitted_epochs(stamp), prior, rows, hsc_obs
     )
-    reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
+    reconv, orig = split_hsc_psf(stamp, reconv_fits, orig_fits)
     return PerImageResult(rows=rows, reconv=reconv, orig=orig)
 
 
@@ -1715,9 +1742,9 @@ def do_ngmix_metacal(
         stamp, rng, defect_weighting=defect_weighting,
         weight_source=weight_source,
     )
-    z_obs = z_observation(stamp, rng, defect_weighting=defect_weighting)
+    hsc_obs = hsc_observations(stamp, rng, defect_weighting=defect_weighting)
     resdict, reconv_fits, orig_fits = numba_metacal.metacal_fit(
-        gal_obs_list, prior, z_obs
+        gal_obs_list, prior, hsc_obs
     )
-    reconv, orig = split_z_psf(stamp, reconv_fits, orig_fits)
+    reconv, orig = split_hsc_psf(stamp, reconv_fits, orig_fits)
     return MetacalResult(resdict=resdict, reconv=reconv, orig=orig)

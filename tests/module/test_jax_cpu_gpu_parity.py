@@ -490,7 +490,7 @@ def check_frostz(bundle, galaxies, a, b, seed=0):
     assert tied.mean() < 0.05
     _within("ODDS", difference("ODDS")[~tied], delta[~tied])
     _within("CHI2_MIN", difference("CHI2_MIN"), 2 * delta)
-    for name, values in (("B_LN", bundle.b_ln), ("V_DCR", bundle.v_dcr)):
+    for name, values in ((k, m.ravel()) for k, m in bundle.moments.items() if np.isfinite(m).all()):
         flat = post.reshape(n, -1)
         mean = flat @ values
         scatter = np.sqrt(np.maximum(flat @ values.astype(float) ** 2
@@ -650,7 +650,7 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
                 def __init__(self, *args):
                     pass
 
-                def stamps(self, ra, dec, noise):
+                def stamps(self, ra, dec, noise, b_ln=None):
                     for a, d, (x, y) in zip(ra, dec, per_image_cases.GRID.plane(ra, dec)):
                         if y > per_image_cases.CELL / 2 + 5:
                             yield None
@@ -677,7 +677,7 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
                             psf_wrong=np.zeros((51, 51), dtype=bool),
                         )
 
-            patch.setattr(per_image_cases.sp, "HscZBand", ZBand)
+            patch.setattr(per_image_cases.sp, "HscBand", ZBand)
             z_path = str(field / "wcs.sqlite")
         run = functools.partial(
             per_image_cases.run, field, [(0.0, 3.0), (9.0, -8.0)], z=z_path
@@ -770,7 +770,7 @@ def _fits_joint_r_and_z(engine):
         z["weight"] = np.full((51, 51), zsigma ** -2)
         z["psf"] = z_psf.drawImage(nx=51, ny=51, wcs=z["wcs"]).array
         if seed % 2 == 0:
-            stamp.z = z
+            stamp.hsc = {"z": z}
         prior, rng = per_image_cases.sp.object_prior(stamp)
         jobs.append(per_image_cases.sp.ObjectJob(seed + 1, seed, stamp, prior, rng))
 
@@ -781,14 +781,14 @@ def _fits_joint_r_and_z(engine):
         ).fit(batch)
 
     if engine == "numba":
-        return fit(jobs), [j.stamp.z_psf for j in jobs]
+        return fit(jobs), [j.stamp.hsc_psf.get("z") for j in jobs]
     if engine == "server":
         with _ngmix_server() as server:
             fits = _from_two_processes(fit, jobs)
             assert server.stats["objects"] == len(jobs)
-        return fits, [j.stamp.z_psf for j in jobs]
+        return fits, [j.stamp.hsc_psf.get("z") for j in jobs]
     with jax.default_device(_device(engine)):
-        return fit(jobs), [j.stamp.z_psf for j in jobs]
+        return fit(jobs), [j.stamp.hsc_psf.get("z") for j in jobs]
 
 
 @pairs("numba", "cpu", "gpu")

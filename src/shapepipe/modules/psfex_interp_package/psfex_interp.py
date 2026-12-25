@@ -765,8 +765,8 @@ def load_tile_sed(
 ):
     """The observed colour of every tile object, for a PSF model with a colour term.
 
-    Objects with a valid frostz colour keep their own ``B_LN`` and ``V_DCR``
-    (dereddened, above the Milky Way); objects without one (and every object on
+    Objects with a valid frostz colour keep their own ``B_LN``, ``V_DCR`` and
+    ``B_LN_HSC_G`` (dereddened, above the Milky Way); objects without one (and every object on
     a chromatic run without a ``frostz_sed`` file) take the five-band
     shear-sample mean at their dereddened r-band magnitude (``MAG_AUTO - A_r``).
     When ``dust_map`` is given, the chosen intrinsic moments are reddened by
@@ -793,15 +793,14 @@ def load_tile_sed(
     Returns
     -------
     dict of numpy.ndarray or None
-        ``b_ln``, ``v_dcr_45``, ``valid`` (and ``ebv`` when ``dust_map`` is
+        ``b_ln``, ``v_dcr_45``, ``b_ln_hsc_g``, ``valid`` (and ``ebv`` when ``dust_map`` is
         given) per row; ``None`` for a PSF model without a colour term.
     """
     if not frostz_sed and not chromatic:
         return None
     from shapepipe.modules.jax_psf_package.colour_term import (
-        MW_DUST_DBLN_PER_EBV,
-        MW_DUST_DVDCR_PER_EBV,
         galaxy_fallback_spectral_moments,
+        redden_moments,
     )
 
     names = data if isinstance(data, dict) else data.dtype.names
@@ -834,10 +833,9 @@ def load_tile_sed(
         ok_m = np.isfinite(mr) & (mr > 0.0) & (mr < 50.0)
         mag_r_fb = np.where(ok_m, mr - EXT_COEFF["r"] * ebv, mr)
 
-    if not frostz_sed:
-        b_ln, v_dcr_45 = galaxy_fallback_spectral_moments(mag_r_fb, n=n_obj)
-        n_own = 0
-    else:
+    moments = galaxy_fallback_spectral_moments(mag_r_fb, n=n_obj)
+    n_own = 0
+    if frostz_sed:
         from shapepipe.modules.frostz_package.frostz import load_frostz_sed
 
         sed = load_frostz_sed(frostz_sed, data, tile)
@@ -847,19 +845,13 @@ def load_tile_sed(
             & np.isfinite(sed["v_dcr_45"])
         )
         n_own = int(own.sum())
-        if n_own < n_obj:
-            fb_b, fb_v = galaxy_fallback_spectral_moments(mag_r_fb, n=n_obj)
-            b_ln = np.where(own, sed["b_ln"], fb_b)
-            v_dcr_45 = np.where(own, sed["v_dcr_45"], fb_v)
-        else:
-            b_ln = sed["b_ln"]
-            v_dcr_45 = sed["v_dcr_45"]
+        moments = {
+            name: np.where(own & np.isfinite(sed[name]), sed[name], mean)
+            for name, mean in moments.items()
+        }
 
     if ebv is not None:
-        b_ln = np.asarray(b_ln, dtype=np.float64) + MW_DUST_DBLN_PER_EBV * ebv
-        v_dcr_45 = (
-            np.asarray(v_dcr_45, dtype=np.float64) + MW_DUST_DVDCR_PER_EBV * ebv
-        )
+        moments = redden_moments(moments, ebv)
 
     dust_note = (
         f", mean E(B-V)={float(np.mean(ebv)):.4f}"
@@ -877,11 +869,7 @@ def load_tile_sed(
             f"own={n_own}/{n_obj}, fallback={n_obj - n_own}{dust_note}"
         )
 
-    out = dict(
-        b_ln=b_ln,
-        v_dcr_45=v_dcr_45,
-        valid=np.ones(n_obj, dtype=bool),
-    )
+    out = dict(moments, valid=np.ones(n_obj, dtype=bool))
     if ebv is not None:
         out["ebv"] = ebv
     return out

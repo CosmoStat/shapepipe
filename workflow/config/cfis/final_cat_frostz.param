@@ -10,11 +10,12 @@ Z_SIGMA
 ODDS
 CHI2_MIN
 
-# Intrinsic (above-Milky-Way, dereddened) r-band spectral moments from the
-# photo-z posterior, and whether they were measured. The chromatic PSF
+# Intrinsic (above-Milky-Way, dereddened) spectral moments, in r and (B_LN_HSC_G)
+# in Subaru g, from the photo-z posterior, and whether they were measured. The chromatic PSF
 # reddens them by the line-of-sight Milky Way E(B-V) at evaluation time.
 B_LN
 V_DCR
+B_LN_HSC_G
 CHROM_VALID
 
 # usable bands

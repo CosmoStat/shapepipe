@@ -233,6 +233,21 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
                              merge.shellcmd)
 
 
+def test_subaru_g_is_fitted_only_where_a_run_asks_for_it(tmp_path, resolve_dag):
+    """hsc_g_dir exports SP_HSC_G_DIR, and the colour term on data, and appends
+    the g columns; without it neither."""
+    for name, folder in (("off", ""), ("on", "/hsc/g")):
+        campaign = Campaign(tmp_path / name, "data", "fitted")
+        campaign.config.update(hsc_g_dir=folder)
+        campaign.write_config()
+        with resolve_dag(campaign) as dag:
+            for job in [*dag.jobs_for("tile_photometry"), *dag.jobs_for("tile_ngmix")]:
+                assert f"export SP_HSC_G_DIR='{folder}'" in job.params.pre
+            (merge,) = dag.jobs_for("final_cat_merge")
+            for param in ("final_cat_hsc.param", "final_cat_hsc_g.param"):
+                assert (param in merge.shellcmd) == bool(folder)
+
+
 def test_every_step_is_told_the_threads_it_declares(tmp_path, resolve_dag):
     """The modules' pools follow the rule's threads, not the node's cores, from
     the first command of its shell on."""

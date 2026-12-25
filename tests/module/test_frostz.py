@@ -67,7 +67,7 @@ def galaxies(bundle_path):
         ok=np.ones_like(flux, bool),
         mag=np.full(200, 21.5),
         z=Z_GRID[iz],
-        b_ln=bundle.b_ln[cell],
+        b_ln=bundle.moments["B_LN"].ravel()[cell],
     )
 
 
@@ -93,7 +93,7 @@ def test_moments_are_joint_posterior_means(bundle_path, galaxies):
     ln_post = ln_post + bundle.ln_prior(g["mag"]).reshape(5, -1)
     post = np.exp(ln_post.astype(float))
     post *= np.repeat(bundle.z_weight, N_TEMPLATE)
-    expected = (post * bundle.b_ln).sum(1) / post.sum(1)
+    expected = (post * bundle.moments["B_LN"].ravel()).sum(1) / post.sum(1)
     np.testing.assert_allclose(bundle.fit(**g)["B_LN"], expected, rtol=1e-4)
 
 
@@ -207,6 +207,7 @@ def test_load_sed_checks_the_objects(tmp_path):
         "OBJECT_ID": [1_144_300_000_004, 1_144_300_000_009],
         "B_LN": [0.01, np.nan],
         "V_DCR": [0.0048, np.nan],
+        "B_LN_HSC_G": [-0.02, np.nan],
         "CHROM_VALID": [True, False],
     }
     pq.write_table(pa.table(table), path)

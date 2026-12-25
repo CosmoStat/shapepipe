@@ -139,7 +139,7 @@ def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None, z=N
         str(cat), str(out), TILE, 30.0, LOG,
         exposures=exposures(root, psfs),
         id_obj_min=patches[0] + 1, id_obj_max=patches[-1] + 1,
-        backend=backend, hsc_z_path=z,
+        backend=backend, hsc_paths={"z": z} if z else None,
     )
     module.process()
     with fits.open(module.get_output_path(str(out))) as hdus:
@@ -450,7 +450,7 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
         def __init__(self, *args):
             pass
 
-        def stamps(self, ra, dec, noise):
+        def stamps(self, ra, dec, noise, b_ln=None):
             for a, d, (x, y) in zip(ra, dec, GRID.plane(ra, dec)):
                 if y > CELL / 2 + 5:
                     yield None
@@ -474,7 +474,7 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
                     psf_wrong=np.zeros((51, 51), dtype=bool),
                 )
 
-    monkeypatch.setattr(sp, "HscZBand", ZBand)
+    monkeypatch.setattr(sp, "HscBand", ZBand)
     tile = [g[:2] for g in FIELD]
     r, rz = run(field, tile), run(field, tile, z=str(field / "wcs.sqlite"))
     for t in nm.METACAL_TYPES:
@@ -574,6 +574,7 @@ def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path
         sed={
             "b_ln": np.array([0.045]),
             "v_dcr_45": np.array([0.009]),
+            "b_ln_hsc_g": np.array([-0.03]),
             "valid": np.array([True]),
         },
         id_obj_min=MID + 1, id_obj_max=MID + 1, backend="numba",
@@ -606,6 +607,7 @@ def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path
         sed={
             "b_ln": np.array([0.045]),
             "v_dcr_45": np.array([0.009]),
+            "b_ln_hsc_g": np.array([-0.03]),
             "valid": np.array([True]),
             "ebv": np.array([ebv]),
         },

@@ -87,25 +87,23 @@ def photometry_env(tile):
     return env
 
 
-def tile_has_z(tile):
-    """Whether `tile` reads an HSC z coadd when HSC_Z_DIR is set."""
-    if not HSC_Z_DIR:
-        return False
+def tile_hsc_bands(tile):
+    """The bands of HSC_DIRS that `tile` has a Subaru coadd in."""
     bands = TILE_BANDS.get(tile)
-    return not bands or "z" in bands
+    return [b for b in HSC_DIRS if HSC_DIRS[b] and (not bands or b in bands)]
 
 
-def tile_hsc_z_dir(tile):
-    """SP_HSC_Z_DIR for `tile`.
+def hsc_env(tile):
+    """SP_HSC_Z_DIR and SP_HSC_G_DIR for `tile`.
 
-    When HSC_Z_DIR is set at campaign level, every tile gets a non-empty path
-    so ngmix writes the uniform 26-column HSC z schema for final_cat_merge.
-    Tiles without 'z' in TILE_BANDS point to a non-existent per-tile path so
-    ngmix fits r alone without opening a cached z coadd from a shared directory.
+    When the campaign sets a band's folder, every tile gets a non-empty path so
+    ngmix writes the same columns for final_cat_merge. A tile without the band
+    gets a folder that doesn't exist, so that ngmix fits it without the band and
+    never opens a coadd that a shared directory happens to hold.
     """
-    if not HSC_Z_DIR:
-        return ""
-    return HSC_Z_DIR if tile_has_z(tile) else f"{tile_dir(tile)}/no_hsc_z"
+    has = tile_hsc_bands(tile)
+    return {f"SP_HSC_{b.upper()}_DIR": folder if b in has or not folder
+            else f"{tile_dir(tile)}/no_hsc_{b}" for b, folder in HSC_DIRS.items()}
 
 
 def detect_env():
@@ -126,7 +124,7 @@ def detect_env():
 PHOTOMETRY_THREADS = (2 if JAX_SERVER else 8) if TRACTOR_PHOTOMETRY else 4
 
 
-# The r search, Subaru z for the shapes, and with tractor.bands Tractor and frostz.
+# The r search, Subaru z and g for the shapes, and with tractor.bands Tractor and frostz.
 rule tile_photometry:
     input:
         **PHOTOMETRY_STAGE_INPUTS
@@ -141,8 +139,7 @@ rule tile_photometry:
     params:
         pre = lambda wc: unit_pre(
             "tile_photometry", wc.tile,
-            env={**detect_env(), **photometry_env(wc.tile),
-                 "SP_HSC_Z_DIR": tile_hsc_z_dir(wc.tile),
+            env={**detect_env(), **photometry_env(wc.tile), **hsc_env(wc.tile),
                  **({"SP_UNFITTED_MAP": star_mask(INPUTS["masks"])}
                     if INPUT_TYPE == "data" else {})},
             forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
@@ -228,7 +225,9 @@ rule tile_ngmix:
             env={**_exposure_reader_env(wc.tile),
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
-                 "SP_HSC_Z_DIR": tile_hsc_z_dir(wc.tile),
+                 **hsc_env(wc.tile),
+                 "SP_HSC_G_COLOUR": int(
+                     bool(HSC_DIRS["g"]) and CHROMATIC_PSF and INPUT_TYPE == "data"),
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
@@ -237,10 +236,10 @@ rule tile_ngmix:
     threads: 1
     retries: 2
     resources:
-        # Peaks: numba 1.3 GB, 2.3 GB with z, whose coadd each chunk reads.
+        # Peaks: numba 1.3 GB, and 1 GB for each Subaru coadd, which every chunk reads.
         mem_mb = lambda wc, attempt: attempt * (
             {"numba": 1600, "jax": 4000}[NGMIX_BACKEND]
-            + (1000 if tile_has_z(wc.tile) else 0))
+            + 1000 * len(tile_hsc_bands(wc.tile)))
     shell:
         sp_shell("tile_ngmix", "config_tile_Ng.ini")
 

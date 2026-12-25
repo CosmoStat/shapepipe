@@ -146,7 +146,7 @@ def test_fitted_flux_is_each_bands_own():
     """A Gaussian's light in the aperture, with each band's S/N in a joint fit."""
     g, size = 0.4, 0.6
     cat = {f"NGMIX_{k}_1P": np.array([v]) for k, v in dict(
-        FLUX=90.0, FLUX_Z=50.0, SNR=13.0, SNR_R=12.0, T=size, G1=g, G2=0.0,
+        FLUX=90.0, FLUX_Z=50.0, FLUX_ERR_Z=9.0, SNR=13.0, SNR_R=12.0, SNR_Z=5.0, T=size, G1=g, G2=0.0,
         FLAGS=0).items()}
     # drawn: the Gaussian times the aperture
     x = np.arange(-6, 6, 0.02)
@@ -165,15 +165,14 @@ def test_fitted_flux_is_each_bands_own():
     assert f[0] / np.sqrt(v[0]) == pytest.approx(13.0)
 
 
-def test_fitted_flux_z_falls_back_when_snr_not_above_snr_r():
-    """Valid joint r+z fits with snr <= snr_r or zero z flux use NGMIX_FLUX_ERR_Z
-    rather than turning FLUX_AP_z to NaN."""
+def test_fitted_flux_without_z_snr_takes_the_fits_own_error():
+    """Valid joint r+z fits whose z has no positive S/N or no flux use
+    NGMIX_FLUX_ERR_Z rather than turning FLUX_AP_z to NaN."""
     cat = {
         "NGMIX_FLUX_NOSHEAR": np.array([100.0, 5000.0, 50.0]),
         "NGMIX_FLUX_Z_NOSHEAR": np.array([0.0066, 391.5, 0.0]),
         "NGMIX_FLUX_ERR_Z_NOSHEAR": np.array([0.5, 1.2, 0.4]),
-        "NGMIX_SNR_NOSHEAR": np.array([5.88132455, 1286.78, 10.0]),
-        "NGMIX_SNR_R_NOSHEAR": np.array([5.88132460, 1293.53, 9.0]),
+        "NGMIX_SNR_Z_NOSHEAR": np.array([0.0, -0.3, 0.0]),
         "NGMIX_T_NOSHEAR": np.array([0.13, 0.0, 0.25]),
         "NGMIX_G1_NOSHEAR": np.array([0.0, 0.2, -0.1]),
         "NGMIX_G2_NOSHEAR": np.array([0.0, -0.1, 0.1]),
@@ -320,6 +319,8 @@ def test_partial_band_without_stars_or_empty_sky_is_empty_and_photoz_uses_others
             f[f"NGMIX_HSC_Z_{u}"] = np.array([0, 1, 0, 0, 0], dtype=np.int32)
             f[f"NGMIX_SNR_R_{u}"] = np.array([150.0, 20.0, 20.0, 18.0, 22.0])
             f[f"NGMIX_FLUX_Z_{u}"] = np.array([0.0, 500.0, 0.0, 0.0, 0.0])
+            f[f"NGMIX_FLUX_ERR_Z_{u}"] = np.full(n, 30.0)
+            f[f"NGMIX_SNR_Z_{u}"] = np.array([0.0, 15.0, 0.0, 0.0, 0.0])
 
     rng = np.random.default_rng(11)
     yy, xx = np.mgrid[:side, :side]

@@ -249,7 +249,7 @@ else:
     logger.info("tractor.bands is unset: shapes and r-band detection "
                 "photometry only, no multi-band photometry.")
 
-HSC_Z_DIR = config.get("hsc_z_dir") or ""
+HSC_DIRS = {band: config.get(f"hsc_{band}_dir") or "" for band in "zg"}
 NGMIX_CHUNKS = 16
 NGMIX_BACKEND = config["ngmix_backend"]
 if NGMIX_BACKEND not in ("numba", "jax"):
@@ -294,7 +294,9 @@ EXPOSURE_MAPS = {name: f"{PRODUCTS_DIR}/{name}_{CAMPAIGN}.hsp"
 
 FINAL_CAT_EXTRA_PARAMS = [
     CONFIG_DIR / f"final_cat_{name}.param" for name, on in (
-        ("hsc_z", HSC_Z_DIR),
+        ("hsc", any(HSC_DIRS.values())),
+        ("hsc_z", HSC_DIRS["z"]),
+        ("hsc_g", HSC_DIRS["g"]),
         ("per_image", True),
         ("colour", CHROMATIC_PSF),
         ("tractor", TRACTOR_PHOTOMETRY),

@@ -11,6 +11,7 @@ import os
 from astropy.io import fits
 
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.modules.ngmix_package.batches import HSC_BANDS
 from shapepipe.modules.ngmix_package.exposures import (
     Exposures,
     GivenPsfs,
@@ -144,12 +145,14 @@ def ngmix_runner(
         for key in ("CHUNK", "N_CHUNKS")
     ))
 
-    hsc_z_path = None
-    if config.has_option(module_config_sec, "HSC_Z_DIR"):
-        hsc_z_dir = config.getexpanded(module_config_sec, "HSC_Z_DIR").strip()
-        if hsc_z_dir:
-            hsc_z_path = os.path.join(os.environ["SP_RUN"], "prepared", "hsc_z.pkl")
-            w_log.info(f"HSC z coadd = {hsc_z_path}")
+    hsc_paths = {}
+    for band in HSC_BANDS:
+        key = f"HSC_{band.upper()}_DIR"
+        if (config.has_option(module_config_sec, key)
+                and config.getexpanded(module_config_sec, key).strip()):
+            hsc_paths[band] = os.path.join(
+                os.environ["SP_RUN"], "prepared", f"hsc_{band}.pkl")
+            w_log.info(f"HSC {band} coadd = {hsc_paths[band]}")
 
     exposures, sed = open_exposures(
         config, module_config_sec, cat_path, f_wcs_path,
@@ -176,7 +179,10 @@ def ngmix_runner(
         id_obj_max=id_obj_max,
         weight_source=weight_source,
         backend=backend,
-        hsc_z_path=hsc_z_path,
+        hsc_paths=hsc_paths,
+        hsc_g_colour=config.getexpandedboolean(
+            module_config_sec, "HSC_G_COLOUR", fallback=False
+        ),
     )
 
     w_log.info("ngmix processing start")
