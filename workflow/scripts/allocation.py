@@ -42,8 +42,7 @@ its log, logs/sp-JOB.log.
 Cores and memory come from the allocation: the cpuset, and the tightest
 cgroup memory limit above this process. The machine entry's
 `shards.tmp_reserve_gb` is held back from the memory budget where `$SLURM_TMPDIR` is a
-RAM disk. With `shards.min_free_gb`, a job that starts on a node with less free
-local disk than that per run requeues itself with the node excluded.
+RAM disk.
 
 Where the PSF fit or Tractor may use a GPU and the job has some, one JAX server
 per GPU starts before Snakemake and stops before publishing (gpu_servers.py), and
@@ -429,8 +428,6 @@ def main():
     image = container.image(cfg)
 
     os.makedirs(os.environ["SLURM_TMPDIR"], exist_ok=True)
-    if shards.get("min_free_gb"):
-        decline_full_node(float(shards["min_free_gb"]))
     cores = len(os.sched_getaffinity(0))
     mem_mb = int(allocation_mem_mb() * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024

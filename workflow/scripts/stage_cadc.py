@@ -238,21 +238,6 @@ def tile_exposures(tiles, inputs):
                    for e in exposure_ids(image)})
 
 
-def staged(tiles, inputs, bands=("r",)):
-    """True when every survey file of the tiles and of their exposures is on disk.
-
-    `tiles` may be `{tile: bands}` or a sequence of tile IDs sharing `bands`.
-    """
-    items = tiles.items() if isinstance(tiles, dict) else ((t, bands) for t in tiles)
-    exps = set()
-    for t, tb in items:
-        paths = list(tile_files(t, inputs, tb))
-        if not all(p.is_file() for p in paths):
-            return False
-        exps.update(exposure_ids(paths[0]))
-    return all(p.is_file() for e in exps for p in exp_paths(e, inputs))
-
-
 def _md5(path):
     with open(path, "rb") as f:
         return hashlib.file_digest(f, "md5").hexdigest()
@@ -659,35 +644,14 @@ def bands_of(tiles, cfg, cert=CERT):
     return out
 
 
-def _as_blocks(blocks):
-    """Normalize `{tile: bands}` or `[(tiles, bands), ...]` to blocks."""
-    if isinstance(blocks, dict):
-        return [([t], b) for t, b in blocks.items()]
-    return list(blocks)
-
-
-def check_archive(blocks, inputs, cert):
-    """Stop, before anything is fetched, if the archive lacks a file of a tile."""
-    blocks = _as_blocks(blocks)
-    absent = absent_from_archive(
-        {dest: url for tiles, bands in blocks for t in tiles
-         for dest, url in tile_files(t, inputs, bands).items()}, cert)
-    if absent:
-        sys.exit("sp stage: the archive does not have\n  "
-                 + "\n  ".join(p.name for p in absent)
-                 + "\nNot every tile was observed in every band. Drop these tiles from"
-                 " the tile list, or list fewer bands (tractor.bands).")
-
-
-def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
+def stage(bands, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
           held=(), exposure_list=None):
-    """Fetch the images of tiles (`{tile: bands}` or `[(tiles, bands), ...]`) in order.
+    """Fetch the images of tiles, {tile: its bands}, in their order.
 
     A file that one of the directories `held` has is linked instead. The exposures
     are written to `exposure_list` before anything is fetched. A file that does not
     come stops no other; those are named at the end.
     """
-    blocks = _as_blocks(blocks)
     check_certificate(cert)
 
     def link(dests):
@@ -698,7 +662,7 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
                 with contextlib.suppress(FileExistsError):
                     dest.symlink_to(source)
 
-    tiles = [t for block, _ in blocks for t in block]
+    tiles = list(bands)
     link(p for t in tiles for p in r_image(t, inputs))
     try:
         exposures = exposures_of(tiles, inputs, cert)
@@ -711,10 +675,9 @@ def stage(blocks, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
             f"{e}\n" for e in sorted({e for es in exposures.values() for e in es})))
         part.replace(exposure_list)
     files = {f.dest: f.url for f in shared}
-    for block, bands in blocks:
-        for t in block:
-            files.update(tile_files(t, inputs, bands))
-        for e in sorted({e for t in block for e in exposures[t]}):
+    for t in tiles:
+        files.update(tile_files(t, inputs, bands[t]))
+        for e in sorted(exposures[t]):
             files.update((path, f"{VAULT}/{folder}/{path.name}") for path, (_, folder)
                          in zip(exp_paths(e, inputs), EXP_FILES))
     link(files)

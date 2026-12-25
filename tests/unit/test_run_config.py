@@ -176,7 +176,7 @@ def test_what_a_run_computes_follows_its_bands(over, photoz, aperture, joint):
     cfg = load(**over)
     assert bool(run_config.photoz_bundle(cfg)) is photoz
     assert run_config.aperture_photometry(cfg) is aperture
-    assert ("hsc_z_dir" in cfg) is joint
+    assert bool(cfg.get("hsc_z_dir")) is joint
 
 
 def test_a_list_of_paths_expands_and_reports_unknown_variables():

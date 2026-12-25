@@ -1,47 +1,59 @@
 #!/usr/bin/env python3
-"""Run a campaign as shards, one Slurm job each: `sp stream`, `sp stage` and `sp status`.
+"""Run a campaign as shards, one or more to a Slurm job: `sp stream`, `sp stage`, `sp status`.
 
-A shard is a block of `shards.tiles` neighboring tiles, 2 rows high, all measured
-in the same bands (`split`), run end to end by `sp run` in one job
-(workflow/scripts/allocation.py). The exposure chain is per exposure, so a tile's
-catalogue does not depend on its shard; exposures shared by two shards are
-processed in both, so larger shards waste less.
+A shard is the tiles whose centers lie in one HEALPix pixel (nested, order 5: 13 tiles, 17
+at most), `shard_<pixel>`, as the HATS catalogue is cut, so that every machine cuts a tile
+list alike. `sp run` takes it from pixels to catalogues (workflow/scripts/allocation.py).
+The exposure chain is per exposure, so a tile's catalogue does not depend on its shard;
+exposures shared by two shards are processed in both.
 
 The run config is the campaign's: its `tile_list`, and `outputs.products_dir`
 as the root under which each shard publishes:
 
     <products_dir>/
-      SHARDS.json                         each shard's tiles and bands, fixed when
-                                          the first is written
-      shard_NNN/tiles.txt, run.yaml, exposures.txt    written by stream
-      shard_NNN/products/, psf_headers.json, STATUS.json,
-               COMPLETE.json, ...          published by the shard's job
-      jobs/<job name>.sh, logs/slurm-<id>.out, SUBMITTED.json, status.json
+      queue/<shard>                       its images are on disk
+      queue/<shard>.<job>                 a job has it
+      shard_NNNNN/tiles.txt, exposures.txt    written by stream; a line of the first is a
+                                          tile and its bands
+      shard_NNNNN/run.yaml                written by stream, then by the shard's job
+      shard_NNNNN/products/, psf_headers.json, STATUS.json,
+               COMPLETE.json, ...         published by the shard's job
+      jobs/<kind>.yaml, <kind>.sh         what a job of each kind of node runs
+      logs/slurm-<id>.out, status.json
 
 `stage` fetches the images of all shards (stage_cadc.py), to keep them. `stream`
 runs the campaign without holding all images at once: see `Stream`.
 
-The shape of the jobs and the Slurm accounts are the `shards:` of workflow/config.yaml,
-of its entry for the machine and of the run config, each over the last, key by key:
+**A job is not a shard's.** It takes the first shard that is ready when it starts, by
+renaming its file in `queue`, which only one job can do, and ends at once if there is
+none. So jobs for several kinds of node wait in the queue side by side, and a shard goes
+where a node comes free first. `nodes:` names the kinds, each with the keys of the run
+config that differ there; a kind without any (`gpu:`) is left out.
 
-    tiles            tiles per shard
-    cpus             cores per shard
-    mem_gb           memory per shard; empty asks for the whole node's
+The shape of the jobs and the Slurm accounts are the `shards:` of workflow/config.yaml,
+of its entry for the machine, of the run config and of the kind of node, each over the
+last, key by key:
+
+    cpus             cores per job
+    mem_gb           memory per job; empty asks for the whole node's
     walltime         per job
-    accounts         used round-robin
+    accounts         the one with the fewest jobs in the queue is used
     sbatch           extra sbatch flags
+    each_job         shards a job runs side by side, on equal shares of its cores and memory
     tmp_reserve_gb   memory per shard held back for a RAM-disk $SLURM_TMPDIR
-    min_free_gb      free node-local disk a shard needs when it starts; on a
+    min_free_gb      stream: free node-local disk a shard needs when it starts; on a
                      node with less, the job requeues itself with that node
                      excluded (where Slurm counts cores only, as on Candide)
-    jobs             stream: jobs in the queue or running at once
+    jobs             stream: jobs in the queue or running at once, of each kind
     ahead            stream: shards whose images are on disk, or on their way,
-                     before a job is free for them
+                     before a job takes them
     images_gb        stream: disk for images
+    claims           stream: a directory of the archive's vault that several machines share
+                     to run one campaign together (claims.py)
     publish_exp      also publish the products of each exposure (exp/)
 
 `status` reads each shard's published STATUS.json and the queue, and the
-cost of every job submitted from `sacct` (allocated core-hours, CPU-hours,
+cost of every job that started from `sacct` (allocated core-hours, CPU-hours,
 peak RSS), and writes `<products_dir>/status.json`.
 """
 
@@ -51,6 +63,7 @@ import contextlib
 import ctypes
 import datetime
 import fcntl
+import getpass
 import json
 import math
 import os
@@ -59,6 +72,7 @@ import signal
 import subprocess
 import sys
 import time
+import zlib
 from pathlib import Path
 
 import yaml
@@ -74,6 +88,8 @@ HERE = resolved(__file__).parent
 REPO = HERE.parents[1]
 SP = REPO / "workflow" / "bin" / "sp"
 sys.path.insert(0, str(HERE))
+import allocation  # noqa: E402
+import claims  # noqa: E402
 import container  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
@@ -90,38 +106,22 @@ def write_json(path, doc):
     tmp.replace(path)
 
 
-def split(tiles, n, bands=None):
-    """Blocks of n neighboring tiles, [(tiles, bands)], in the order they run.
+def cut(tiles):
+    """{shard: its tiles}, in the order of the pixels, in which neighbors follow each
+    other and share exposures."""
+    pixels = {}
+    for t in tiles:
+        pixels.setdefault(tile_universe.pixel_of(t), []).append(t)
+    return {f"shard_{p:05d}": pixels[p] for p in sorted(pixels)}
 
-    The tiles are walked along strips 2 rows high, by right ascension, back and
-    forth: a block is then 2 rows by n/2 tiles, and shares exposures with the next.
-    An exposure covers about 2 by 2 tiles, so flatter or taller blocks would
-    process more of them twice. A block ends early where the next tile is more than
-    1.2 degrees away. `bands` gives the bands of each tile, which the tiles of a block
-    share.
-    """
-    def sky(tile):
-        x, y = map(int, tile.split("."))
-        dec = y / 2 - 90
-        return x / 2 / max(math.cos(math.radians(dec)), 1e-6), dec
 
-    def place(tile):
-        (ra, dec), strip = sky(tile), int(tile.split(".")[1]) // 2
-        return strip, -ra if strip % 2 else ra, dec
-
-    def apart(a, b):
-        (ra, dec), (ra_b, dec_b) = sky(a), sky(b)
-        return math.hypot((ra - ra_b) * math.cos(math.radians(dec)), dec - dec_b) > 1.2
-
-    blocks, last = [], {}  # last: {bands: the block that grows}
-    for t in sorted(tiles, key=place):
-        b = bands and bands[t]
-        block = last.get(b)
-        if block is None or len(block) == n or apart(block[-1], t):
-            block = last[b] = []
-            blocks.append((block, b))
-        block.append(t)
-    return blocks
+def write_shard(cfg, shard, root):
+    """The run config of one shard: the campaign's, narrowed."""
+    d = root / shard
+    cfg = {**cfg, "run": f"{cfg['run']}_{shard}", "tile_list": str(d / "tiles.txt"),
+           "outputs": {"products_dir": str(d)}}
+    (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
+    return d / "run.yaml"
 
 
 class Campaign:
@@ -139,9 +139,12 @@ class Campaign:
             sys.exit(f"sp: unset or unexpanded for machine={self.cfg.get('machine')!r}: "
                      f"{', '.join(bad)}. Set them in the run config, or pick a machine "
                      "in workflow/config.yaml.")
+        # With its shorthands written out, which the configs made from it do not have.
+        self.raw = {k: v for k, v in run_config.expand({**self.cfg, **self.raw}).items()
+                    if k in self.raw and k in self.cfg}
         self.images = Path(self.cfg["outputs"]["run_dir"]) / "images"
         self.streaming = self.images.is_dir() if streaming is None else streaming
-        self.held = inputs = self.cfg["inputs"]
+        inputs = self.cfg["inputs"]
         if self.streaming:
             self.raw["inputs"] = {**inputs,
                                   "held": [d for d in (*(inputs.get("held") or ()),
@@ -154,50 +157,15 @@ class Campaign:
         self.spec = self.cfg["shards"]
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
-        self.left_out = []     # tiles the archive has in none of the band choices
-        blocks = self.blocks(tile_universe.read_tiles(self.cfg["tile_list"]))
-        self.shards = {f"shard_{i:03d}": tiles for i, (tiles, _) in enumerate(blocks)}
-        self.bands = {f"shard_{i:03d}": bands for i, (_, bands) in enumerate(blocks)}
-
-    def blocks(self, tiles):
-        """[(tiles, bands)] of the shards: those recorded, then blocks of the other
-        tiles. The bands are None where the run config names one choice. `sp stream`
-        leaves out a tile that the archive lacks in every choice; `sp stage` stops at it."""
-        record, n = self.root / "SHARDS.json", int(self.spec["tiles"])
-        blocks = []
-        if record.exists():
-            doc = json.loads(record.read_text())
-            blocks = [(b["tiles"], b["bands"]) for b in doc["shards"]]
-            self.left_out = doc["left_out"]
-        placed = {t for block, _ in blocks for t in block}.union(self.left_out)
-        new = [t for t in tiles if t not in placed]
-        choices = run_config.band_choices(self.cfg)
-        if (not new or self.cfg["input_type"] != "data"
-                or (len(choices) == 1 and not self.streaming)):
-            return blocks + split(new, n)
-        stage_cadc.check_certificate(stage_cadc.CERT)
-        bands = dict.fromkeys(new)
-        for choice in choices:
-            fetched = run_config.fetched_bands(run_config.with_bands(self.cfg, choice))
-            files = {t: stage_cadc.tile_files(t, self.held, fetched)
-                     for t in new if bands[t] is None}
-            absent = set(stage_cadc.absent_from_archive(
-                {p: url for of in files.values() for p, url in of.items()}, stage_cadc.CERT))
-            bands.update((t, choice) for t, of in files.items() if not absent & of.keys())
-        if self.streaming:
-            self.left_out = self.left_out + [t for t in new if bands[t] is None]
-        else:
-            bands = {t: choices[0] if b is None else b for t, b in bands.items()}
-        return blocks + [(block, b if len(choices) > 1 else None) for block, b in
-                         split([t for t in new if bands[t] is not None], n, bands)]
-
-    def shard_cfg(self, shard):
-        """The campaign's config in the shard's bands."""
-        bands = self.bands[shard]
-        return run_config.with_bands(self.cfg, bands) if bands else self.cfg
-
-    def fetched_bands(self, shard):
-        return run_config.fetched_bands(self.shard_cfg(shard))
+        self.bands = tile_universe.read_tile_bands(self.cfg["tile_list"])
+        self.shards = cut(self.bands)
+        self.claims = self.spec.get("claims") and claims.Claims(
+            self.spec["claims"], f"{self.machine}.{getpass.getuser()}.{self.run}",
+            stage_cadc.CERT)
+        # {kind of node: the campaign's config there}
+        self.kinds = {kind: run_config.load(config_yaml, run_config.on_node(self.raw, keys))
+                      for kind, keys in (self.cfg.get("nodes") or {"cpu": {}}).items()
+                      if keys is not None}
 
     def images_on_disk(self):
         """{path: lstat} of the images of `sp stream`, those on their way included."""
@@ -211,56 +179,60 @@ class Campaign:
     def images_gb(self):
         return round(sum(f.st_size for f in self.images_on_disk().values()) / 1e9, 1)
 
-    def staged(self, shard):
-        return stage_cadc.staged(self.shards[shard], self.cfg["inputs"],
-                                 self.fetched_bands(shard))
-
     def status(self, shard):
         """What the shard's job published last, written whole before COMPLETE.json."""
         f = self.root / shard / "STATUS.json"
         return json.loads(f.read_text()) if f.exists() else {}
 
-    def job_name(self, shard):
-        return f"sp-{self.run}-{shard.removeprefix('shard_')}"
+    def job_name(self, kind):
+        return f"sp-{self.run}-{kind}"
 
     def queued(self):
-        """{shard: (jobid, state)} for this campaign's queued and running jobs."""
-        out = subprocess.run(["squeue", "--me", "-h", "-o", "%j|%i|%T"],
+        """{jobid: (kind, state, account)} of this campaign's queued and running jobs."""
+        out = subprocess.run(["squeue", "--me", "-h", "-o", "%i|%T|%a|%j"],
                              capture_output=True, text=True, check=True).stdout
-        prefix = f"sp-{self.run}-"
-        return {f"shard_{name.removeprefix(prefix)}": (i, s) for name, i, s in
-                (line.split("|") for line in out.splitlines() if line)
-                if name.startswith(prefix)}
+        # Those of a kind that the run config has since left out go on, too.
+        kinds = {self.job_name(k): k
+                 for k in (f.stem for f in (self.root / "jobs").glob("*.sh"))}
+        return {i: (kinds[name], state, account) for i, state, account, name in
+                (line.split("|", 3) for line in out.splitlines() if line) if name in kinds}
 
-    def submitted(self):
-        f = self.root / "SUBMITTED.json"
-        return json.loads(f.read_text()) if f.exists() else []
+    def cancel_left_out(self):
+        """Cancel the waiting jobs of kinds that the run config has left out."""
+        if jobs := [job for job, (kind, state, _) in self.queued().items()
+                    if kind not in self.kinds and state == "PENDING"]:
+            subprocess.run(["scancel", *jobs], check=True)
+
+    def handed(self):
+        """The shards that a job may take, and {shard: the job that has it}, from one
+        listing, in which a shard that is being taken is one or the other."""
+        names = [f.name for f in (self.root / "queue").glob("shard_*")]
+        return ({n for n in names if "." not in n},
+                dict(n.split(".") for n in names if "." in n))
+
+    def config(self, cfg):
+        """`cfg`, one of the campaign's, as a run config: the keys that are its own."""
+        own = {*self.raw, *(k for keys in (self.cfg.get("nodes") or {}).values() for k in keys or ())}
+        return {k: cfg[k] for k in cfg if k in own - {"nodes"} | {"machine", "inputs", "outputs"}}
 
     def write_shard(self, shard):
-        """The shard's tile list and run config: the campaign's, narrowed. What
-        it reads is written resolved, since `$run` there is the campaign's."""
+        """The shard's tile list and run config, for its fetch."""
         d = self.root / shard
         d.mkdir(parents=True, exist_ok=True)
-        write_json(self.root / "SHARDS.json", {
-            "shards": [{"tiles": t, "bands": self.bands[s]} for s, t in self.shards.items()],
-            "left_out": self.left_out})
-        (d / "tiles.txt").write_text("".join(t + "\n" for t in self.shards[shard]))
-        shard_cfg = self.shard_cfg(shard)
-        cfg = {k: shard_cfg[k] for k in self.raw if k in shard_cfg}
-        cfg.update(run=f"{self.run}_{shard}", machine=self.machine,
-                   tile_list=str(d / "tiles.txt"), inputs=self.cfg["inputs"])
-        if self.bands[shard]:
-            cfg["tractor"] = shard_cfg["tractor"]
-        cfg["outputs"] = {"products_dir": str(d)}
-        (d / "run.yaml").write_text(yaml.safe_dump(cfg, sort_keys=False))
-        return d / "run.yaml"
+        (d / "tiles.txt").write_text("".join(
+            f"{t} {self.bands[t] or ''}".strip() + "\n" for t in self.shards[shard]))
+        return write_shard(self.config(self.cfg), shard, self.root)
 
-    def job_script(self, shard):
-        lines = ["#!/bin/bash", f"# {shard} of {self.run_cfg}, written by `sp stream`"]
-        # The container follows the links to them.
-        lines.append(f"export APPTAINER_BIND={shlex.quote(','.join(stage_cadc.held_dirs(self.cfg['inputs'])))}")
-        lines.append(f"exec {SP} run -c {self.root / shard / 'run.yaml'}")
-        return "\n".join(lines) + "\n"
+    def write_jobs(self):
+        """What a job of each kind runs."""
+        for d in ("jobs", "queue", "logs"):
+            (self.root / d).mkdir(parents=True, exist_ok=True)
+        for kind, cfg in self.kinds.items():
+            f = self.root / "jobs" / f"{kind}.yaml"
+            f.write_text(yaml.safe_dump(self.config(cfg), sort_keys=False))
+            f.with_suffix(".sh").write_text(
+                f"#!/bin/bash\n# Written by `sp stream -c {self.run_cfg}`\n"
+                f"exec {SP} take -c {f}\n")
 
 
 def fetch_shared(c):
@@ -272,28 +244,40 @@ def fetch_shared(c):
         sys.exit("sp stage: " + "\n  ".join(lines))
     shared = stage_cadc.shared_files(c.cfg)
     stage_cadc.check_shared(shared)
-    stage_cadc.stage([], c.cfg["inputs"], shared=shared)
+    stage_cadc.stage({}, c.cfg["inputs"], shared=shared)
 
 
 def cmd_stage(c, a):
-    inputs = c.cfg["inputs"]
-    blocks = [(tiles, c.fetched_bands(s)) for s, tiles in c.shards.items()]
+    tiles = [t for shard in c.shards.values() for t in shard]
     if not a.one_shard:
         fetch_shared(c)
-        stage_cadc.check_archive(blocks, inputs, stage_cadc.CERT)
+    bands = stage_cadc.bands_of(tiles, c.cfg)
+    if lost := [t for t in tiles if t not in bands]:
+        print(f"[left out] the archive has no r image of: {' '.join(lost)}", flush=True)
+        if not a.one_shard or not bands:
+            sys.exit(stage_cadc.REFUSED)
+    if not a.one_shard:
+        choices = [set(b.split(",")) for b in run_config.band_choices(c.cfg)]
+        if few := [f"{t} {b}" for t, b in bands.items()
+                   if not c.bands[t] and not any(b_ <= set(b.split(",")) for b_ in choices)]:
+            sys.exit("sp stage: the archive lacks a band of these tiles. Name the bands they "
+                     "have in the tile list:\n  " + "\n  ".join(few))
+    tiles = list(bands)
+    if a.one_shard:
+        # A tile and its bands, for the shard's job.
+        Path(c.cfg["tile_list"]).write_text("".join(f"{t} {bands[t]}\n" for t in tiles))
     stage_cadc.stage(
-        blocks, inputs, connections=a.connections,
-        held=stage_cadc.held_dirs(inputs),
+        {t: run_config.fetched_bands(c.cfg, bands[t]) for t in tiles},
+        c.cfg["inputs"], connections=a.connections, held=stage_cadc.held_dirs(c.cfg["inputs"]),
         exposure_list=c.root / "exposures.txt" if a.one_shard else None)
 
 
-def submit(c, shard):
-    """Submit the shard's job, and record it."""
-    log, spec, name = c.submitted(), c.spec, c.job_name(shard)
-    (c.root / "jobs").mkdir(parents=True, exist_ok=True)
-    accounts = spec["accounts"]
-    account = accounts[sum(j["account"] in accounts for j in log) % len(accounts)]
-    cmd = ["sbatch", "--parsable", "-A", account, "-J", name,
+def submit(c, kind, queued):
+    """Submit a job for one kind of node. Its id and its account."""
+    spec = c.kinds[kind]["shards"]
+    accounts = [account for *_, account in queued.values()]
+    account = min(spec["accounts"], key=accounts.count)
+    cmd = ["sbatch", "--parsable", "-A", account, "-J", c.job_name(kind),
            "-t", str(spec["walltime"]), "-n", "1", "-c", str(spec["cpus"]),
            "--signal=B:TERM@240", "-o", str(c.root / "logs" / "slurm-%j.out")]
     if spec.get("mem_gb"):
@@ -301,64 +285,113 @@ def submit(c, shard):
     if spec.get("min_free_gb"):
         cmd += ["--requeue", "--open-mode=append"]
     cmd += shlex.split(spec.get("sbatch") or "")
-    c.write_shard(shard)
-    script = c.root / "jobs" / f"{name}.sh"
-    script.write_text(c.job_script(shard))
     # Not the allocation this may run in: its SLURM_TMPDIR is not the job's.
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
     env.setdefault("CLUSTER", c.machine)  # Trillium's sbatch fails without it
-    jobid = subprocess.check_output([*cmd, str(script)], text=True, env=env).strip().split(";")[0]
-    log.append({"jobid": jobid, "shards": [shard], "account": account, "submitted_at": now()})
-    write_json(c.root / "SUBMITTED.json", log)
-    print(f"[submit] {shard} -> {jobid} ({account})", flush=True)
+    jobid = subprocess.check_output([*cmd, str(c.root / "jobs" / f"{kind}.sh")],
+                                    text=True, env=env).strip().split(";")[0]
+    print(f"[submit] {kind} job {jobid} ({account})", flush=True)
+    return jobid, account
+
+
+def take(root, job, n):
+    """The first n ready shards for this job, with those it had before Slurm started it
+    again."""
+    def had():
+        return sorted(f.stem for f in (root / "queue").glob(f"shard_*.{job}"))
+    for f in sorted(f for f in (root / "queue").glob("shard_*") if not f.suffix):
+        if len(had()) >= n:
+            break
+        # Another job may be first. A shared disk may also say so of a rename that it
+        # did, so what counts is what is there.
+        with contextlib.suppress(FileNotFoundError):
+            f.rename(f"{f}.{job}")
+    return had()
+
+
+def cmd_take(run_cfg):
+    """In a job: take the next ready shards and run them, side by side."""
+    raw = run_config.read(run_cfg)
+    cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
+    root, spec = Path(cfg["outputs"]["products_dir"]), cfg["shards"]
+    n = int(spec.get("each_job") or 1)
+    if spec.get("min_free_gb"):
+        allocation.decline_full_node(n * float(spec["min_free_gb"]))
+    shards = take(root, os.environ["SLURM_JOB_ID"], n)
+    if not shards:
+        print("sp: no shard is ready", flush=True)
+        return 0
+    cores, share = sorted(os.sched_getaffinity(0)), len(os.sched_getaffinity(0)) // len(shards)
+    # The image follows the links to these. A run's memory is the least of its limits.
+    env = dict(os.environ, SLURM_MEM_PER_NODE=str(allocation.allocation_mem_mb() // len(shards)),
+               APPTAINER_BIND=",".join(map(str, stage_cadc.held_dirs(cfg["inputs"]))))
+    runs = []
+    signal.signal(signal.SIGTERM, lambda *_: [r.terminate() for r in runs])
+    for i, shard in enumerate(shards):
+        runs.append(subprocess.Popen(
+            ["taskset", "-c", ",".join(map(str, cores[i * share:(i + 1) * share])),
+             str(SP), "run", "-c", str(write_shard(raw, shard, root))], env=env))
+    return max(r.wait() for r in runs)
 
 
 class Stream:
     """`sp stream`: a campaign whose images are on disk only while it needs them.
 
     A plain loop on a node with internet repeats three steps until every shard is
-    complete or set aside. It submits the shards whose images are on disk, up to
-    `jobs` in the queue. It fetches the images of the next shards, up to `ahead` of
-    the jobs, each with a process of its own (`sp stage` on the shard's run config),
-    two at a time. It deletes the coadds of complete shards, and, when a fetch needs
-    the room within `images_gb`, the exposures no shard on disk needs, those unused
-    longest first: neighbors share them.
+    complete or set aside. It keeps jobs waiting for each kind of node, as many as there
+    are shards ready and up to `jobs` in the queue. It fetches the images of the next
+    shards, up to `ahead` of the jobs, each with a process of its own (`sp stage` on the
+    shard's run config), two at a time. It deletes the coadds of complete shards, and,
+    when a fetch needs the room within `images_gb`, the exposures no shard on disk needs,
+    those unused longest first: neighbors share them.
 
     What is on disk, what is in the queue and which shards have COMPLETE.json are the
-    state, so the same command goes on after a stop. The images are in a directory of
-    the run's own, where those that `inputs.tiles`, `inputs.exposures` or
-    `inputs.compressed` hold are links, so nothing else is ever deleted.
+    state, so the same command goes on after a stop, and jobs go on without it. The images
+    are in a directory of the run's own, where those that `inputs.tiles`,
+    `inputs.exposures` or `inputs.compressed` hold are links, so nothing else is ever
+    deleted.
+
+    With `shards.claims` it fetches only shards that it has claimed, starts at a place in
+    the list that follows from its name, so that machines work far from each other, and
+    puts each complete shard into its claim. A shard that it sets aside is free for the
+    others. It ends when every other shard is done, here or elsewhere.
     """
 
     FETCHES = 2
     ATTEMPTS = 2
+    DELIVERIES = 4
+    CLAIMS_S = 3600   # between two readings of the claims
     # Room made for a shard before its size is known. The coadds of a tile in five
     # bands and its exposures take 7.4 GB at most, 4.2 where a block shares them.
     GB_PER_TILE = 8
 
     def __init__(self, c):
         self.c = c
-        self.jobs, self.ahead = (int(c.spec[k]) for k in ("jobs", "ahead"))
-        self.attempts = self.ATTEMPTS
+        self.ahead, self.attempts = int(c.spec["ahead"]), self.ATTEMPTS
         self.images_gb = float(c.spec["images_gb"])
         self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
-                         for path in stage_cadc.tile_files(
-                             t, c.cfg["inputs"], c.fetched_bands(s))}
+                         for path in stage_cadc.tile_files(t, c.cfg["inputs"], run_config.BANDS)}
+        self.claims = c.claims
+        self.order, self.claims_read = list(c.shards), 0
+        if self.claims:
+            start = zlib.crc32(self.claims.me.encode()) % len(self.order)
+            self.order = self.order[start:] + self.order[:start]
         self.done = set()
-        self.running = set()   # its job is, or was a pass ago, in the queue
+        self.taken = {}        # {shard: the job that has it}
+        self.ready = set()
         self.late = set()      # its job has left the queue without COMPLETE.json
         self.fetching = {}     # {shard: process}
+        self.delivering = {}
         self.failed = collections.Counter()
-        self.find_done(c.shards)
-        self.ready = {s for s in c.shards if s not in self.done
-                      and self.exposures(s) is not None and c.staged(s)}
+        self.find_done()
 
     def exposures(self, shard):
         f = self.c.root / shard / "exposures.txt"
         return f.read_text().split() if f.exists() else None
 
-    def find_done(self, shards):
-        new = {s for s in shards if (self.c.root / s / "COMPLETE.json").exists()}
+    def find_done(self):
+        new = {s for s in self.c.shards.keys() - self.done
+               if (self.c.root / s / "COMPLETE.json").exists()}
         self.done |= new
         return new
 
@@ -375,7 +408,7 @@ class Stream:
         more shard fits. Whether it does."""
         files = self.c.images_on_disk()
         coming = {*self.fetching, *([shard] if shard else [])}
-        active = self.running | self.ready | coming
+        active = self.taken.keys() | self.ready | coming
         lists = {s: {p.name for e in self.exposures(s) or ()
                      for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])} for s in active}
         needed = set().union(*lists.values())
@@ -397,14 +430,14 @@ class Stream:
                 used -= files[path].st_size
         return used <= limit
 
-    def step(self):
-        """One pass. Whether there is nothing left to do."""
-        c = self.c
+    def look(self):
+        """Read what jobs did since the last pass. {jobid: (kind, state, account)} of those
+        in the queue."""
+        c, before = self.c, self.taken
+        # In this order: a job that has a shard is in the queue, or was.
+        self.ready, self.taken = c.handed()
         queued = c.queued()
-        ended = self.find_done(c.shards.keys() - self.done)
-        self.running -= ended
-        self.ready -= ended
-        for s in ended:
+        for s in self.find_done():
             lost = c.status(s).get("compressed") is False
             print(f"[done] {s}" + (f", but not all its images were compressed: "
                                    f"{c.root / s / 'logs' / 'compress.log'}" if lost else ""),
@@ -413,74 +446,128 @@ class Stream:
                 for p in stage_cadc.exp_paths(e, c.cfg["inputs"]):
                     with contextlib.suppress(FileNotFoundError):
                         os.utime(p, follow_symlinks=False)
-        self.late &= self.running
-        for s in self.running - queued.keys():
+        for s, job in list(self.taken.items()):
+            if s not in before and job in queued:
+                print(f"[start] {s} in {queued[job][0]} job {job}", flush=True)
+            if s in self.done:
+                (c.root / "queue" / f"{s}.{job}").unlink()
+                del self.taken[s]
             # The shared disk shows new files late: believe it one pass later.
-            if s not in self.late:
-                self.late.add(s)
-                continue
-            self.running.remove(s)
-            self.late.remove(s)
-            # A stop between a submission and its record leaves none.
-            last = next((j for j in reversed(c.submitted()) if s in j["shards"]),
-                        {"jobid": "?"})
-            self.fail(s, f"job {last['jobid']} ended without its catalogues")
-            self.ready.add(s)
-        self.running |= (queued.keys() & c.shards.keys()) - self.done
-        self.late -= queued.keys()
+            elif job not in queued and s in self.late:
+                self.fail(s, f"job {job} ended without its catalogues")
+                del self.taken[s]
+                was = c.root / "queue" / f"{s}.{job}"
+                if s in self.set_aside() or (self.claims and not self.claims.mine(s)):
+                    was.unlink()
+                else:
+                    was.rename(c.root / "queue" / s)
+                    self.ready.add(s)
+        self.late = {s for s, job in self.taken.items() if job not in queued}
+        self.drop(self.ready & self.done)
+        return queued
 
+    def drop(self, shards):
+        for s in shards:
+            (self.c.root / "queue" / s).unlink(missing_ok=True)
+        self.ready -= shards
+
+    def step(self):
+        """One pass. Whether there is nothing left to do."""
+        c = self.c
+        queued = self.look()
         for s, process in list(self.fetching.items()):
             if process.poll() is None:
                 continue
             del self.fetching[s]
             if process.returncode == 0:
+                (c.root / "queue" / s).touch()
                 self.ready.add(s)
             elif process.returncode == stage_cadc.REFUSED:
                 self.fail(s, "the archive refused some of its images")
             else:
                 print(f"[retry] the fetch of {s} stopped: see {self.log(s)}", flush=True)
-        self.ready -= self.set_aside() | self.running
 
-        for s in [s for s in c.shards if s in self.ready]:
-            if len(self.running) >= self.jobs:
-                break
-            submit(c, s)
-            self.running.add(s)
-            self.ready.remove(s)
+        for kind, cfg in c.kinds.items():
+            states = [state for k, state, _ in queued.values() if k == kind]
+            spec = cfg["shards"]
+            useful = math.ceil(len(self.ready) / int(spec.get("each_job") or 1))
+            for _ in range(min(useful - states.count("PENDING"), int(spec["jobs"]) - len(states))):
+                job, account = submit(c, kind, queued)
+                queued[job] = (kind, "PENDING", account)
 
-        waiting = [s for s in c.shards if s not in
-                   self.done | self.running | self.ready | self.set_aside() | set(self.fetching)]
+        if self.claims:
+            self.share()
+        active = self.taken.keys() | self.ready | self.fetching.keys()
+        elsewhere = {s for s in c.shards if self.claims and self.claims.done(s)}
+        waiting = [s for s in self.order
+                   if s not in self.done | active | self.set_aside() | elsewhere]
         room, checked = True, False
         for s in waiting:
             if (len(self.fetching) >= self.FETCHES
                     or len(self.ready) + len(self.fetching) >= self.ahead):
                 break
+            if self.claims and not (self.claims.mine(s) or self.claims.free(s)):
+                continue  # another machine has it
             checked = True
             if not (room := self.make_room(s)):
                 break
-            self.fetch(s)
+            if not self.claims or self.claims.mine(s) or self.claims.take(s):
+                self.fetch(s)
         if not checked:
             room = self.make_room()
-        active = self.running or self.ready or self.fetching
-        if waiting and not active and not room:
+        if waiting and not (active or self.fetching or room):
             sys.exit(f"sp stream: no shard fits in shards.images_gb: {self.images_gb:.0f}")
-        return not (waiting or active)
+        return not (waiting or active or self.delivering)
 
-    def log(self, shard):
-        return self.c.root / "logs" / f"fetch-{shard}.log"
+    def share(self):
+        """Read the claims once an hour, give up the shards that another machine took
+        while this one was not seen and those set aside, and put complete shards into
+        theirs."""
+        c = self.c
+        if time.time() - self.claims_read > self.CLAIMS_S:
+            self.claims.seen()
+            self.claims_read = time.time()
+            self.drop({s for s in self.ready if not self.claims.mine(s)})
+            if lost := [job for s, job in self.taken.items() if not self.claims.mine(s)]:
+                subprocess.run(["scancel", *lost], check=True)
+        for s in self.set_aside():
+            if self.claims.mine(s):
+                self.claims.write(self.claims.name(s), claims.GIVEN_UP)
+        for s, process in list(self.delivering.items()):
+            if process.poll() is not None:
+                del self.delivering[s]
+                if process.returncode == 0:
+                    self.claims.notes[self.claims.name(s)] += " done"
+                else:
+                    print(f"[retry] the delivery of {s} stopped: see {self.log(s, 'deliver')}",
+                          flush=True)
+        for s in sorted(s for s in self.done - self.delivering.keys() if not self.claims.done(s)):
+            if len(self.delivering) == self.DELIVERIES:
+                break
+            if self.claims.mine(s) or (self.claims.free(s) and self.claims.take(s)):
+                self.delivering[s] = self.start(
+                    "deliver", s, "deliver", c.run_cfg, self.claims.name(s))
 
-    def fetch(self, shard):
-        with open(self.log(shard), "a") as log:
-            self.fetching[shard] = subprocess.Popen(
-                [sys.executable, str(HERE / "shards.py"), "stage",
-                 str(self.c.write_shard(shard)), "--one-shard"],
+    def log(self, shard, verb="fetch"):
+        return self.c.root / "logs" / f"{verb}-{shard}.log"
+
+    def start(self, verb, shard, *args):
+        with open(self.log(shard, verb), "a") as log:
+            return subprocess.Popen(
+                [sys.executable, str(HERE / "shards.py"), *map(str, args)],
                 stdout=log, stderr=subprocess.STDOUT,
                 # It ends with this process, however that ends.
                 preexec_fn=lambda: ctypes.CDLL(None).prctl(1, signal.SIGTERM))
 
+    def fetch(self, shard):
+        self.fetching[shard] = self.start(
+            "fetch", shard, "stage", self.c.write_shard(shard), "--one-shard")
+
     def summary(self):
-        return (f"[stream] {len(self.done)} of {len(self.c.shards)} shards done, "
-                f"{len(self.running)} submitted, {len(self.ready)} waiting, "
+        elsewhere = self.claims and sum(self.claims.done(s) for s in self.c.shards.keys() - self.done)
+        return (f"[stream] {len(self.done)} of {len(self.c.shards)} shards done"
+                + (f" and {elsewhere} elsewhere" if self.claims else "")
+                + f", {len(self.taken)} running, {len(self.ready)} ready, "
                 f"{len(self.fetching)} being fetched, {len(self.set_aside())} set aside; "
                 f"{self.c.images_gb():.0f} GB of images")
 
@@ -498,6 +585,10 @@ class Stream:
                 print(f"[retry] {e}", flush=True)
             if not finished:
                 time.sleep(60)
+        if idle := [job for job, (_, state, _) in self.c.queued().items() if state == "PENDING"]:
+            subprocess.run(["scancel", *idle], check=True)
+        if self.claims:
+            self.claims.leave()
         aside = self.set_aside()
         for path in self.c.images_on_disk():
             if self.shard_of.get(path.name) not in aside:
@@ -511,18 +602,22 @@ class Stream:
 def cmd_stream(c, a):
     if c.cfg["input_type"] != "data":
         sys.exit("sp stream: runs real sky; `sp run` runs simulated images")
-    for d in (c.images / "tiles", c.images / "exposures", c.root / "logs"):
+    for d in (c.images / "tiles", c.images / "exposures"):
         d.mkdir(parents=True, exist_ok=True)
     lock = open(c.images / "lock", "w")
     try:
         fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
     except BlockingIOError:
         sys.exit(f"sp stream: another one is running this campaign ({c.images / 'lock'})")
-    if c.left_out:
-        print("[left out] the archive lacks a band of: " + " ".join(c.left_out), flush=True)
+    if a.leave:
+        if jobs := c.queued():
+            subprocess.run(["scancel", *jobs], check=True)
+        for path in (*c.images_on_disk(), *(c.root / "queue").glob("shard_*")):
+            path.unlink(missing_ok=True)
+        return c.claims.leave()
     fetch_shared(c)
-    if c.submitted():
-        time.sleep(60)  # for the shared disk to show what jobs wrote just now
+    c.write_jobs()
+    c.cancel_left_out()
     Stream(c).run()
 
 
@@ -563,47 +658,38 @@ def sacct(jobids):
 
 
 def cmd_status(c, a):
-    log = c.submitted()
-    acct = sacct([j["jobid"] for j in log])
-    last = {s: j for j in log for s in j["shards"]}
-    per_shard, counts = {}, {}
+    acct = sacct([f.stem.removeprefix("slurm-") for f in (c.root / "logs").glob("slurm-*.out")])
+    ready, taken = c.handed()
+    per_shard, counts = {}, collections.Counter()
     for s, tiles in c.shards.items():
-        d, j = c.root / s, last.get(s)
         st = c.status(s)
-        job_state = acct.get(j["jobid"], {}).get("state") if j else None
-        if (d / "COMPLETE.json").exists():
+        job = taken.get(s) or st.get("job")
+        if (c.root / s / "COMPLETE.json").exists():
             state = "complete"
-        elif j and job_state in (None, "PENDING", "RUNNING", "REQUEUED"):
-            state = (job_state or "submitted").lower()  # sacct lists a new job after seconds
-        elif j:
-            state = (f"failed ({job_state}, exit {st.get('exit_code', '?')}, "
-                     f"{st.get('n_final_tiles', 0)}/{len(tiles)} tiles)")
-        elif c.streaming and (d / "exposures.txt").exists() and c.staged(s):
-            state = "waiting (images on disk)"
+        elif s in taken:
+            state = "running"
+        elif st:
+            state = (f"failed (exit {st['exit_code']}, "
+                     f"{st['n_final_tiles']}/{len(tiles)} tiles)")
         else:
-            state = "unsubmitted"
-        counts[state.split()[0]] = counts.get(state.split()[0], 0) + 1
-        per_shard[s] = {"tiles": tiles, "state": state, "jobid": j and j["jobid"],
+            state = "ready" if s in ready else "waiting"
+        counts[state.split()[0]] += 1
+        per_shard[s] = {"tiles": tiles, "state": state, "jobid": job,
+                        "node": st.get("node"), "cores": st.get("cores"),
                         "seconds": st.get("seconds"), "head": st.get("head")}
-    # Cost: every job that ran, split evenly over its shards.
-    jobs = [{**j, **acct[j["jobid"]],
-             "core_h": acct[j["jobid"]]["elapsed_s"] * acct[j["jobid"]]["cpus"] / 3600,
-             "cpu_h": acct[j["jobid"]]["cpu_s"] / 3600}
-            for j in log if acct.get(j["jobid"], {}).get("state") not in (None, "PENDING")]
-    done = {s for s, v in per_shard.items() if v["state"] == "complete"}
-    n_done = sum(len(c.shards[s]) for s in done)
-    ok = [j for j in jobs if set(j["shards"]) <= done and j["state"] == "COMPLETED"]
-    per_tile = lambda key: round(sum(j[key] for j in ok) / n_done, 2) if n_done else None
+    n_done = sum(len(v["tiles"]) for v in per_shard.values() if v["state"] == "complete")
+    jobs = {i: {**j, "core_h": j["elapsed_s"] * j["cpus"] / 3600, "cpu_h": j["cpu_s"] / 3600}
+            for i, j in acct.items()}
+    ended = [j for j in jobs.values() if j["state"] == "COMPLETED"]
+    per_tile = lambda key: round(sum(j[key] for j in ended) / n_done, 2) if n_done else None
     doc = {"run": c.run, "machine": c.machine, "at": now(),
            "shards": len(c.shards), "tiles": sum(map(len, c.shards.values())),
            "states": counts, "tiles_complete": n_done,
-           "core_h_total": round(sum(j["core_h"] for j in jobs), 1),
-           "cpu_h_total": round(sum(j["cpu_h"] for j in jobs), 1),
+           "core_h_total": round(sum(j["core_h"] for j in jobs.values()), 1),
+           "cpu_h_total": round(sum(j["cpu_h"] for j in jobs.values()), 1),
            "core_h_per_tile": per_tile("core_h"), "cpu_h_per_tile": per_tile("cpu_h"),
-           "peak_rss_gb_per_tile": round(max((j["max_rss_gb"] / sum(len(c.shards[s]) for s in j["shards"])
-                                              for j in jobs), default=0), 1),
-           "peak_rss_gb_max": round(max((j["max_rss_gb"] for j in jobs), default=0), 1),
-           "shard_shape": c.spec, "per_shard": per_shard, "jobs": jobs}
+           "peak_rss_gb_max": round(max((j["max_rss_gb"] for j in jobs.values()), default=0), 1),
+           "per_shard": per_shard, "jobs": jobs}
     if c.streaming:
         doc["images_gb"] = c.images_gb()
         print(f"  {doc['images_gb']} GB of images in {c.images}")
@@ -612,7 +698,7 @@ def cmd_status(c, a):
     for s, v in per_shard.items():
         if v["state"] != "complete" or a.verbose:
             print(f"  {s} {v['state']:<12} job {v['jobid']}  {' '.join(v['tiles'])}")
-    print(f"[status] {c.run} on {c.machine}: {counts}; {n_done}/{doc['tiles']} tiles "
+    print(f"[status] {c.run} on {c.machine}: {dict(counts)}; {n_done}/{doc['tiles']} tiles "
           f"complete; {doc['core_h_total']} core-h spent, {doc['core_h_per_tile']} "
           f"core-h/tile ({doc['cpu_h_per_tile']} CPU-h/tile), peak RSS "
           f"{doc['peak_rss_gb_max']} GB -> {c.root / 'status.json'}")
@@ -620,15 +706,23 @@ def cmd_status(c, a):
 
 def main():
     p = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
-    p.add_argument("verb", choices=["stage", "stream", "status"])
+    p.add_argument("verb", choices=["stage", "stream", "status", "take", "deliver"])
     p.add_argument("run_config")
+    p.add_argument("claim", nargs="?", help=argparse.SUPPRESS)  # deliver, for `sp stream`
+    p.add_argument("--leave", action="store_true",
+                   help="cancel the jobs, delete the images, and give the shards that are not"
+                        " done to the other machines of the campaign (stream)")
     p.add_argument("--connections", type=int, default=stage_cadc.CONNECTIONS,
                    help="connections to the archive at once (stage)")
-    # A shard of `sp stream`, which has looked for its files in the archive.
+    # A shard of `sp stream`, which has fetched the files all tiles read.
     p.add_argument("--one-shard", action="store_true", help=argparse.SUPPRESS)
     p.add_argument("-v", "--verbose", action="store_true")
     a = p.parse_args()
+    if a.verb == "take":
+        sys.exit(cmd_take(a.run_config))
     c = Campaign(a.run_config, {"stream": True, "status": None}.get(a.verb, False))
+    if a.verb == "deliver":
+        return c.claims.deliver(a.claim, c.root / a.claim.partition("-")[0])
     {"stage": cmd_stage, "stream": cmd_stream, "status": cmd_status}[a.verb](c, a)
 
 

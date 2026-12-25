@@ -94,6 +94,30 @@ def read_tiles(path):
     return list(read_tile_bands(path))
 
 
+def pixel_of(tile):
+    """The HEALPix pixel (nested, order 5, as the HATS catalogue's) that holds the tile's
+    center. Written out here because this runs outside the image, without healpy."""
+    n = 32
+    x, y = map(int, tile.split("."))
+    dec = math.radians(y / 2 - 90)
+    z, turn = math.cos(math.pi / 2 - dec), (x / 2 / math.cos(dec) % 360) / 90  # turn: 0 to 4
+    if abs(z) <= 2 / 3:  # the equatorial faces
+        up = math.floor(n * (0.5 + turn - 0.75 * z))
+        down = math.floor(n * (0.5 + turn + 0.75 * z))
+        a, b = up // n, down // n
+        face = a | 4 if a == b else a if a < b else b + 8
+        i, j = down % n, n - 1 - up % n
+    else:  # the polar ones
+        quarter = int(turn)
+        edge = n * math.sqrt(3 * (1 - abs(z)))
+        up = min(n - 1, int((turn - quarter) * edge))
+        down = min(n - 1, int((1 - turn + quarter) * edge))
+        face, i, j = ((quarter, n - 1 - down, n - 1 - up) if z > 0
+                      else (quarter + 8, up, down))
+    return face * n * n + sum((i >> k & 1) << 2 * k | (j >> k & 1) << 2 * k + 1
+                              for k in range(5))
+
+
 def validate_tiles(tiles):
     """Refuse a plan containing any excluded tile."""
     excluded = [tile for tile in tiles if not included(tile)]

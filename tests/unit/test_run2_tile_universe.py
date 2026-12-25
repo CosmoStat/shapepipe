@@ -9,7 +9,8 @@ import numpy as np
 import pytest
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[2] / 'workflow/scripts'))
-from tile_universe import included, primary_mask, read_tile_bands, read_tiles, validate_tiles
+from tile_universe import (
+    included, pixel_of, primary_mask, read_tile_bands, read_tiles, validate_tiles)
 
 FIXTURES = Path(__file__).resolve().parents[1] / 'fixtures/run2'
 # Sixteen centre-wrap tiles that #969's whole-footprint skip list retained.
@@ -139,3 +140,13 @@ def test_read_tile_bands_parses_bare_and_annotated_lines(tmp_path):
     extra.write_text('186.307 u,r extra\n')
     with pytest.raises(ValueError, match="expected '<tile>' or '<tile> <bands>'"):
         read_tile_bands(extra)
+
+
+def test_pixel_of_a_tile_is_healpys():
+    """Of every third tile of the whole sky, those on the edge of two pixels included."""
+    tiles = [f"{x:03d}.{y:03d}" for y in range(1, 360)
+             for x in range(0, math.ceil(720 * math.cos(math.radians(y / 2 - 90))), 3)]
+    dec = np.array([int(t[4:]) / 2 - 90 for t in tiles])
+    ra = np.array([int(t[:3]) for t in tiles]) / 2 / np.cos(np.radians(dec))
+    assert [pixel_of(t) for t in tiles] == list(
+        hp.ang2pix(32, ra, dec, nest=True, lonlat=True))

@@ -112,7 +112,7 @@ def derive(config):
             fill(config.setdefault("frostz", {}), "bundle", f"{aux}/{FROSTZ_BUNDLE}")
         if data:
             fill(config, "hsc_z_dir", inputs.get("tiles"))
-    if not config.get("hsc_z_dir"):
+    if config.get("hsc_z_dir") is None:
         config.pop("hsc_z_dir", None)
     if aux:
         fill(config, "gaia_star_cat", f"{aux}/{GAIA_DR3}")
@@ -262,6 +262,11 @@ def listed(defaults):
                         if k not in ("input_types", "machines")})
 
 
+def on_node(run, keys):
+    """A run config for one of its kinds of `nodes`: with the keys of that kind."""
+    return merge({k: v for k, v in run.items() if k != "nodes"}, keys)
+
+
 def unknown_keys(tree, run, prefix=""):
     """The dotted keys of a run config that `tree` lacks."""
     unknown = []
@@ -293,7 +298,10 @@ def load(config_yaml, run=None):
     if not isinstance(run, dict):
         run = read(run) if run else {}
     used = {name for match in _VAR_RE.findall(str(run)) for name in match}
-    unknown = unknown_keys(listed(defaults), run)
+    tree = listed(defaults)
+    unknown = unknown_keys(tree, {k: v for k, v in run.items() if k != "nodes"})
+    for kind, keys in (run.get("nodes") or {}).items():
+        unknown += unknown_keys(tree, keys or {}, f"nodes.{kind}.")
     if refused := [k for k in unknown if k not in used]:
         sys.exit(f"sp: the run config sets {', '.join(refused)}, which "
                  "workflow/config.yaml does not have. A setting that is gone has "

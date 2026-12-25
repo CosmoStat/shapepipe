@@ -62,8 +62,18 @@ shards:
   jobs: 16
   ahead: 8
   images_gb: 1200
+  # A directory of the archive's vault, such as cfis/weak_lensing/ShapePipe/my_campaign:
+  # `sp stream` on any number of machines that name the same one, with the same tile list,
+  # shares the shards out, and puts the products of each there.
+  claims:
   # Also keep the products of each exposure, its PSF models and validation catalogues (persist_exp.py).
   publish_exp:
+
+# The kinds of node that jobs of `sp stream` may run on, each with the keys of this file that
+# are different there. Jobs for all of them wait in the queue, and whichever starts takes the
+# next shard. Unset, there is one kind, without keys of its own. `nodes: {gpu: }` leaves out
+# the machine's kind `gpu`.
+nodes:
 
 # What differs between real and simulated images. Detection, metacalibration and the
 # fitting engine are the same, but for the detection filter, which is made from the fitted
@@ -103,30 +113,31 @@ input_types:
 machines:
   fir:
     # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
-    # Jobs bill max(cores, GB/4), and a shard of 8 tiles peaks near 60 GB and takes
-    # a little over an hour on 24 of these cores.
+    # Jobs bill max(cores, GB/4), and 8 tiles peak near 60 GB and take a little over an
+    # hour on 24 of these cores.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch,/localscratch
     shards:
-      tiles: 8
       cpus: 24
       mem_gb: 96
-      walltime: "3:00:00"
+      walltime: "6:00:00"
       accounts: [rrg-kyi_cpu, def-sfabbro_cpu, def-waerbeke_cpu]
       sbatch: --exclude=fc20632
 
   trillium:
     # Whole 192-core nodes only, ~750 GiB, 24 h cap; $SLURM_TMPDIR is a RAM
-    # disk, so each shard holds tmp_reserve_gb of memory back for it. A shard of
-    # 24 Subaru-z tiles takes ~40 minutes (~148 threads busy on average), ~264 GiB
-    # of that disk and ~460 GiB of memory with it. Jobs write only to /scratch.
+    # disk, so each shard holds tmp_reserve_gb of memory back for it. A shard fills up
+    # to 7 GB of it for each of its exposures, 30 in the median and 39 at most: two fit
+    # its 566 GiB, three do not. With this reserve and the eighth of its memory that a run
+    # leaves free, the largest two fit the node too. 24 Subaru-z tiles take ~40 minutes of
+    # a node (~148 threads busy on average). Jobs write only to /scratch.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch
     shards:
-      tiles: 24
       cpus: 192
       mem_gb:
-      tmp_reserve_gb: 280
+      each_job: 2
+      tmp_reserve_gb: 190
       walltime: "2:00:00"
       accounts: [def-waerbeke, def-mjhudson, def-sfabbro]
       sbatch: --nodes=1
@@ -137,19 +148,18 @@ machines:
     # /n17data and has no /automnt/n17data, the path the login node resolves
     # it to; n36 is not for ShapePipe jobs. No compute node reaches the internet,
     # so runs read what `sp stream` or `sp stage` fetched on the login node.
-    # /n23data1 has the bandwidth and the room; /n17data does not. A five-band
-    # shard of 8 tiles peaks near 240 GB of /scratch, so two fit on the 894 GB of
-    # n29 to n35, the fastest nodes, where it takes an hour and a half; two and a
-    # half on the nodes of 48 cores.
+    # /n23data1 has the bandwidth and the room; /n17data does not. A shard fills 270 GB of
+    # /scratch at most, 7 for each of its exposures. Eight five-band
+    # tiles take an hour and a half on 24 cores of n29 to n35, the fastest nodes, two and
+    # a half on the nodes of 48 cores.
     # /lib/firmware: the first process to open n03's GPU has the driver load it.
     base_dir: /n23data1/$USER/unions-pipeline
     binds: /home,/automnt,/n17data,/n23data1,/n08data,/n09data,/scratch,/lib/firmware
     shards:
-      tiles: 8
       cpus: 24
       mem_gb: 160
       min_free_gb: 300
-      walltime: "4:30:00"
+      walltime: "8:00:00"
       accounts: [cusers]
       sbatch: --partition=pscomp --exclude=n17,n36 --nice=100 --propagate=NONE
 

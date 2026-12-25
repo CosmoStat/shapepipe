@@ -39,11 +39,30 @@ workflow/bin/sp status -c my_run.yaml
 
 The first `sp` call installs Snakemake in `~/.cache/shapepipe` and pulls the container
 image built by CI from `Dockerfile` and `uv.lock`. `sp stream` splits the tile list into
-shards of neighboring tiles, fetches each shard's images and shared inputs (masks, Gaia
-catalogues, dust map, photo-z weights) with checksum verification, submits one Slurm job
-per shard, and deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
+shards, the tiles of one HEALPix pixel (order 5: 13 in the median, 17 at most), fetches each
+shard's images and shared inputs (masks, Gaia catalogues, dust map, photo-z weights) with
+checksum verification, keeps Slurm jobs waiting that each take the next ready shard, and
+deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
 
 - **Resumable:** state is what is on disk and in the queue; re-run `sp stream` after any stop.
+- **CPU or GPU, whichever comes free first:** `nodes:` names the kinds of node that jobs may
+  run on, each with the keys that differ there. Jobs for all of them wait in the queue:
+
+  ```yaml
+  nodes:
+    cpu: {}
+    gpu:
+      shards: {cpus: 16, jobs: 2, sbatch: "--partition=pscomp --gres=gpu:L40S:1"}
+      ngmix_backend: jax
+      apptainer_args: --nv
+      pythonpath: /path/to/jax-cuda12-plugin
+  ```
+- **Several clusters, one campaign:** give the same command on each, with the same tile list
+  and the same `shards.claims`, a directory of the archive's vault. A machine claims each
+  shard there before it fetches it, and puts its products there, one tar a shard. A
+  shard that fails twice on one goes to the others, and so do the unfinished shards of a
+  machine not seen for a day. To take a machine out, stop its `sp stream` and give
+  `sp stream --leave`: the others have its shards within the hour.
 - **Retries:** a shard that fails twice is set aside and named at the end; re-running tries it again.
 - **Safe with existing files:** images already in `inputs.tiles`, `inputs.exposures`, or
   `inputs.held` are symlinked and never deleted. Setting `inputs.compressed` saves
@@ -54,11 +73,11 @@ per shard, and deletes fetched images once finished so the 68 TB survey fits in 
 
 ## What comes out
 
-Each shard writes `<products_dir>/shard_NNN/products/`:
+Each shard writes `<products_dir>/shard_<pixel>/products/`:
 
-- `final_cat_<run>_shard_NNN.hdf5` — galaxy shapes, photometry, and photo-z (one table per tile)
-- `full_starcat_<run>_shard_NNN.hdf5` — PSF validation and fitted stars
-- `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>_shard_NNN.hsp` — exposure footprint/defect maps
+- `final_cat_<run>_shard_<pixel>.hdf5` — galaxy shapes, photometry, and photo-z (one table per tile)
+- `full_starcat_<run>_shard_<pixel>.hdf5` — PSF validation and fitted stars
+- `npoint_`, `ntaken_`, `nexp_`, `nflagged_<run>_shard_<pixel>.hsp` — exposure footprint/defect maps
 - `tiles/<prefix>/<tile>/` — per-tile catalogue, `tractor_phot`, `frostz_sed`, and `aperture_phot`
 - `exp/<prefix>/<exposure>/psf/<exposure>.tar` — PSF models and validation tables (with `shards.publish_exp: true`)
 
@@ -95,14 +114,14 @@ Defaults and comments live in [config.yaml](config.yaml). Any unlisted key stops
 
 | keys | purpose |
 |---|---|
-| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `base_dir`, `binds`, `shards`, `container`, `apptainer_args`, `pythonpath` | campaign identity, paths, machine layout, container |
+| `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `base_dir`, `binds`, `shards`, `nodes`, `container`, `apptainer_args`, `pythonpath` | campaign identity, paths, machine layout, container |
 | `tractor`, `frostz`, `hsc_z_dir`, `aperture_photometry` | bands (`tractor: {bands: }` runs r-alone shapes), dust map, photo-z weights, joint r+z (`hsc_z_dir: ""` disables z on data), metacal aperture photometry |
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | simulation inputs and PSF/mask mode |
 | `psfex_reg_prior`, `psf_galaxies_held_out` | PSF focal-plane prior; hold reserve stars out of galaxy PSF (needed for $\tau_2$) |
 | `ngmix_backend`, `clean` | `numba` (CPU) or `jax` (GPU); keep/delete node-local work |
 
 **GPUs.** When a job has GPUs, `sp run` starts one JAX server per GPU for `exp_psf` and
-`tile_tractor`. Set GPU sbatch flags/account in `shards`, `apptainer_args: --nv`, and
+`tile_tractor`. In a kind of node under `nodes`, set GPU sbatch flags/account in `shards`, `apptainer_args: --nv`, and
 `pythonpath` pointing to `jax-cuda12-plugin[with-cuda]`. Add `ngmix_backend: jax` to run
 metacalibration on GPUs (worthwhile on H100/L40S for compute-bound sims; keep `numba` on
 CPU for download-bound survey shards).

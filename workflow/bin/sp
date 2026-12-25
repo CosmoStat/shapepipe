@@ -1,10 +1,12 @@
 #!/usr/bin/env bash
 # ShapePipe's survey workflow (workflow/README.md).
 #
-#   sp stream -c FILE                run a campaign of any number of tiles: fetch each
-#                                    shard's images shortly before its Slurm job and delete
-#                                    them afterwards; on a node with internet, and the same
-#                                    command again after a stop (scripts/shards.py)
+#   sp stream -c FILE [--leave]      run a campaign of any number of tiles: fetch each
+#                                    shard's images shortly before a Slurm job takes it and
+#                                    delete them afterwards; on a node with internet, and
+#                                    the same command again after a stop (scripts/shards.py).
+#                                    --leave stops this machine's part in a campaign that
+#                                    several share
 #   sp status -c FILE [-v]           its shards, done, running and waiting, and their cost
 #   sp stage  -c FILE                fetch all its images, to keep them
 #   sp run    -c FILE [ARGS...]      run its tiles as one shard, here, inside a Slurm
@@ -55,7 +57,7 @@ command -v apptainer >/dev/null || module load apptainer
 
 case "$verb" in
   container) exec python "$SCRIPTS/container.py" "$@" ;;
-  run|stream|stage|status)
+  run|take|stream|stage|status)  # take: a job of sp stream
     [ -f "$config" ] || { echo "sp: $verb needs -c FILE, a run config" >&2; exit 2; } ;;
   *) usage >&2; exit 2 ;;
 esac
