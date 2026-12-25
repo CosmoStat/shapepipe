@@ -1184,7 +1184,7 @@ _FIT_NRINGS = 32
 _FIT_INV_DR = 4.0
 
 
-@njit(cache=True, fastmath=True)
+@njit(cache=True)
 def _pack_active(images, weights, vs, us):
     """Each epoch's pixels of positive weight, ring by ring, where the rings
     start, and the chi2 of an empty model over each ring and those outside it.
@@ -1196,14 +1196,18 @@ def _pack_active(images, weights, vs, us):
     nrings = _FIT_NRINGS
     inv_dr = _FIT_INV_DR
     rcounts = np.zeros((E, nrings), dtype=np.int32)
+    bins = np.full((E, Ny, Nx), -1, dtype=np.int8)
     total = 0
     for e in range(E):
         for r in range(Ny):
             for c in range(Nx):
                 if weights[e, r, c] > 0.0:
-                    b = int(math.hypot(vs[e, r, c], us[e, r, c]) * inv_dr)
+                    v = vs[e, r, c]
+                    u = us[e, r, c]
+                    b = int(math.sqrt(v * v + u * u) * inv_dr)
                     if b >= nrings:
                         b = nrings - 1
+                    bins[e, r, c] = b
                     rcounts[e, b] += 1
                     total += 1
 
@@ -1217,29 +1221,33 @@ def _pack_active(images, weights, vs, us):
             cur += rcounts[e, b]
             ring_off[e, b + 1] = cur
 
-    p_im = np.empty(total, dtype=np.float64)
+    p_im_ie = np.empty(total, dtype=np.float64)
+    p_im_ie2 = np.empty(total, dtype=np.float64)
     p_ie = np.empty(total, dtype=np.float64)
     p_v = np.empty(total, dtype=np.float64)
     p_u = np.empty(total, dtype=np.float64)
     ring_chi2 = np.zeros((E, nrings), dtype=np.float64)
+    prev_w = -1.0
+    prev_ie = 0.0
     for e in range(E):
         for r in range(Ny):
             for c in range(Nx):
-                w = weights[e, r, c]
-                if w > 0.0:
-                    v = vs[e, r, c]
-                    u = us[e, r, c]
-                    b = int(math.hypot(v, u) * inv_dr)
-                    if b >= nrings:
-                        b = nrings - 1
+                b = bins[e, r, c]
+                if b >= 0:
+                    w = weights[e, r, c]
+                    if w != prev_w:
+                        prev_w = w
+                        prev_ie = math.sqrt(w)
                     idx = ring_pos[e, b]
                     ring_pos[e, b] = idx + 1
-                    im = images[e, r, c]
-                    p_im[idx] = im
-                    p_ie[idx] = math.sqrt(w)
-                    p_v[idx] = v
-                    p_u[idx] = u
-                    ring_chi2[e, b] += im * im * w
+                    im_ie = images[e, r, c] * prev_ie
+                    im_ie2 = im_ie * im_ie
+                    p_im_ie[idx] = im_ie
+                    p_im_ie2[idx] = im_ie2
+                    p_ie[idx] = prev_ie
+                    p_v[idx] = vs[e, r, c]
+                    p_u[idx] = us[e, r, c]
+                    ring_chi2[e, b] += im_ie2
 
     ring_tail = np.zeros((E, nrings + 1), dtype=np.float64)
     for e in range(E):
@@ -1247,11 +1255,11 @@ def _pack_active(images, weights, vs, us):
         for b in range(nrings - 1, -1, -1):
             acc += ring_chi2[e, b]
             ring_tail[e, b] = acc
-    return p_im, p_ie, p_v, p_u, ring_off, ring_tail
+    return p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail
 
 
-@njit(cache=True, fastmath=True)
-def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
+@njit(cache=True)
+def _data_cost(pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
     """Chi2 of the data over radial-bucketed active pixels."""
     cv, cu = pars[0], pars[1]
     cen_r = math.hypot(cv, cu)
@@ -1266,7 +1274,7 @@ def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, ba
         idet = 1.0 / det
         drr, drc, dcc = irr * idet, irc * idet, icc * idet
         drc2 = 2.0 * drc
-        anorm_F = F * areas[e] / (2.0 * math.pi * math.sqrt(det))
+        anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
         lam_max = 0.5 * (irr + icc + math.hypot(irr - icc, 2.0 * irc))
         r_cut = cen_r + math.sqrt(80.0 * max(lam_max, det_min))
         b_cut = int(r_cut * inv_dr) + 1
@@ -1278,24 +1286,31 @@ def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, ba
             dv = p_v[i] - cv
             du = p_u[i] - cu
             q = dcc * dv * dv + drr * du * du - drc2 * dv * du
-            im = p_im[i]
-            ie = p_ie[i]
             if q > 80.0:
-                res = -im * ie
+                chi2 += p_im_ie2[i]
             else:
                 if q < 0.0:
                     q = 0.0
-                res = (anorm_F * math.exp(-0.5 * q) - im) * ie
-            chi2 += res * res
+                j5 = anorm * math.exp(-0.5 * q) * p_ie[i]
+                res = F * j5 - p_im_ie[i]
+                chi2 += res * res
     return chi2
 
 
-@njit(cache=True, fastmath=True)
-def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
-    """Chi2 of the data, its Gauss-Newton normal matrix and gradient, and each band's S/N sums."""
+@njit(cache=True)
+def _data_normal_into(
+    pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail,
+    areas, psf_T, band, det_min, H_band, grad_band, H, grad, s2n_num, s2n_den,
+):
+    """Fill ``H``, ``grad``, ``s2n_num``, ``s2n_den`` in place and return data chi2."""
     n_band = pars.shape[0] - 5
-    H_band = np.zeros((n_band, 6, 6))
-    grad_band = np.zeros((n_band, 6))
+    n_par = 5 + n_band
+    H_band.fill(0.0)
+    grad_band.fill(0.0)
+    H.fill(0.0)
+    grad.fill(0.0)
+    s2n_num.fill(0.0)
+    s2n_den.fill(0.0)
     cv, cu, g1, g2, T = pars[0], pars[1], pars[2], pars[3], pars[4]
     cen_r = math.hypot(cv, cu)
     gsq = g1 * g1 + g2 * g2
@@ -1312,8 +1327,6 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
     half_T = 0.5 * T
 
     chi2 = 0.0
-    s2n_num = np.zeros(n_band)
-    s2n_den = np.zeros(n_band)
     E = areas.shape[0]
     nrings = _FIT_NRINGS
     inv_dr = _FIT_INV_DR
@@ -1351,20 +1364,18 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
             dv = p_v[i] - cv
             du = p_u[i] - cu
             q = dcc * dv * dv + drr * du * du - drc2 * dv * du
-            im = p_im[i]
-            ie = p_ie[i]
             if q > 80.0:
-                res = -im * ie
-                chi2 += res * res
+                chi2 += p_im_ie2[i]
                 continue
             if q < 0.0:
                 q = 0.0
-            phi = anorm * math.exp(-0.5 * q)
-            m = F * phi
-            res = (m - im) * ie
+            ie = p_ie[i]
+            im_ie = p_im_ie[i]
+            j5 = anorm * math.exp(-0.5 * q) * ie
+            mi = F * j5
+            res = mi - im_ie
             chi2 += res * res
-            mi = m * ie
-            sn += im * ie * mi
+            sn += im_ie * mi
             sd += mi * mi
 
             qv = dcc * dv - drc * du
@@ -1379,7 +1390,6 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
             j2 = j_e1 * de1_dg1 + j_e2 * de1_dg2
             j3 = j_e1 * de1_dg2 + j_e2 * de2_dg2
             j4 = c_irr * j_irr + c_irc * j_irc + c_icc * j_icc
-            j5 = phi * ie
 
             gr0 += j0 * res
             gr1 += j1 * res
@@ -1405,8 +1415,6 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
         H_band[k, 4, 4] += h44; H_band[k, 4, 5] += h45
         H_band[k, 5, 5] += h55
 
-    H = np.zeros((5 + n_band, 5 + n_band))
-    grad = np.zeros(5 + n_band)
     for k in range(n_band):
         for a in range(6):
             ia = a if a < 5 else 5 + k
@@ -1414,10 +1422,45 @@ def _data_normal(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, 
             for b in range(a, 6):
                 ib = b if b < 5 else 5 + k
                 H[ia, ib] += H_band[k, a, b]
-    for a in range(5 + n_band):
-        for b in range(a + 1, 5 + n_band):
+    for a in range(n_par):
+        for b in range(a + 1, n_par):
             H[b, a] = H[a, b]
-    return chi2, H, grad, s2n_num, s2n_den
+    return chi2
+
+
+@njit(cache=True, inline="always")
+def _solve_spd_inplace(A, grad, dp):
+    """Solve ``A @ dp = -grad`` for SPD ``A`` via in-place Cholesky; zero ``dp`` on failure."""
+    n = grad.shape[0]
+    for i in range(n):
+        for j in range(i):
+            s = A[i, j]
+            for k in range(j):
+                s -= A[i, k] * A[j, k]
+            A[i, j] = s / A[j, j]
+        s = A[i, i]
+        for k in range(i):
+            s -= A[i, k] * A[i, k]
+        if s <= 0.0 or not math.isfinite(s):
+            for a in range(n):
+                dp[a] = 0.0
+            return
+        A[i, i] = math.sqrt(s)
+    for i in range(n):
+        s = -grad[i]
+        for k in range(i):
+            s -= A[i, k] * dp[k]
+        dp[i] = s / A[i, i]
+    for i in range(n - 1, -1, -1):
+        s = dp[i]
+        for k in range(i + 1, n):
+            s -= A[k, i] * dp[k]
+        v = s / A[i, i]
+        if not math.isfinite(v):
+            for a in range(n):
+                dp[a] = 0.0
+            return
+        dp[i] = v
 
 
 @njit(cache=True)
@@ -1500,42 +1543,57 @@ def _lm(
     """
     pars = init.copy()
     n_par = pars.shape[0]
+    n_band = n_par - 5
     if not _det_ok(pars, psf_T, det_min):
-        none = np.zeros(n_par - 5)
+        none = np.zeros(n_band)
         return pars, False, 0, 0.0, np.zeros((n_par, n_par)), none, none
-    p_im, p_ie, p_v, p_u, ring_off, ring_tail = _pack_active(images, weights, vs, us)
-    chi2, H, grad, s2n_num, s2n_den = _data_normal(
-        pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min
+    p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail = _pack_active(
+        images, weights, vs, us
+    )
+    H_band = np.empty((n_band, 6, 6), dtype=np.float64)
+    grad_band = np.empty((n_band, 6), dtype=np.float64)
+    H = np.empty((n_par, n_par), dtype=np.float64)
+    grad = np.empty(n_par, dtype=np.float64)
+    s2n_num = np.empty(n_band, dtype=np.float64)
+    s2n_den = np.empty(n_band, dtype=np.float64)
+    chi2 = _data_normal_into(
+        pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail,
+        areas, psf_T, band, det_min, H_band, grad_band, H, grad, s2n_num, s2n_den,
     )
     cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
     if not math.isfinite(cost):
         return pars, False, 0, chi2, H, s2n_num, s2n_den
     lam = init_lam
     loose = False
-    A = np.empty((n_par, n_par))
+    A = np.empty((n_par, n_par), dtype=np.float64)
+    dp = np.empty(n_par, dtype=np.float64)
+    trial = np.empty(n_par, dtype=np.float64)
     for it in range(max_iter):
         for a in range(n_par):
-            for b in range(n_par):
+            for b in range(a):
                 A[a, b] = H[a, b]
-            A[a, a] += lam * max(H[a, a], diag_floor) + diag_reg
-        dp = np.linalg.solve(A, -grad)
-        if not np.all(np.isfinite(dp)):
-            dp[:] = 0.0
-        trial = pars + dp
+            A[a, a] = H[a, a] + lam * max(H[a, a], diag_floor) + diag_reg
+        _solve_spd_inplace(A, grad, dp)
+        for a in range(n_par):
+            trial[a] = pars[a] + dp[a]
         tcost = np.inf
         if _in_bounds(trial, g_max, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T, det_min):
             tcost = 0.5 * (
-                _data_cost(trial, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min)
+                _data_cost(trial, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min)
                 + _prior_cost(trial, cen_sigma, g_sigma)
             )
         if tcost < cost:
             rel_df = abs(cost - tcost) / max(cost, 1.0e-12)
-            rel_dx = math.sqrt(np.sum(dp * dp)) / max(
-                math.sqrt(np.sum(pars * pars)), 1.0e-6
-            )
-            pars = trial
-            chi2, H, grad, s2n_num, s2n_den = _data_normal(
-                pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min
+            dp2 = 0.0
+            p2 = 0.0
+            for a in range(n_par):
+                dp2 += dp[a] * dp[a]
+                p2 += pars[a] * pars[a]
+                pars[a] = trial[a]
+            rel_dx = math.sqrt(dp2) / max(math.sqrt(p2), 1.0e-6)
+            chi2 = _data_normal_into(
+                pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail,
+                areas, psf_T, band, det_min, H_band, grad_band, H, grad, s2n_num, s2n_den,
             )
             cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
             lam = max(lam * lam_down, lam_min)
@@ -1543,9 +1601,12 @@ def _lm(
             if rel_df < ftol or rel_dx < xtol:
                 return pars, True, it + 1, chi2, H, s2n_num, s2n_den
         elif lam >= lam_exhausted:
+            g2 = 0.0
+            for a in range(n_par):
+                g2 += grad[a] * grad[a]
             return (
                 pars,
-                math.sqrt(np.sum(grad * grad)) < grad_tol,
+                math.sqrt(g2) < grad_tol,
                 it + 1,
                 chi2,
                 H,
@@ -1555,6 +1616,19 @@ def _lm(
         else:
             lam = min(lam * lam_up, lam_max)
     return pars, loose, max_iter, chi2, H, s2n_num, s2n_den
+
+
+@njit(cache=True)
+def _count_pos_nb(weights):
+    """Number of strictly positive entries in ``weights`` without a temporary mask."""
+    n = 0
+    E, Ny, Nx = weights.shape
+    for e in range(E):
+        for r in range(Ny):
+            for c in range(Nx):
+                if weights[e, r, c] > 0.0:
+                    n += 1
+    return n
 
 
 def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
@@ -1603,7 +1677,7 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
     if not converged or not _det_ok(pars, psf_T, DET_MIN):
         return assemble_fit_result(None, None, 0.0, FIT_FAILED, n_iter)
     n_par = len(pars)
-    n_pix = int(np.count_nonzero(weights > 0))
+    n_pix = int(_count_pos_nb(weights))
     try:
         cov = np.linalg.inv(H + LM_STEP_PARS["cov_reg"] * np.eye(n_par)) * (
             chi2 / max(n_pix - n_par, 1)
@@ -1622,16 +1696,19 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
 
 
 @njit(cache=True, fastmath=True)
-def _template_flux_nb(images, weights, vs, us, areas, psf_T, det_min, flux_min, flux_max):
-    """Least-squares flux of a PSF-shaped template at the origin, in
-    [flux_min, flux_max]."""
-    xc = 0.0
-    m2 = 0.0
+def _template_flux_bands_nb(images, weights, vs, us, areas, psf_T, band, n_band, det_min, flux_min, flux_max):
+    """Per-band least-squares flux of a PSF-shaped template at the origin."""
+    xc = np.zeros(n_band, dtype=np.float64)
+    m2 = np.zeros(n_band, dtype=np.float64)
     E, Ny, Nx = images.shape
+    min_s2 = math.sqrt(det_min)
     for e in range(E):
-        s2 = max(0.5 * psf_T[e], math.sqrt(det_min))
+        k = band[e]
+        s2 = max(0.5 * psf_T[e], min_s2)
         inv_s2 = 1.0 / s2
         anorm = areas[e] / (2.0 * math.pi * s2)
+        xce = 0.0
+        m2e = 0.0
         for r in range(Ny):
             for c in range(Nx):
                 w = weights[e, r, c]
@@ -1642,16 +1719,22 @@ def _template_flux_nb(images, weights, vs, us, areas, psf_T, det_min, flux_min, 
                     continue
                 tpl = anorm * math.exp(-0.5 * q)
                 tw = tpl * w
-                xc += tw * images[e, r, c]
-                m2 += tw * tpl
-    return min(max(xc / max(m2, 1.0e-30), flux_min), flux_max)
+                xce += tw * images[e, r, c]
+                m2e += tw * tpl
+        xc[k] += xce
+        m2[k] += m2e
+    out = np.empty(n_band, dtype=np.float64)
+    for k in range(n_band):
+        out[k] = min(max(xc[k] / max(m2[k], 1.0e-30), flux_min), flux_max)
+    return out
 
 
 def _template_flux(images, weights, vs, us, areas, psf_T):
-    return _template_flux_nb(
-        images, weights, vs, us, areas, psf_T,
+    band = np.zeros(len(images), dtype=np.int64)
+    return float(_template_flux_bands_nb(
+        images, weights, vs, us, areas, psf_T, band, 1,
         DET_MIN, FLUX_INIT_MIN, FLUX_INIT_MAX,
-    )
+    )[0])
 
 
 @njit(cache=True, fastmath=True)
@@ -1668,6 +1751,45 @@ def _sky_grid_nb(ny, nx, row0, col0, dudcol, dudrow, dvdcol, dvdrow):
             v[r, c] = vr + dvdcol * dc
             u[r, c] = ur + dudcol * dc
     return v, u
+
+
+@njit(cache=True, fastmath=True)
+def _sky_grids_nb(ny, nx, origins, jacs, use):
+    """Sky offsets ``(vs, us)`` of shape ``(len(use), ny, nx)`` for one row's epochs."""
+    E = use.shape[0]
+    vs = np.empty((E, ny, nx), dtype=np.float64)
+    us = np.empty((E, ny, nx), dtype=np.float64)
+    for e in range(E):
+        idx = use[e]
+        row0 = origins[e, 0]
+        col0 = origins[e, 1]
+        dudcol = jacs[idx, 0, 0]
+        dudrow = jacs[idx, 0, 1]
+        dvdcol = jacs[idx, 1, 0]
+        dvdrow = jacs[idx, 1, 1]
+        for r in range(ny):
+            dr = r - row0
+            vr = dvdrow * dr
+            ur = dudrow * dr
+            for c in range(nx):
+                dc = c - col0
+                vs[e, r, c] = vr + dvdcol * dc
+                us[e, r, c] = ur + dudcol * dc
+    return vs, us
+
+
+@njit(cache=True)
+def _masked_weights_nb(wts, use, masks):
+    """Copy ``wts[use]`` with ``masks`` zeroed, in one allocation."""
+    E = use.shape[0]
+    ny, nx = masks.shape[1], masks.shape[2]
+    out = np.empty((E, ny, nx), dtype=np.float64)
+    for e in range(E):
+        idx = use[e]
+        for r in range(ny):
+            for c in range(nx):
+                out[e, r, c] = 0.0 if masks[e, r, c] else wts[idx, r, c]
+    return out
 
 
 def _sky_grid(jacobian, shape):
@@ -1697,10 +1819,11 @@ def fit_cold(images, weights, vs, us, areas, psf_T, prior, band=None):
     """Fit from the PSF-template start, and once more from ``T = RETRY_T`` if it fails."""
     if band is None:
         band = np.zeros(len(images), dtype=np.int64)
-    flux = [
-        _template_flux(*(a[band == k] for a in (images, weights, vs, us, areas, psf_T)))
-        for k in range(band.max() + 1)
-    ]
+    n_band = int(band.max()) + 1
+    flux = _template_flux_bands_nb(
+        images, weights, vs, us, areas, psf_T, band, n_band,
+        DET_MIN, FLUX_INIT_MIN, FLUX_INIT_MAX,
+    )
     start = _start(flux)
     res = fit_gauss(start, images, weights, vs, us, areas, psf_T, prior, band)
     if res["flags"] != 0:
@@ -1858,16 +1981,17 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
     epochs = stamp_epochs(arrays["jac"], arrays["offset"], shape)
     hsc = hsc_epochs(hsc_obs, sigma, arrays["psf_offset"])
     per_type = [[] for _ in METACAL_TYPES]
+    jacs = np.ascontiguousarray(arrays["jac"], dtype=np.float64)
     for row in rows:
         bands, use, masks, origins = prepare_row_for_stamp(
             row, epochs, names, shape, hsc
         )
-        vs, us = np.stack([
-            _sky_grid_nb(*shape, *origin, *jac.ravel())
-            for origin, jac in zip(origins, arrays["jac"][use])
-        ], axis=1)
+        vs, us = _sky_grids_nb(
+            shape[0], shape[1],
+            np.ascontiguousarray(origins, dtype=np.float64), jacs, use,
+        )
         res = fit_bands(
-            ims[row["type"], use], wts[use] * ~masks, vs, us,
+            ims[row["type"], use], _masked_weights_nb(wts, use, masks), vs, us,
             areas[use], psf_T[use], prior, bands,
         )
         res.update(detection_columns(row))
