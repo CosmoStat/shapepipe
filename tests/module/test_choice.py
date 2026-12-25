@@ -190,3 +190,20 @@ def test_the_threshold_follows_the_noise_that_each_psf_leaves():
     sharp = (cat["X_IMAGE"] < n / 2).sum()
     broad = len(cat["X_IMAGE"]) - sharp
     assert 0.5 < (sharp + 1) / (broad + 1) < 2
+
+
+def test_choose_whole_pixel_peaks_and_empty_image():
+    """Without ``subpixel``, peaks centre new-object discs on the integer peak pixel."""
+    y, x = np.mgrid[:40, :50]
+    img = np.exp(-0.5 * ((x - 20.3) ** 2 + (y - 11.8) ** 2) / 2.5**2)
+    islands = (img > 0.5).astype(int)
+    np.testing.assert_array_equal(
+        ch.island_peaks(img, islands, np.array([1]), subpixel=False),
+        [[20.0, 12.0]],
+    )
+    empty = np.zeros((20, 20), np.int32)
+    labels, level, status = ch.choose(
+        empty, np.zeros(0), np.zeros((20, 20), bool), np.zeros((20, 20)),
+        subpixel=False,
+    )
+    assert labels.sum() == 0 and len(level) == 0 and len(status) == 0

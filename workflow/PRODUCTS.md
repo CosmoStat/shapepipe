@@ -47,7 +47,7 @@ sky of the tile, whatever the tile detection found, which adds
 | `RA`, `DEC` | the row's own position [deg]; the `MASK_*` columns of the UNIONS sky maps and `PRIMARY` are read there |
 | `NGMIX_DETECTED_<TYPE>` | whether this image has a galaxy in the row: select on it for the image whose shapes are averaged |
 | `NGMIX_RA_<TYPE>`, `NGMIX_DEC_<TYPE>` | the centre fitted on this image, on the unsheared sky [deg] |
-| `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how it was found, its peak significance, and its outline's area [pixels] |
+| `NGMIX_DET_STATUS_<TYPE>`, `NGMIX_DET_NU_<TYPE>`, `NGMIX_DET_AREA_<TYPE>` | how the PSF-filtered image found it (1 with an island of its own, 2 with one that covers several outlines, 3 with one closer than 5 pixels to its outline, 4 with one on empty sky, where the outline is a disc of 2.5 pixels' radius, and a pixel in two such discs belongs to the nearer centre; -1 not found), its peak significance, and its outline's area [pixels] |
 | `TILE_OBJECT_DIST` | distance [arcsec] from (`RA`, `DEC`) to the tile object whose `NUMBER` the row carries; beyond 1″ the repeated tile-object columns (`Z_PHOT`, `FLUX_*`, `MAG_AUTO`, `B_LN`, `V_DCR`) belong to another galaxy, `PSF_COLOUR_OWN` is 0, and the PSF uses the sample mean colour |
 
 With `aperture_photometry`, the merged catalogue adds each row's own photometry

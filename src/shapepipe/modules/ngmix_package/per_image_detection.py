@@ -80,6 +80,7 @@ from numba import njit
 from scipy import fft, ndimage
 from scipy.special import chdtrc
 
+from shapepipe.modules.detection_package import choice
 from shapepipe.utilities.hsc import psf_wrong_at
 
 from .batches import shear_matrices
@@ -99,10 +100,6 @@ NSIG_EXIST = 4.0
 # Segmentation rules of narcissus ``detect_and_mask_stamp`` (pixels).
 MIN_AREA = 3
 MIN_SEP_PX = 2
-
-# Two-filter rules of ``detection_package.choice``.
-ISLAND_SEP = 5.0
-DISC_RADIUS = 2.5
 
 # Half-width [patch pixels] of the neighbour mask a row carries to its stamp:
 # the 51-pixel stamp's half-diagonal, and the centre's offset from its middle.
@@ -417,60 +414,29 @@ def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_P
 
 
 def decide(filt_out, sig_out, filt_ex, sig_ex):
-    """ShapePipe's two-filter rules on one coadd.
+    """ShapePipe's two-filter rules on one coadd, via :func:`choice.choose`.
 
-    Outlines from :func:`segment` on the outline-filtered coadd. A footprint
-    exists if an existence island (3 or more connected pixels of the
-    existence-filtered coadd above ``NSIG_EXIST``) touches it. An island
-    touching no footprint belongs to the nearest one within ``ISLAND_SEP``
-    pixels, and makes it exist; any other island is a new object with a disc
-    footprint of ``DISC_RADIUS`` at its peak.
+    Outlines from :func:`segment` on the outline-filtered coadd; existence from
+    connected islands of at least ``MIN_AREA`` pixels of the existence-filtered
+    coadd above ``NSIG_EXIST``.
 
     Returns
     -------
     labels : numpy.ndarray
-        Detected footprints positive, footprints that do not exist negative
-        (they stay neighbours of the others), 0 for sky.
+        Detected footprints 1 to n, ``NO_ROW`` for footprints that do not
+        exist (they stay neighbours of the others), 0 for sky.
     status : dict
-        Per detected label: 1 existence pixel inside, 3 island attached,
-        4 new disc.
+        Per detected label: ``DET_OWN`` (1), ``DET_SHARED`` (2), ``DET_NEAR``
+        (3) or ``DET_NEW`` (4).
     """
     seg = segment(filt_out, sig_out)
-    isl, n_isl = ndimage.label(filt_ex > NSIG_EXIST * sig_ex, structure=_EIGHT)
-    if n_isl:
-        keep = np.bincount(isl.ravel()) >= MIN_AREA
-        keep[0] = False
-        isl, n_isl = ndimage.label(keep[isl], structure=_EIGHT)
-    status = {int(lab): 1 for lab in np.unique(seg[(isl > 0) & (seg > 0)])}
-    has_fp = bool((seg > 0).any())
-    if has_fp and n_isl:
-        dist, (iy, ix) = ndimage.distance_transform_edt(
-            seg == 0, return_indices=True
-        )
-    n = seg.shape[0]
-    out = seg.copy()
-    next_id = int(seg.max()) + 1
-    for k, box in enumerate(ndimage.find_objects(isl), start=1):
-        yy, xx = np.nonzero(isl[box] == k)
-        yy, xx = yy + box[0].start, xx + box[1].start
-        if (seg[yy, xx] > 0).any():
-            continue
-        if has_fp:
-            j = int(np.argmin(dist[yy, xx]))
-            at = yy[j], xx[j]
-            if dist[at] < ISLAND_SEP:
-                status.setdefault(int(seg[iy[at], ix[at]]), 3)
-                continue
-        j = int(np.argmax(filt_ex[yy, xx]))
-        rows, cols = np.ogrid[:n, :n]
-        disc = (rows - yy[j]) ** 2 + (cols - xx[j]) ** 2 <= DISC_RADIUS ** 2
-        out[disc & (out == 0)] = next_id
-        status[next_id] = 4
-        next_id += 1
-    ids = np.arange(next_id)
-    gone = [lab for lab in range(1, int(seg.max()) + 1) if lab not in status]
-    ids[gone] = -ids[gone]
-    return ids[out], status
+    islands, _ = ndimage.label(filt_ex > NSIG_EXIST * sig_ex, structure=_EIGHT)
+    large = np.bincount(islands.ravel()) >= MIN_AREA
+    large[0] = False
+    labels, _, status = choice.choose(
+        seg, np.zeros(seg.max()), large[islands], filt_ex, subpixel=False
+    )
+    return labels, dict(enumerate(status.tolist(), start=1))
 
 
 def centre(labels, lab, image):

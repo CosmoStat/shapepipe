@@ -113,10 +113,11 @@ def assign_islands(seg, detected, min_sep=MIN_SEP):
     return status, islands, np.array(new, int), boxes
 
 
-def island_peaks(image, islands, which, boxes=None):
+def island_peaks(image, islands, which, boxes=None, subpixel=True):
     """0-based (x, y) of the maximum of ``image`` in each island of ``which``.
 
-    Refined to a fraction of a pixel by a parabola along each axis.
+    With ``subpixel``, refined to a fraction of a pixel by a parabola along
+    each axis.
     """
     if len(which) == 0:
         return np.zeros((0, 2))
@@ -132,6 +133,8 @@ def island_peaks(image, islands, which, boxes=None):
         coords = np.argwhere(mask)[int(np.argmax(vals))]
         iy[k] = sl_y.start + int(coords[0])
         ix[k] = sl_x.start + int(coords[1])
+    if not subpixel:
+        return np.column_stack([ix, iy]).astype(float)
     ny, nx = image.shape
 
     def refine(lo, mid, hi):
@@ -169,7 +172,7 @@ def draw_discs(seg, peaks, first, radius=DISC_RADIUS):
         cut[(r2 <= radius**2) & free] = lab
 
 
-def choose(labels, level, detected, image):
+def choose(labels, level, detected, image, subpixel=True):
     """Keep the objects that the PSF-filtered image detects, and add its own.
 
     Parameters
@@ -182,6 +185,9 @@ def choose(labels, level, detected, image):
         Pixels detected on the PSF-filtered image
     image : numpy.ndarray
         The PSF-filtered image
+    subpixel : bool
+        Whether a new object's disc is centred on a fraction of a pixel
+        (:func:`island_peaks`)
 
     Returns
     -------
@@ -203,7 +209,11 @@ def choose(labels, level, detected, image):
     number[0] = 0
     number[kept] = np.arange(1, len(kept) + 1)
     labels = number[labels]
-    draw_discs(labels, island_peaks(image, islands, new, boxes=boxes), len(kept) + 1)
+    draw_discs(
+        labels,
+        island_peaks(image, islands, new, boxes=boxes, subpixel=subpixel),
+        len(kept) + 1,
+    )
     return labels, np.r_[level[kept - 1], np.zeros(len(new))], np.array(
         [status[k] for k in kept] + [DET_NEW] * len(new), np.int32
     )
