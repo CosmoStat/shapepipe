@@ -9,42 +9,62 @@ from shapepipe.modules.ngmix_package.ngmix import (
 )
 from shapepipe.testing.simulate import make_data
 
-METACAL_STEP = 0.01   # == metacal_pars['step'] (ngmix.py:1393); R denominator
+METACAL_STEP = 0.01
 PIXEL_SCALE = 0.1857
+
+
+def _transform_offset(offset, transform):
+    """Apply the image transform's 2x2 action to a ``[dy, dx]`` stamp offset."""
+    if transform is None:
+        return offset
+    yy, xx = np.mgrid[-1:2, -1:2]
+    ty, tx = transform(yy), transform(xx)
+    # Row and column vectors of the linear map on (dy, dx):
+    # original (dy=1, dx=0) sits at (2, 1); (dy=0, dx=1) sits at (1, 2).
+    # In transformed array, find where (dy, dx) = (1, 0) and (0, 1) moved to.
+    r1, c1 = np.argwhere((ty == 1) & (tx == 0))[0]
+    r2, c2 = np.argwhere((ty == 0) & (tx == 1))[0]
+    dy, dx = float(offset[0]), float(offset[1])
+    return np.array([(r1 - 1) * dy + (r2 - 1) * dx, (c1 - 1) * dy + (c2 - 1) * dx])
 
 
 def build_stamp(sim, transform=None):
     """Fill a ``Postage_stamp`` from a ``make_data`` sim, optionally transformed.
 
-    ``transform`` (if given) is applied to every gal/psf/weight/flag image —
-    used by the geometric-invariance arms (e.g. ``np.rot90(a, 2)`` for the
-    MegaCam 180 deg flip).
+    Accepts both 6-tuples (without centers) and 7-tuples (``return_centers=True``).
     """
-    gals, psfs, _, weights, flags, jacobs = sim
+    if len(sim) == 7:
+        gals, psfs, _, weights, flags, jacobs, centers = sim
+        n = gals[0].shape[0]
+        cen = (n + 1) / 2.0
+        offsets = [
+            _transform_offset(np.array([c.y - cen, c.x - cen]), transform)
+            for c in centers
+        ]
+    else:
+        gals, psfs, _, weights, flags, jacobs = sim
+        offsets = [np.zeros(2) for _ in gals]
     if transform is not None:
         gals, psfs, weights, flags = (
             [transform(a) for a in gals], [transform(a) for a in psfs],
             [transform(a) for a in weights], [transform(a) for a in flags])
     s = Postage_stamp(bkg_sub=False)
-    s.gals, s.psfs, s.weights, s.flags, s.jacobs = gals, psfs, weights, flags, jacobs
+    s.gals, s.psfs, s.weights, s.flags, s.jacobs, s.offsets = (
+        gals, psfs, weights, flags, jacobs, offsets,
+    )
     return s
 
 
 def recover(seed, shear, psf_shear=(0.0, 0.0), gal_hlr=0.3, psf_fwhm=0.55,
             transform=None, n_epochs=2, img_size=51, noise=1e-4):
-    """Run metacal on one controlled sim; return recovered g and response R.
-
-    Returns a dict with ``g`` (len-2), ``R`` (2x2), and the flattened scalars
-    ``g1``/``g2``/``R11``/``R12``/``R21``/``R22`` the guardrails assert on.
-    """
+    """Run metacal on one controlled sim; return recovered g and response R."""
     rng = np.random.RandomState(seed)
     prior = get_prior(PIXEL_SCALE, rng)
     sim = make_data(rng=np.random.RandomState(seed + 100), shear=shear,
                     psf_shear=psf_shear, noise=noise, n_epochs=n_epochs,
-                    img_size=img_size, gal_hlr=gal_hlr, psf_fwhm=psf_fwhm)
-    res, _, _ = do_ngmix_metacal(
-        build_stamp(sim, transform), prior, rng, centroid_source="hsm",
-    )
+                    img_size=img_size, gal_hlr=gal_hlr, psf_fwhm=psf_fwhm,
+                    return_centers=True)
+    res, _, _ = do_ngmix_metacal(build_stamp(sim, transform), prior, rng)
     step = METACAL_STEP
     R = np.array([
         [(res["1p"]["g"][0] - res["1m"]["g"][0]) / (2 * step),
@@ -59,29 +79,18 @@ def recover(seed, shear, psf_shear=(0.0, 0.0), gal_hlr=0.3, psf_fwhm=0.55,
 # --------------------------------------------------------------------------- #
 # Paired few-seed m estimator — the statistically-powered ladder rung.
 # --------------------------------------------------------------------------- #
-BOOTSTRAP_B = 1000       # bootstrap-over-seeds replicates for the m1 error.
-DEGENERACY_K = 5         # |Rbar| < K*se(Rbar) => response consistent with zero.
+BOOTSTRAP_B = 1000
+DEGENERACY_K = 5
 
 
 def _paired_arm(seed, shear, gal_hlr, psf_fwhm, n_epochs, img_size, noise):
-    """One ±γ arm of a paired seed: recovered g1 and response R11.
-
-    The pairing rests on a fresh ``RandomState(seed)`` for the fit and
-    ``RandomState(seed + 1000)`` into ``make_data``, so the two arms of a seed
-    (``shear = (+γ,0)`` and ``(−γ,0)``) see a BIT-IDENTICAL noise realisation
-    and sub-pixel shift — galsim ``.shear()`` consumes no rng — and their
-    difference cancels the shared shape noise. Same seed offset and construction
-    as ``run_breakdown_grid.py``'s ``one_stamp`` so the two agree by design.
-    Returns ``(g1, R11, ok)`` with ``ok`` false on a non-finite / flagged fit.
-    """
+    """One +-gamma arm of a paired seed: recovered g1 and response R11."""
     rng = np.random.RandomState(seed)
     prior = get_prior(PIXEL_SCALE, rng)
     sim = make_data(rng=np.random.RandomState(seed + 1000), shear=shear,
                     noise=noise, n_epochs=n_epochs, img_size=img_size,
-                    gal_hlr=gal_hlr, psf_fwhm=psf_fwhm)
-    res, _, _ = do_ngmix_metacal(
-        build_stamp(sim), prior, rng, centroid_source="hsm",
-    )
+                    gal_hlr=gal_hlr, psf_fwhm=psf_fwhm, return_centers=True)
+    res, _, _ = do_ngmix_metacal(build_stamp(sim), prior, rng)
     ns = res["noshear"]
     finite = bool(np.all(np.isfinite(ns["g"])))
     R11 = ((res["1p"]["g"][0] - res["1m"]["g"][0]) / (2 * METACAL_STEP)
@@ -92,39 +101,19 @@ def _paired_arm(seed, shear, gal_hlr, psf_fwhm, n_epochs, img_size, noise):
 
 def paired_m1(gamma, gal_hlr, psf_fwhm, n_seeds, seed0, n_epochs=2,
               img_size=51, noise=1e-4, response_scale=1.0):
-    """Paired few-seed multiplicative bias ``m1`` at one ladder rung.
-
-    Ports ``run_breakdown_grid.py``'s v2 estimator onto the ladder: drives a
-    ``g1p``/``g1m`` arm per seed with a bit-identical noise realisation (see
-    :func:`_paired_arm`), then
-
-        ``m1 = (⟨g1[g1p]⟩ − ⟨g1[g1m]⟩) / (2 γ Rbar11) − 1``,
-
-    with ``Rbar11`` the mean R11 over both arms. The ±γ difference cancels the
-    per-seed shape noise that made the old single-seed estimator's σ_m ≈ the
-    tolerance itself. Error is a bootstrap over the seed *pairs* (one seed
-    resample per replicate, both arms resampled together so the pairing
-    survives — resampling arms independently would silently inflate σ_m to the
-    unpaired level). ``response_scale`` multiplies Rbar (fault-injection hook:
-    a wrong metacal response shifts every rung's m by a near-constant offset).
-
-    Returns a dict with ``m``, ``m_err``, ``R11`` (= scaled Rbar), ``R11_err``,
-    ``g1_recovered`` (mean over both arms, back at +γ sign), ``n_pairs``, and
-    ``degenerate`` (True when ``|Rbar| < DEGENERACY_K·se(Rbar)`` — m/m_err then
-    set null rather than dividing by a response consistent with zero).
-    """
+    """Paired few-seed multiplicative bias ``m1`` at one ladder rung."""
     seeds = [seed0 + s for s in range(n_seeds)]
     p = np.array([_paired_arm(s, (gamma, 0.0), gal_hlr, psf_fwhm, n_epochs,
                               img_size, noise) for s in seeds])
     m_arm = np.array([_paired_arm(s, (-gamma, 0.0), gal_hlr, psf_fwhm, n_epochs,
                                   img_size, noise) for s in seeds])
-    mask = (p[:, 2] > 0) & (m_arm[:, 2] > 0)          # pair-drop policy
+    mask = (p[:, 2] > 0) & (m_arm[:, 2] > 0)
     gp, gm = p[mask, 0], m_arm[mask, 0]
     Rp, Rm = p[mask, 1], m_arm[mask, 1]
     npair = int(mask.sum())
 
     Rbar = float(0.5 * (Rp.mean() + Rm.mean())) * response_scale
-    boot = np.random.default_rng(seed0)               # deterministic per rung
+    boot = np.random.default_rng(seed0)
     idx = boot.integers(0, npair, size=(BOOTSTRAP_B, npair))
     bR = 0.5 * (Rp[idx].mean(axis=1) + Rm[idx].mean(axis=1)) * response_scale
     seR = float(np.std(bR))

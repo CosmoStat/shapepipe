@@ -742,11 +742,6 @@ def test_a_coadd_over_part_of_a_tile_is_aligned_by_the_galaxies_there(tmp_path):
         hsc.galaxy_astrometric_offset(coadd, ra[:2000], dec[:2000])
 
 
-@pytest.mark.xfail(
-    reason="export_ngmix_sqlite writes no SEG_VIGNET/NEIGHBOUR, which ngmix"
-    " needs on every epoch (PR #1039); the joint r + z fit does not use it",
-    strict=True,
-)
 def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
     """HscCoadd -> extract_stamps -> export_ngmix_sqlite plugs into Ngmix."""
     shape = (256, 256)
@@ -825,49 +820,33 @@ def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
             bundle, obj_ids, out_dir, "189-282", epoch_name="bad-name"
         )
 
+    from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
+
     paths = coadd.export_ngmix_sqlite(bundle, obj_ids, out_dir, "189-282")
-    vign = sp_ngmix.Vignet(
-        f_wcs_path=paths["log_exp_headers"],
-        gal_vignet_path=paths["image"],
-        bkg_vignet_path=None,
-        psf_vignet_path=paths["galaxy_psf"],
-        weight_vignet_path=paths["weight"],
-        flag_vignet_path=paths["flag"],
-    )
-    tile_cat = SimpleNamespace(
-        obj_id=obj_ids,
-        ra=ra_true,
-        dec=dec_true,
-        vign=None,
-        seg=None,
-        flux=np.full(3, 100.0),
-    )
-    assert vign.gal_vign_cat["103"] == "empty"
-    for i, oid in enumerate(obj_ids[:2]):
-        st = sp_ngmix.prepare_postage_stamps(
-            vign, oid, i, tile_cat, bkg_sub=False
-        )
-        assert len(st.gals) == 1
-        assert st.ccd == 100
-        # Verify ccd=100 is unflipped by MegaCamFlip
-        probe = np.arange(9).reshape(3, 3)
-        np.testing.assert_array_equal(
-            sp_ngmix.Ngmix.MegaCamFlip(probe, st.ccd), probe
-        )
-        rng_obj = np.random.RandomState(
-            sp_ngmix.position_seed(st.ra[0], st.dec[0], st.ccd)
-        )
-        obs = sp_ngmix.make_ngmix_observation(
-            st.gals[0],
-            st.weights[0],
-            st.flags[0],
-            st.psfs[0],
-            st.jacobs[0],
-            rng_obj,
-            centroid_source="wcs",
-            offset=st.offsets[0],
-            neighbour=st.neighbours[0],
-        )
-        assert obs.image.shape == (33, 33)
-        np.testing.assert_allclose(obs.psf.image.sum(), 1.0, atol=1e-6)
-    vign.close()
+    with (
+        ImmutableSqliteDict(paths["image"]) as gal_db,
+        ImmutableSqliteDict(paths["galaxy_psf"]) as psf_db,
+        ImmutableSqliteDict(paths["weight"]) as wt_db,
+        ImmutableSqliteDict(paths["flag"]) as flg_db,
+        sp_ngmix.ExposureWCSLog(paths["log_exp_headers"]) as wcs_log,
+    ):
+        assert gal_db["103"] == "empty"
+        for i, oid in enumerate(obj_ids[:2]):
+            key = str(oid)
+            ep_name, gal_ep = next(iter(gal_db[key].items()))
+            exp_name, ccd_s = ep_name.split("-")
+            assert int(ccd_s) == 100
+            jac = sp_ngmix.get_galsim_jacobian(
+                wcs_log[exp_name][100]["WCS"], ra_true[i], dec_true[i]
+            )
+            obs = sp_ngmix.make_ngmix_observation(
+                gal_ep["VIGNET"],
+                wt_db[key][ep_name]["VIGNET"],
+                flg_db[key][ep_name]["VIGNET"],
+                psf_db[key][ep_name]["VIGNET"],
+                jac,
+                np.random.RandomState(sp_ngmix.position_seed(ra_true[i], dec_true[i], 100)),
+                offset=gal_ep["OFFSET"],
+            )
+            assert obs.image.shape == (33, 33)
+            np.testing.assert_allclose(obs.psf.image.sum(), 1.0, atol=1e-6)

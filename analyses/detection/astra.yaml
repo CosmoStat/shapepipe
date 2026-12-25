@@ -90,8 +90,7 @@ decisions:
       own detected and selected rows, with no object matched across images. This is metadetection
       (Sheldon et al. 2020) inside the multi-epoch fit. In simulated pairs within 3 arcsec it
       takes the shear bias from about -0.11 to -0.002 +- 0.007. Photometry and photometric
-      redshifts stay the tile row's. Values: config_tile_Ng.ini#NGMIX_RUNNER.PER_IMAGE_DETECTION
-      = True.
+      redshifts stay the tile row's.
     options:
       tile:
         label: The tile catalogue's objects, centres and masks on every image

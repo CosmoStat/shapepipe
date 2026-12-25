@@ -25,7 +25,18 @@ from shapepipe.pipeline.config import CustomParser
 from tests.module.test_sextractor_post_process import (
     _make_ccd_wcs, _write_exposure_headers,
 )
-from tests.module.test_ngmix_empty_tile import _RecordingLogger
+
+
+class _RecordingLogger:
+    """Minimal logger recording messages emitted during module calls."""
+
+    def __init__(self):
+        self.messages = []
+
+    def info(self, msg, *_args, **_kwargs):
+        self.messages.append(msg)
+
+    warning = error = debug = info
 
 
 @pytest.mark.parametrize("epoch_slots", [None, 12])

@@ -1,7 +1,7 @@
 """PER-IMAGE DETECTION.
 
 Detection, deblending, centring and neighbour masking repeated on each of the
-five metacalibrated images of the sky, for ``PER_IMAGE_DETECTION = True``.
+five metacalibrated images of the sky.
 
 Every decision taken before the shape fit is a selection. Taken once on the
 tile, through a filter, it is never repeated by metacalibration, so two

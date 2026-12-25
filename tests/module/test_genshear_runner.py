@@ -21,11 +21,11 @@ from shapepipe.modules.genshear_package.genshear_measure import (
     apply_smooth_iv_from_stein_pieces,
     ensure_galsim_odd_stamp_compat,
     genshear_column_defaults,
+    uberseg_mask,
 )
 from shapepipe.modules.genshear_runner import genshear_runner
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.merge_sep_cats_package.merge_sep_cats import MergeSep
-from shapepipe.modules.ngmix_package.ngmix import BLEND_HANDLINGS, prepare_ngmix_weights
 
 
 def _write_sqlite_dict(path: Path, mapping: dict) -> None:
@@ -194,30 +194,25 @@ def _build_synthetic_tile_stores(tmp_path: Path, stamp_size: int = 31, n_obj: in
     return paths
 
 
-def test_uberseg_noisefill_in_ngmix_prepare_weights():
-    assert "uberseg_noisefill" in BLEND_HANDLINGS
-    rng = np.random.RandomState(7)
-    gal = np.zeros((21, 21), dtype=np.float64)
-    gal[2:6, 2:6] = 1e4  # bright neighbour
-    seg = np.zeros((21, 21), dtype=np.int32)
-    seg[9:12, 9:12] = 1
-    seg[2:6, 2:6] = 2
-    wgt = np.ones_like(gal)
-    flg = np.zeros_like(gal, dtype=np.int16)
-    rms = np.full_like(gal, 5.0)
+def test_uberseg_mask_voronoi_and_dilation():
+    """uberseg_mask partitions nearest segments and dilation grows the mask."""
+    from scipy import ndimage
 
-    gal_ub, w_ub, _ = prepare_ngmix_weights(
-        gal, wgt, flg, np.random.RandomState(7), bkg_rms=rms,
-        blend_handling="uberseg", seg=seg, object_number=1,
-    )
-    gal_ubnf, w_ubnf, _ = prepare_ngmix_weights(
-        gal, wgt, flg, rng, bkg_rms=rms,
-        blend_handling="uberseg_noisefill", seg=seg, object_number=1,
-    )
-    # Identical Voronoi weight mask, but neighbour light is replaced by sky noise:
-    np.testing.assert_array_equal(w_ub, w_ubnf)
-    assert np.all(gal_ub[2:6, 2:6] == 1e4)
-    assert np.max(np.abs(gal_ubnf[2:6, 2:6])) < 50.0
+    npix = 41
+    seg = np.zeros((npix, npix), dtype=np.int32)
+    yy, xx = np.indices((npix, npix))
+    c = npix // 2
+    seg[(yy - c) ** 2 + (xx - c) ** 2 <= 9] = 1
+    seg[(yy - c) ** 2 + (xx - (c + 8)) ** 2 <= 9] = 2
+
+    out0 = uberseg_mask(seg, object_number=1, dilate_neighbour=0)
+    out3 = uberseg_mask(seg, object_number=1, dilate_neighbour=3)
+    assert not out0[c, c] and out0[c, c + 8]
+    assert np.all(out0[seg == 2]) and not np.any(out0[seg == 1])
+    _, n_comp = ndimage.label(~out0)
+    assert n_comp == 1
+    assert np.all(out3[out0]) and out3.sum() > out0.sum()
+    assert not uberseg_mask(np.zeros((21, 21), dtype=np.int32), 1).any()
 
 
 def test_genshear_shapepipe_wcs_vs_external_centroid_and_make_cat(tmp_path: Path):

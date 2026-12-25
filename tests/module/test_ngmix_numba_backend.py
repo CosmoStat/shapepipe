@@ -1,7 +1,4 @@
-"""The numba ngmix backend computes what the stock backend computes."""
-
-import importlib.util
-from pathlib import Path
+"""Tests for the numba FusionFilter metacalibration engine."""
 
 import galsim
 import metacal
@@ -12,15 +9,33 @@ import pytest
 from shapepipe.modules.ngmix_package import ngmix as sp
 from shapepipe.modules.ngmix_package import numba_metacal as nm
 
-_SCRIPT = Path(__file__).resolve().parents[2] / "scripts" / "python" / "ngmix_backend_parity.py"
-_spec = importlib.util.spec_from_file_location("ngmix_backend_parity", _SCRIPT)
-parity = importlib.util.module_from_spec(_spec)
-_spec.loader.exec_module(parity)
+
+def _synthetic_stamp(seed, snr=30.0, e=0.2, n_epochs=3):
+    rng = np.random.RandomState(seed)
+    dim, scale = 51, 0.187
+    wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale)
+    psf = galsim.Moffat(beta=2.5, fwhm=0.7).shear(g1=0.03, g2=-0.02)
+    gal = galsim.Convolve(
+        galsim.Exponential(half_light_radius=0.4).shear(g1=e, g2=0.0), psf
+    )
+    pim = psf.drawImage(nx=dim, ny=dim, wcs=wcs).array
+    clean = gal.drawImage(nx=dim, ny=dim, wcs=wcs).array
+    sigma = np.sqrt((clean ** 2).sum()) / (snr / np.sqrt(n_epochs))
+    stamp = sp.Postage_stamp(bkg_sub=False)
+    for k in range(n_epochs):
+        stamp.gals.append(clean + rng.normal(scale=sigma, size=(dim, dim)))
+        stamp.weights.append(np.full((dim, dim), 1.0 / sigma ** 2))
+        stamp.flags.append(np.zeros((dim, dim), dtype=np.int32))
+        stamp.psfs.append(pim.copy())
+        stamp.jacobs.append(wcs)
+        stamp.offsets.append(np.zeros(2))
+        stamp.bkg_rms.append(np.full((dim, dim), sigma))
+        stamp.epoch_names.append(f"exp-{k}")
+    return stamp
 
 
-@pytest.mark.parametrize("noise", ["fusion", "fixnoise"])
-def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise, monkeypatch):
-    """The operator is esheldon/metacal's, which has no ``DECONV_FLOOR``."""
+def test_metacal_images_match_metacal_on_a_diagonal_wcs(monkeypatch):
+    """The operator matches esheldon/metacal when ``DECONV_FLOOR`` is 0."""
     monkeypatch.setattr(nm, "DECONV_FLOOR", 0.0)
     dim, scale = 51, 0.187
     wcs = galsim.JacobianWCS(-scale, 0.0, 0.0, scale * 0.98)
@@ -40,67 +55,31 @@ def test_metacal_images_match_metacal_on_a_diagonal_wcs(noise, monkeypatch):
     sigma = 0.5
     jmat = np.array([[-scale, 0.0], [0.0, scale * 0.98]])
     ims, _, _ = nm.metacal_epoch(
-        img, noise_im, pim, jmat, noise, sigma_target=sigma * (1 + 2 * nm.SHEAR_STEP)
+        img, noise_im, pim, jmat, sigma_target=sigma * (1 + 2 * nm.SHEAR_STEP)
     )
-    if noise == "fixnoise":
-        # ngmix's fixnoise: metacal the image and the quarter-turned noise alike
-        ref = {}
-        for src, rot in ((img, 0), (np.rot90(noise_im, 1), 1)):
-            km = metacal.metacalibration.Metacal(src, pim, wcs, galsim.Gaussian(sigma=sigma), nm.METACAL_TYPES)
-            for t, im in km.get_images().items():
-                ref[t] = ref.get(t, 0) + np.rot90(im, -rot)
-    else:
-        mc = metacal.metacal_obs(
-            obs=obs, noise_filter=metacal.FusionFilter(), noise_kernel=metacal.DeltaImpulse(),
-            target_psf=galsim.Gaussian(sigma=sigma, flux=float(pim.sum())), rng=rng,
-            types=nm.METACAL_TYPES,
-        )
-        ref = {t: mc[t].image for t in nm.METACAL_TYPES}
-        # noshear is identical; sheared images shear the added white noise with
-        # the galaxy (whereas esheldon/metacal shears it opposite), so noshear
-        # and the galaxy-only signal match pixel-for-pixel and the added-noise
-        # energy matches on all five types.
-        assert np.abs(ims[0] - ref["noshear"]).max() < 1e-5 * np.abs(ref["noshear"]).max()
-        gal_only, _, _ = nm.metacal_epoch(
-            img, np.zeros_like(noise_im), pim, jmat, noise,
-            sigma_target=sigma * (1 + 2 * nm.SHEAR_STEP),
-        )
-        mc0 = metacal.metacalibration.Metacal(
-            img, pim, wcs, galsim.Gaussian(sigma=sigma), nm.METACAL_TYPES
-        ).get_images()
-        for i, t in enumerate(nm.METACAL_TYPES):
-            assert np.abs(gal_only[i] - mc0[t]).max() < 1e-5 * np.abs(mc0[t]).max(), t
-            e_numba = np.sum((ims[i] - gal_only[i]) ** 2)
-            e_ref = np.sum((ref[t] - mc0[t]) ** 2)
-            assert abs(e_numba / e_ref - 1.0) < 0.05, (t, e_numba, e_ref)
-        return
+    mc = metacal.metacal_obs(
+        obs=obs, noise_filter=metacal.FusionFilter(), noise_kernel=metacal.DeltaImpulse(),
+        target_psf=galsim.Gaussian(sigma=sigma, flux=float(pim.sum())), rng=rng,
+        types=nm.METACAL_TYPES,
+    )
+    ref = {t: mc[t].image for t in nm.METACAL_TYPES}
+    assert np.abs(ims[0] - ref["noshear"]).max() < 1e-5 * np.abs(ref["noshear"]).max()
+    gal_only, _, _ = nm.metacal_epoch(
+        img, np.zeros_like(noise_im), pim, jmat,
+        sigma_target=sigma * (1 + 2 * nm.SHEAR_STEP),
+    )
+    mc0 = metacal.metacalibration.Metacal(
+        img, pim, wcs, galsim.Gaussian(sigma=sigma), nm.METACAL_TYPES
+    ).get_images()
     for i, t in enumerate(nm.METACAL_TYPES):
-        assert np.abs(ims[i] - ref[t]).max() < 1e-5 * np.abs(ref[t]).max(), t
-
-
-@pytest.mark.parametrize("seed", [1000, 1001, 1002])
-@pytest.mark.parametrize("noise", ["fixnoise", "fusion"])
-def test_numba_fit_matches_converged_stock(seed, noise):
-    stamp, _ = parity.make_object(seed)
-    stock = parity.run(stamp, "stock_tight", seed, noise)
-    numba = parity.run(stamp, "numba", seed, noise)
-    # Under fixnoise all five images match esheldon/ngmix; under fusion
-    # noshear matches identically while sheared images shear the added white
-    # noise with the galaxy rather than opposite to it.
-    types = sp.METACAL_TYPES if noise == "fixnoise" else ("noshear",)
-    for t in types:
-        assert stock[f"{t}_flags"] == numba[f"{t}_flags"]
-        if stock[f"{t}_flags"]:
-            continue
-        for k in ("g1", "g2"):
-            assert abs(numba[f"{t}_{k}"] - stock[f"{t}_{k}"]) < 1e-3, (t, k)
-        for k in ("T", "flux"):
-            assert abs(numba[f"{t}_{k}"] / stock[f"{t}_{k}"] - 1) < 1e-3, (t, k)
+        assert np.abs(gal_only[i] - mc0[t]).max() < 1e-5 * np.abs(mc0[t]).max(), t
+        e_numba = np.sum((ims[i] - gal_only[i]) ** 2)
+        e_ref = np.sum((ref[t] - mc0[t]) ** 2)
+        assert abs(e_numba / e_ref - 1.0) < 0.05, (t, e_numba, e_ref)
 
 
 def test_every_fit_starts_from_its_own_image(monkeypatch):
-    """Each metacal type's fit starts from that type's image alone, not from
-    another type's solution."""
+    """Each metacal type's fit starts from that type's image alone."""
     calls, fit = [], nm.fit_gauss
 
     def record(start, images, *args):
@@ -108,11 +87,12 @@ def test_every_fit_starts_from_its_own_image(monkeypatch):
         return fit(start, images, *args)
 
     monkeypatch.setattr(nm, "fit_gauss", record)
-    stamp, _ = parity.make_object(1000, snr=30.0)
-    # Fluxes well above the start's floor of 1.
+    stamp = _synthetic_stamp(1000, snr=30.0)
     stamp.gals = [1e3 * g for g in stamp.gals]
     stamp.weights = [1e-6 * w for w in stamp.weights]
-    parity.run(stamp, "numba", 1000, "fusion")
+    stamp.bkg_rms = [1e3 * b for b in stamp.bkg_rms]
+    rng = np.random.RandomState(1000)
+    sp.do_ngmix_metacal(stamp, sp.get_prior(0.187, rng), rng)
     gal = [c for c in calls if len(c[1]) == len(stamp.gals)]
     assert len(gal) == len(nm.METACAL_TYPES)
     for start, images, data in gal:
@@ -121,25 +101,15 @@ def test_every_fit_starts_from_its_own_image(monkeypatch):
 
 
 def test_faint_elliptical_objects_converge():
-    """Fit failures must not select on ellipticity: faint objects at |e| 0.6
-    need more LM evaluations than round bright ones, and stock converges on
-    all of these."""
+    """Faint elliptical objects at S/N=12, |e|=0.6 converge on all five types."""
     for seed in range(2000, 2020):
-        stamp, _ = parity.make_object(seed, snr=12.0, e=0.6)
-        out = parity.run(stamp, "numba", seed, "fusion")
-        assert all(out[f"{t}_flags"] == 0 for t in sp.METACAL_TYPES), seed
-
-
-def test_numba_backend_rejects_other_reconvolution_kernels():
-    with pytest.raises(ValueError, match="fitgauss"):
-        sp.Ngmix(
-            ["cat", "gal", "bkg", "psf", "wt", "flag"], "out", "-000-000", 30.0,
-            "wcs", None, metacal_psf="azgauss", backend="numba",
-        )
+        stamp = _synthetic_stamp(seed, snr=12.0, e=0.6)
+        rng = np.random.RandomState(seed)
+        res, _, _ = sp.do_ngmix_metacal(stamp, sp.get_prior(0.187, rng), rng)
+        assert all(res[t]["flags"] == 0 for t in sp.METACAL_TYPES), seed
 
 
 def _noise_of_the_five_images(psf, n=60):
-    """Pixel variance of each metacalibrated image of white noise."""
     rng = np.random.default_rng(5)
     jac = np.eye(2) * 0.187
     images = [
@@ -152,8 +122,6 @@ def _noise_of_the_five_images(psf, n=60):
 def test_the_five_images_are_equally_noisy_where_the_psf_transform_nearly_vanishes(
     monkeypatch,
 ):
-    """A PSF model with pixel noise has a transform that passes close to zero.
-    Dividing by it as it is makes one image noisier than the others."""
     psf = galsim.Moffat(beta=3.0, fwhm=0.75).drawImage(nx=51, ny=51, scale=0.187).array
     psf = psf + 2.0e-4 * np.random.default_rng(11).normal(size=psf.shape)
     var = _noise_of_the_five_images(psf)
@@ -165,9 +133,7 @@ def test_the_five_images_are_equally_noisy_where_the_psf_transform_nearly_vanish
 
 @pytest.mark.parametrize("dim", [51, 48])
 def test_fusion_added_noise_moves_with_the_galaxy(dim):
-    """FusionFilter's added white noise is sheared with the galaxy so it stays
-    locked to an off-centre galaxy on patches and recut stamps, while its
-    quarter-turned PSF filter still cancels the sky noise's shear anisotropy."""
+    """FusionFilter's added white noise is sheared with the galaxy on patches and stamps."""
     scale = 0.187
     cen = (dim - 1) / 2.0
     dx, dy = 8.0, 6.0
@@ -177,15 +143,13 @@ def test_fusion_added_noise_moves_with_the_galaxy(dim):
     pim = psf.drawImage(nx=dim, ny=dim, wcs=wcs).array
     yy, xx = np.mgrid[:dim, :dim]
     blob = np.exp(-0.5 * ((yy - (cen + dy)) ** 2 + (xx - (cen + dx)) ** 2) / 1.5 ** 2)
-    ims, _, _ = nm.metacal_epoch(np.zeros((dim, dim)), blob, pim, jmat, mode="fusion")
+    ims, _, _ = nm.metacal_epoch(np.zeros((dim, dim)), blob, pim, jmat)
 
     def centroid(im):
         w = im * im
         s = w.sum()
         return float((w * xx).sum() / s), float((w * yy).sum() / s)
 
-    # With jmat = diag(-scale, +scale), sky shear +g1 stretches x by (1+g1) and
-    # compresses y by (1-g1); sky shear +g2 shifts (dx, dy) by (-g2*dy, -g2*dx).
     x1p, y1p = centroid(ims[1])
     x1m, y1m = centroid(ims[2])
     assert abs((x1p - x1m) - 2.0 * nm.SHEAR_STEP * dx) < 0.03, (x1p - x1m)
@@ -196,20 +160,17 @@ def test_fusion_added_noise_moves_with_the_galaxy(dim):
     assert abs((x2p - x2m) + 2.0 * nm.SHEAR_STEP * dy) < 0.03, (x2p - x2m)
     assert abs((y2p - y2m) + 2.0 * nm.SHEAR_STEP * dx) < 0.03, (y2p - y2m)
 
-    # JAX engine computes the same five images (covers both odd-N and even-N frac phase).
     import jax
     jax.config.update("jax_enable_x64", True)
     from shapepipe.modules.ngmix_package.jax_metacal import make_batched_metacal_fn
 
-    mcal_jax = make_batched_metacal_fn(stamp_size=dim, mode="fusion", fp32=False)
+    mcal_jax = make_batched_metacal_fn(stamp_size=dim, fp32=False)
     z = np.zeros((1, 1, dim, dim))
     jims, *_ = mcal_jax(z, blob[None, None], pim[None, None], np.ones_like(z), jmat[None, None])
     np.testing.assert_allclose(np.asarray(jims[0, :, 0]), ims, rtol=1e-6, atol=1e-8)
 
 
 def test_a_singular_fit_fails_its_own_row(monkeypatch):
-    """Without flux in z, size can shrink until the z model is a point and the
-    normal matrix has no inverse; such a fit is flagged and raises nothing."""
     v, u = np.mgrid[-5:6, -5:6] * 0.187
     images, weights = np.zeros((1, 11, 11)), np.ones((1, 11, 11))
     start = np.array([0.0, 0.0, 0.0, 0.0, 0.25, 1.0])

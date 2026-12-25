@@ -8,10 +8,8 @@ from astropy.wcs import WCS
 from scipy.spatial import cKDTree
 from sqlitedict import SqliteDict
 
-from shapepipe.modules.ngmix_package.ngmix import (
-    get_galsim_jacobian,
-    uberseg_mask,
-)
+from shapepipe.modules.genshear_package.genshear_measure import uberseg_mask
+from shapepipe.modules.ngmix_package.ngmix import get_galsim_jacobian
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     _compute_psf_shapes_batch,
     _hsm_row,

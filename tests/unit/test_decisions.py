@@ -644,11 +644,11 @@ def test_repository_decisions_have_sites_and_all_values_match():
             "MASK_PATHS",
         ),
         (
-            "src/shapepipe/modules/ngmix_package/ngmix.py",
-            "\n        boot = ngmix.metacal.",
-            "\n        metacal_pars['step'] = 0.02\n        boot = ngmix.metacal.",
+            "src/shapepipe/modules/ngmix_package/batches.py",
+            "\nSHEAR_STEP = 0.01",
+            "\nSHEAR_STEP = 0.02",
             "shape_measurement.metacal_scheme",
-            "metacal_pars[step]",
+            "SHEAR_STEP",
         ),
     ],
 )

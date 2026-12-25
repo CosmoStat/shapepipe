@@ -140,10 +140,7 @@ decisions:
       and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
       fitgauss and moves the response directly. Image simulations run the same scheme, so m
       calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
-      Values: config_tile_Ng.ini#NGMIX_RUNNER.METACAL_NOISE = fusion; config_tile_Ng.ini#NGMIX_RUNNER.METACAL_PSF = fitgauss; METACAL_TYPES = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[types]
-      = noshear,1p,1m,2p,2m; do_ngmix_metacal.metacal_pars[step] = 0.01; do_ngmix_metacal.metacal_pars[fixnoise]
-      = True; do_ngmix_metacal.metacal_pars[use_noise_image] = True; ngmix.py::METACAL_NOISE
-      = "fixnoise"; ngmix.py::METACAL_PSF = "fitgauss".
+      Values: METACAL_TYPES = noshear,1p,1m,2p,2m; batches.py::SHEAR_STEP = 0.01.
     options:
       five_types_step001_fitgauss:
         label: noshear+1p/1m/2p/2m, step 0.01, fitgauss, fixnoise
@@ -181,7 +178,7 @@ decisions:
       flips), so tiles from both can sit in one catalogue under one image-sim calibration.
       The workflow runs numba by default: per-image detection (detection.per_image_detection)
       and joint r+z fitting work on both numba and jax, and numba needs no GPU. Values:
-      config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "stock".
+      config.yaml#ngmix_backend = numba; ngmix.py::NGMIX_BACKEND = "numba".
     options:
       stock:
         label: ngmix + esheldon/metacal (GalSim)
@@ -365,7 +362,7 @@ decisions:
       by blend_handling rather than counted as defects. Own CLEAN-merged fragments and sky
       are not defects solely by their segmentation labels; blend handling can still mask
       nearby sky. Values:
-      ngmix.py::DEFECT_FILL = "interpolate".
+      ngmix.py::MAX_COSMIC_RAY_RUN = 7.
     options:
       interpolate:
         label: Interpolate short bounded runs; noise-fill the rest

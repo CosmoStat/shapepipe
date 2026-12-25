@@ -592,16 +592,14 @@ def _from_two_processes(fit, objects):
 
 
 @functools.cache
-def _fits_on_the_tile_detections(engine, metacal_noise):
+def _fits_on_the_tile_detections(engine):
     # Seven epochs are padded to eight; two and three are not padded.
     jobs = [metacal_cases._job(seed, (0.02, -0.01), n_epoch, noise, (0.08, 0.03))
             for seed, (n_epoch, noise) in enumerate(zip(
                 (2, 3, 2, 3, 7, 3, 2, 3), (3.0, 10.0, 10.0, 3.0) * 2))]
 
     def fit(jobs):
-        return make_backend(
-            "numba" if engine == "numba" else "jax", centroid_source="hsm",
-            metacal_noise=metacal_noise, metacal_psf="fitgauss").fit(jobs)
+        return make_backend("numba" if engine == "numba" else "jax").fit(jobs)
 
     if engine == "numba":
         return fit(jobs)
@@ -615,12 +613,11 @@ def _fits_on_the_tile_detections(engine, metacal_noise):
         return fit(jobs)
 
 
-@pytest.mark.parametrize("metacal_noise", ["fusion", "fixnoise"])
 @pairs("numba", "cpu", "gpu")
-def test_ngmix_on_the_tile_detections(pair, metacal_noise):
+def test_ngmix_on_the_tile_detections(pair):
     """Galaxies of two to seven epochs at S/N 10 to 90 behind an elliptical PSF,
     metacalibrated and fitted."""
-    a, b = (_fits_on_the_tile_detections(e, metacal_noise) for e in pair)
+    a, b = (_fits_on_the_tile_detections(e) for e in pair)
     _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
                  for results in (a, b)))
     for one, other in zip(a, b):
@@ -780,8 +777,7 @@ def _fits_joint_r_and_z(engine):
     def fit(batch):
         return make_backend(
             "numba" if engine == "numba" else "jax",
-            metacal_psf="fitgauss", metacal_noise="fusion",
-            weight_source="exposure_weight", blend_handling="noisefill",
+            weight_source="exposure_weight",
         ).fit(batch)
 
     if engine == "numba":
@@ -826,7 +822,7 @@ def test_ngmix_through_its_server(field):
     ngmix processes into its own batches. Each object's numbers are those of
     a direct fit, on whichever device JAX uses by default."""
     device = jax.devices()[0].platform
-    a, b = (_fits_on_the_tile_detections(e, "fusion") for e in (device, "server"))
+    a, b = (_fits_on_the_tile_detections(e) for e in (device, "server"))
     _same_fits(*([r.resdict[t] for r in results for t in METACAL_TYPES]
                  for results in (a, b)), exact=True)
     for with_z in (False, True):

@@ -36,10 +36,47 @@ from typing import Any
 from astropy.io import fits
 import galsim
 import numpy as np
+from scipy.ndimage import binary_dilation, distance_transform_edt
 from scipy.spatial import cKDTree
 
-from shapepipe.modules.ngmix_package.ngmix import chunk_rows, uberseg_mask
+from shapepipe.modules.ngmix_package.ngmix import chunk_rows
 from shapepipe.utilities import threads
+
+
+def uberseg_mask(seg, object_number, dilate_neighbour=0):
+    """Neighbour-side pixels of a stamp: the UberSeg Voronoi partition.
+
+    Each stamp pixel is assigned to the object whose segmentation footprint it
+    lies nearest to; pixels nearer a neighbour than ``object_number`` are
+    masked.
+
+    @sc [decision:shape_measurement.blend_handling]
+    """
+    seg = np.asarray(seg)
+    nonzero = seg != 0
+    nbr = nonzero & (seg != object_number)
+    if not np.any(nbr):
+        return np.zeros(seg.shape, dtype=bool)
+
+    self_mask = seg == object_number
+    if not np.any(self_mask):
+        return np.ones(seg.shape, dtype=bool)
+
+    d_self = distance_transform_edt(~self_mask)
+    d_nbr = distance_transform_edt(~nbr)
+    masked = d_nbr < d_self
+    ties = np.abs(d_nbr - d_self) <= 1e-12
+    if np.any(ties):
+        obj_pix = np.argwhere(nonzero)
+        labels = seg[nonzero]
+        tie_pts = np.argwhere(ties)
+        _, nearest = cKDTree(obj_pix).query(tie_pts)
+        masked[ties] = labels[nearest] != object_number
+
+    if dilate_neighbour > 0:
+        masked |= binary_dilation(nbr, iterations=dilate_neighbour)
+
+    return masked
 
 DEFAULT_SIZE_CUTS: tuple[float, ...] = (0.4, 0.707)
 DEFAULT_SNR_LO: float = 10.0

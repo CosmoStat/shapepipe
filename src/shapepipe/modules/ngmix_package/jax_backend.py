@@ -3,13 +3,12 @@
 Batched metacalibration and Gaussian fitting on the GPU, for the ngmix
 runner's ``NGMIX_BACKEND = jax``.
 
-The ngmix runner builds every object's observations exactly as for the stock
-backend (stamps, weights, defect fill, noise image, Jacobians, PSF stamp; see
+The ngmix runner builds every object's observations (stamps, weights, defect
+fill, noise image, Jacobians, PSF stamp; see
 :func:`shapepipe.modules.ngmix_package.ngmix.build_observations`). This module
 takes those observations for many objects at once, runs metacalibration
-(FusionFilter or fixnoise, ``fitgauss`` target) and the multi-epoch Gaussian
-fits as JAX programs, and returns per-object results in the shape the stock
-path produces, so the catalogue columns are the same.
+(FusionFilter, ``fitgauss`` target) and the multi-epoch Gaussian fits as JAX
+programs, and returns per-object results matching :mod:`.numba_metacal`.
 
 What differs from the stock fit, by construction:
 
@@ -239,27 +238,17 @@ def _fit_cold(images, weights, vs, us, areas, psf_irr, band_ids, n_bands,
 
 
 class JaxEngine:
-    """Batched metacal + fits for many objects; one compiled program per
-    epoch bucket.
+    """Batched FusionFilter + fitgauss metacal and fits; one compiled program
+    per epoch bucket.
 
     Parameters
     ----------
-    metacal_noise : {"fusion", "fusion_full", "fixnoise"}
-    metacal_psf : {"fitgauss", "azgauss"}
     batch_size : int
         51-pixel stamps per device call (:func:`.batches.lanes`; the last
         call of a bucket is padded).
     """
 
-    def __init__(self, metacal_noise="fusion", metacal_psf="fitgauss",
-                 batch_size=512):
-        if metacal_psf not in ("fitgauss", "azgauss"):
-            raise ValueError(
-                f"the jax backend supports metacal_psf fitgauss or azgauss,"
-                f" not {metacal_psf!r}"
-            )
-        self.mode = metacal_noise
-        self.psf_mode = metacal_psf
+    def __init__(self, batch_size=512):
         self.batch_size = batch_size
         self._fns = {}
 
@@ -271,8 +260,7 @@ class JaxEngine:
                 fn = partial(_fit_rows_program, n_bands)
             else:
                 mcal = make_batched_metacal_fn(
-                    stamp_size=n, mode=self.mode, psf_mode=self.psf_mode,
-                    fp32=True, step=SHEAR_STEP,
+                    stamp_size=n, fp32=True, step=SHEAR_STEP,
                     noise_table=program == "patches",
                 )
                 fn = partial(PROGRAMS[program], mcal, n_bands)

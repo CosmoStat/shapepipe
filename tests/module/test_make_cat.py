@@ -350,6 +350,8 @@ def _metacal_result(obj_id):
         "n_epoch_interp_iso": row["n_epoch_interp_iso"],
         "min_dist_interp": row["min_dist_interp"],
         "min_dist_noisefill": row["min_dist_noisefill"],
+        "ra_stamp": np.nan,
+        "dec_stamp": np.nan,
     }
     for key in NGMIX_KEYS:
         if key.endswith("_psf_orig") or key.endswith("_psf_reconv"):

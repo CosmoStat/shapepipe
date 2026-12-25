@@ -82,6 +82,7 @@ PSF_EPOCH_KEYS = (
     "psf_ok",
 )
 # Shear applied to the four sheared metacalibrated images.
+# @sc [decision:shape_measurement.metacal_scheme]
 SHEAR_STEP = 0.01
 # Floor of the PSF's transform P in metacalibration's division by it, in units
 # of the PSF's flux: 1 / P becomes conj(P) / (|P|^2 + floor^2). Where P passes

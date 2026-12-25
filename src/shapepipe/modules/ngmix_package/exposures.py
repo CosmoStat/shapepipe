@@ -3,11 +3,10 @@
 Stamps of any size at any sky position, cut straight from a tile's exposures,
 and the regular grid of sky patches that per-image detection searches.
 
-:class:`Exposures` returns the same :class:`.ngmix.Postage_stamp` that
-:func:`.ngmix.prepare_postage_stamps` builds from the vignette stores, for
-positions no catalogue holds. :class:`PatchGrid` divides a tile into square
-cells on its tangent plane; each patch of sky is searched beyond its cell, and
-a detection belongs to the patch whose cell holds it.
+:class:`Exposures` builds :class:`.ngmix.Postage_stamp` instances directly from
+a tile's exposures for arbitrary sky positions. :class:`PatchGrid` divides a
+tile into square cells on its tangent plane; each patch of sky is searched
+beyond its cell, and a detection belongs to the patch whose cell holds it.
 """
 
 import os
@@ -309,7 +308,6 @@ class Exposures:
         """
         from shapepipe.modules.ngmix_package.ngmix import (
             Postage_stamp,
-            background_subtract,
             get_galsim_jacobian,
             parse_header,
             rescale_epoch_fluxes,
@@ -369,7 +367,7 @@ class Exposures:
                     continue
                 gal = cut(planes["image"], row, col, size)
                 if "background" in planes:
-                    gal = background_subtract(gal, cut(planes["background"], row, col, size))
+                    gal = gal - cut(planes["background"], row, col, size)
                 rms = (
                     cut(planes["background_rms"], row, col, size)
                     if "background_rms" in planes else None

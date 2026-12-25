@@ -229,12 +229,11 @@ class Server:
 
         send_lock = threading.Lock()
         try:
-            settings = conn.recv()
+            conn.recv()
             with self.cond:
-                key = tuple(sorted(settings.items()))
-                if key not in self.engines:
-                    self.engines[key] = JaxEngine(batch_size=self.batch, **settings)
-                engine = self.engines[key]
+                if "default" not in self.engines:
+                    self.engines["default"] = JaxEngine(batch_size=self.batch)
+                engine = self.engines["default"]
                 self.stats["clients"] += 1
             while True:
                 rid, bucket, in_shm, cen_sigmas = conn.recv()
@@ -402,7 +401,7 @@ class Server:
 class ServerClient:
     """A feeder's connection to the GPU server (see :class:`Server`)."""
 
-    def __init__(self, path, metacal_noise, metacal_psf):
+    def __init__(self, path):
         # Several servers (one per GPU), colon-separated: take them in turn,
         # counted by appending a byte to a file beside the first socket.
         paths = path.split(":")
@@ -421,8 +420,7 @@ class ServerClient:
                 time.sleep(1)
         else:
             self.conn = Client(path, family="AF_UNIX")
-        self.conn.send({"metacal_noise": metacal_noise,
-                        "metacal_psf": metacal_psf})
+        self.conn.send({})
         self._rid = 0
 
     def run(self, buckets):

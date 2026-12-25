@@ -40,7 +40,7 @@ def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7,
 
     rng = np.random.RandomState(seed)
     prior = get_prior(0.1857, rng)
-    gals, psfs, _, weights, flags, jacobs = make_data(
+    gals, psfs, _, weights, flags, jacobs, centers = make_data(
         rng=np.random.RandomState(123),
         shear=(0.0, 0.0),
         noise=1e-5,
@@ -48,7 +48,9 @@ def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7,
         img_size=img_size,
         psf_fwhm=psf_fwhm,
         psf_shear=psf_shear,
+        return_centers=True,
     )
+    cen = (img_size + 1) / 2.0
     stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals,
@@ -57,7 +59,8 @@ def _do_ngmix_metacal_on_psf(psf_shear, psf_fwhm=0.55, img_size=51, seed=7,
         flags,
         jacobs,
     )
-    return do_ngmix_metacal(stamp, prior, rng, centroid_source="hsm")
+    stamp.offsets = [np.array([c.y - cen, c.x - cen]) for c in centers]
+    return do_ngmix_metacal(stamp, prior, rng)
 
 
 # Physically-sensible PSF strategies: ellipticity well inside |g| < 1 (real

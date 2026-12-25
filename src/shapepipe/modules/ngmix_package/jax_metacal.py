@@ -1,8 +1,8 @@
-"""Batched JAX MetaCalibration engine (FusionFilter & fixnoise, fitgauss & azgauss).
+"""Batched JAX MetaCalibration engine (FusionFilter, fitgauss target).
 
 Implements the exact mathematical operator of GalSim InterpolatedImage(lanczos15)
 + PSF deconvolution + reduced shear + analytic Gaussian reconvolution +
-Erin Sheldon's FusionFilter (arXiv:2610.35998) or ngmix fixnoise, generalized to:
+Erin Sheldon's FusionFilter (arXiv:2610.35998), generalized to:
 
   - Arbitrary 2x2 affine WCS Jacobians J = [[dudx, dudy], [dvdx, dvdy]]
     (supports MegaCam flips, rotations, and astrometric shear/distortion).
@@ -10,7 +10,7 @@ Erin Sheldon's FusionFilter (arXiv:2610.35998) or ngmix fixnoise, generalized to
   - Cross-galaxy + cross-epoch vectorization via jax.vmap / jax.jit on CPU & H100 GPU.
   - Half-plane rfft2/irfft2 (2x speedup & memory reduction with identical numerics).
   - Exact vectorized Voronoi/trapezoidal azimuthal quadrature for FusionFilter.
-  - Pure-JAX batched adaptive moments (fitgauss) and AZGauss target PSF builders.
+  - Pure-JAX batched adaptive moments (fitgauss target PSF).
   - Both float64 (exact reference parity) and float32 (fast production) modes.
 """
 
@@ -219,7 +219,6 @@ def _fusion_filters_single_epoch(
     jmat: jax.Array,           # (2, 2) pixel->sky Jacobian
     npix: int,
     ktol: float = 1.0e-4,
-    full: bool = False,
     rdtype=jnp.float64,
 ) -> tuple[jax.Array, jax.Array]:
     """Compute per-type FusionFilter H_t (5, npix, npix//2+1) & noise_var_factor."""
@@ -284,8 +283,6 @@ def _fusion_filters_single_epoch(
     def build_one_type(m_t, c2_t, s2_t, c6_t, s6_t, pt_rot_h):
         eps = ktol_r * jnp.max(pt_rot_h)
         taper = pt_rot_h / (pt_rot_h + eps)
-        if full:
-            return taper
         padd = jnp.interp(kmag_h, kprof, common_mean - m_t)
         c2k = jnp.interp(kmag_h, kprof, c2_t)
         s2k = jnp.interp(kmag_h, kprof, s2_t)
@@ -458,45 +455,6 @@ def _fitgauss_target_sigma_and_ok(
     return sigma_base * (1.0 + 2.0 * step), psf_ok
 
 
-def azgauss_target_sigma_jax(
-    psf_img: jax.Array,
-    jmat: jax.Array,
-    npad: int,
-    step: float = SHEAR_STEP,
-) -> jax.Array:
-    """Compute AZGauss target PSF sigma [arcsec] directly from the PSF k-table."""
-    tab = _build_ktable(psf_img, npad, jnp.float64)
-    k1 = jnp.asarray(2.0 * np.pi * np.fft.fftfreq(npad), dtype=jnp.float64)
-    kxg0, kyg0 = jnp.meshgrid(k1, k1)
-    j_inv_t = jnp.linalg.inv(jmat).T
-    kxg = j_inv_t[0, 0] * kxg0 + j_inv_t[0, 1] * kyg0
-    kyg = j_inv_t[1, 0] * kxg0 + j_inv_t[1, 1] * kyg0
-    kmag = jnp.hypot(kxg, kyg)
-    f0 = jnp.abs(tab[0, 0])
-    pwr = jnp.abs(tab) / jnp.maximum(f0, 1e-300)
-
-    # Radial median/mean power profile to find where |P(k)|/P(0) drops below 0.01 (matching AZGauss)
-    det = jnp.abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
-    scale = jnp.sqrt(det)
-    dk = 2.0 * np.pi / (npad * scale)
-    nb = npad // 2
-    ibin = jnp.clip(jnp.rint(kmag / dk).astype(jnp.int32), 0, nb - 1)
-    p_sum = jax.ops.segment_sum(pwr.ravel(), ibin.ravel(), num_segments=nb)
-    p_cnt = jax.ops.segment_sum(jnp.ones(npad * npad), ibin.ravel(), num_segments=nb)
-    p_avg = p_sum / jnp.maximum(p_cnt, 1.0)
-    k_bins = jnp.arange(nb, dtype=jnp.float64) * dk
-    # Fit Gaussian envelope sigma from half-power / 0.05-power crossing (exp(-0.5 sigma^2 k^2) = thresh)
-    # Match metacal.AZGauss: k at 0.01 power -> sigma = sqrt(-2 ln(0.01)) / k_01 * ...
-    # Actually AZGauss matches kmax_target where G(k) hits 1e-3 to PSF's 0.01-power radius:
-    below = p_avg < 0.01
-    # First bin where p_avg < 0.01 (skipping bin 0)
-    idx_first = jnp.argmax(jnp.where(jnp.arange(nb) > 0, below, False))
-    k_cut = jnp.maximum(k_bins[jnp.maximum(idx_first, 1)], dk)
-    # Gaussian exp(-0.5 * sigma^2 * k_cut^2) = 0.005 => sigma = sqrt(-2*ln(0.005)) / k_cut
-    sigma_base = jnp.sqrt(-2.0 * np.log(0.005)) / k_cut
-    return sigma_base * (1.0 + 2.0 * step)
-
-
 def _metacal_single_epoch_impl(
     image: jax.Array,       # (N, N)
     noise: jax.Array,       # (N, N)
@@ -505,7 +463,6 @@ def _metacal_single_epoch_impl(
     sigma_target: jax.Array,# scalar dilated target sigma [arcsec]
     npad: int,
     npix: int,
-    mode: str,              # "fusion", "fusion_full", "fixnoise", "nosym"
     fp32: bool,
     step: float,
     ring_mask: jax.Array,
@@ -513,13 +470,7 @@ def _metacal_single_epoch_impl(
     shear_mats: jax.Array,  # (5, 2, 2)
     noise_table: bool = False,
 ) -> tuple[jax.Array, jax.Array]:
-    """Core single-epoch MetaCal returning (images_5xNxN, noise_var_factor).
-
-    With ``noise_table`` (FusionFilter only) a third entry: the ``noshear``
-    image's noise variance after round Gaussian filters of the widths
-    ``per_image_detection.NOISE_SIGMAS``, per unit input pixel variance
-    (:func:`filtered_noise_jax`).
-    """
+    """Core single-epoch FusionFilter MetaCal returning (images_5xNxN, noise_var_factor)."""
     n = image.shape[0]
     nhalf = npix // 2 + 1
     lo = (npix - n) // 2
@@ -613,30 +564,6 @@ def _metacal_single_epoch_impl(
     )
     khs_gal = gA * fA_p * (arg2_A <= kcut_img2)
 
-    if mode == "nosym":
-        ims = jnp.fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))
-        return ims[:, lo : lo + n, lo : lo + n].astype(jnp.float64), jnp.float64(1.0)
-
-    if mode == "fixnoise":
-        # Exact ngmix fixnoise: rot90(noise, k=1) -> same metacal operator -> rot90(out, k=3)
-        noise_rot = jnp.rot90(noise, k=1)
-        t_noi = _build_ktable(noise_rot, npad, rdtype)
-        t_noi_pad = _pad_ktable_cyclic6(t_noi)
-        noi_flux = jnp.sum(noise_rot.astype(jnp.float64))
-        kcut_noi = jnp.minimum(
-            _maxk_scan_jax(t_noi, noi_flux, npad, ring_mask, ring_idx).astype(rdtype), psf_maxk_pix
-        )
-        gN = jax.vmap(
-            lambda kx_t, ky_t: _quintic_gather_2d_padded(t_noi_pad, kx_t, ky_t, npad)
-        )(kx_A, ky_A)
-        khs_noi = gN * fA_p * (arg2_A <= (kcut_noi * kcut_noi))
-
-        im_gal = jnp.fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[:, lo : lo + n, lo : lo + n]
-        im_noi = jnp.fft.irfft2(khs_noi, s=(npix, npix), axes=(-2, -1))[:, lo : lo + n, lo : lo + n]
-        im_noi_back = jnp.rot90(im_noi, k=3, axes=(-2, -1))
-        return (im_gal + im_noi_back).astype(jnp.float64), jnp.float64(2.0)
-
-    # --- FusionFilter (mode in {"fusion", "fusion_full"}) ---
     R90 = jnp.array([[0.0, -1.0], [1.0, 0.0]], dtype=jnp.float64)
     # Sky-frame rotated PSF transfer with co-sheared white noise:
     #   PSF argument:   S_t @ R90 (cancels the sky noise's shear anisotropy)
@@ -661,7 +588,7 @@ def _metacal_single_epoch_impl(
     pts_rot_half = (jnp.abs(fN_p) ** 2) * (arg2_N <= dc2)
 
     hfilt_half, noise_var_factor = _fusion_filters_single_epoch(
-        pts_half, pts_rot_half, jmat, npix, full=(mode == "fusion_full"), rdtype=rdtype
+        pts_half, pts_rot_half, jmat, npix, rdtype=rdtype
     )
 
     # Noise k-table & gather
@@ -706,15 +633,13 @@ def filtered_noise_jax(transfer, kxg, kyg, j_inv_t, npix, sigmas=NOISE_SIGMAS):
 
 def make_batched_metacal_fn(
     stamp_size: int,
-    mode: str = "fusion",
-    psf_mode: str = "fitgauss",
     fp32: bool = True,
     step: float = SHEAR_STEP,
     npad: int | None = None,
     npix: int | None = None,
     noise_table: bool = False,
 ):
-    """Build a JIT-compiled batched MetaCal function for a stamp-size bucket.
+    """Build a JIT-compiled batched FusionFilter + fitgauss MetaCal function.
 
     Input shapes:
       images:  (B, E, N, N)
@@ -728,9 +653,8 @@ def make_batched_metacal_fn(
       mcal_weights:  (B, E, N, N)     weight / noise_var_factor
       reconv_sigmas: (B, E)           dilated round Gaussian reconvolution PSF sigmas [arcsec]
       nvf:           (B, E)           per-epoch noise variance factor
-      tables:        (B, E, S)        with ``noise_table`` (FusionFilter): the
-                                      noshear noise after round Gaussian
-                                      filters (:func:`filtered_noise_jax`)
+      psf_ok:        (B, E)           adaptive-moment PSF fit convergence flag
+      tables:        (B, E, S)        with ``noise_table``: noshear filtered noise table
     """
     d_npad, d_npix = default_pad_and_npix(stamp_size)
     npad = d_npad if npad is None else int(npad)
@@ -742,13 +666,7 @@ def make_batched_metacal_fn(
     shear_mats = jnp.asarray(shear_matrices(step), dtype=jnp.float64)
 
     def _one_epoch(img, noi, psf, wt, jmat):
-        if psf_mode == "fitgauss":
-            sig_t, psf_ok = _fitgauss_target_sigma_and_ok(psf, jmat, step=step)
-        elif psf_mode == "azgauss":
-            sig_t = azgauss_target_sigma_jax(psf, jmat, npad=npad, step=step)
-            psf_ok = jnp.bool_(True)
-        else:
-            raise ValueError(f"Unsupported psf_mode={psf_mode!r}")
+        sig_t, psf_ok = _fitgauss_target_sigma_and_ok(psf, jmat, step=step)
 
         out = _metacal_single_epoch_impl(
             image=img,
@@ -758,7 +676,6 @@ def make_batched_metacal_fn(
             sigma_target=sig_t,
             npad=npad,
             npix=npix,
-            mode=mode,
             fp32=fp32,
             step=step,
             ring_mask=ring_mask,

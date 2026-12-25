@@ -7,9 +7,9 @@ builds (:func:`~shapepipe.modules.ngmix_package.ngmix.make_ngmix_observation`:
 masks, weights, noise images, Jacobian origins) and replaces stock ngmix with
 compiled code:
 
-* **Metacalibration** (:func:`metacal_epoch`): the FusionFilter (or fixnoise)
-  metacal operator evaluated on a half-plane k grid with GalSim's Quintic
-  k-interpolation and lanczos15 maxk rule, instead of GalSim objects.
+* **Metacalibration** (:func:`metacal_epoch`): the FusionFilter metacal
+  operator evaluated on a half-plane k grid with GalSim's Quintic
+  k-interpolation and lanczos15 maxk rule.
 * **The reconvolution PSF**: the round Gaussian of the fitgauss scheme is
   known analytically (adaptive moments of the PSF stamp, dilated), so it is
   used as is rather than drawn, noised and refit for every type and epoch.
@@ -191,18 +191,14 @@ def _maxk_scan_half_nb(half, flux, npad, krange_pix):
 def _build_nb(
     t_img, t_noi, t_psf, npad, npix, k1_y, k1_x, ramp, j_inv_t, j_t,
     shear_mats, psf_flux, sigma_target, kcut_img2, kcut_noi2, pk2, dc2,
-    frac, gauss_cut2, floor2, fixnoise, real,
+    frac, gauss_cut2, floor2, real,
 ):
     """The five types' galaxy images, noise and deconvolution factors on the output half-plane.
 
-    Returns the reconvolved galaxies, the noise, the factor ``fN`` of the
-    FusionFilter's added noise, and the power ``|factor|^2`` of the noise in
-    the galaxy image and in the added noise. With ``fixnoise`` the noise is
-    sheared and reconvolved as the galaxy is, and the last three are unused.
-    Without it, the white noise is sheared by the same ``M_A[t]`` as the galaxy
-    so it moves with the galaxy everywhere on a patch or stamp, while ``fN``
-    applies the quarter-turned PSF operator ``M_N[t]`` so the added noise's
-    power spectrum cancels the anisotropy of the sky noise.
+    Returns the reconvolved galaxies, the co-sheared white noise, the factor
+    ``fN`` of the FusionFilter's added noise (using the quarter-turned PSF
+    operator ``M_N[t]``), and the power ``|factor|^2`` of the noise in the
+    galaxy image and in the added noise.
     """
     nhalf = npix // 2 + 1
     inv_dk = npad / (2.0 * math.pi)
@@ -243,17 +239,13 @@ def _build_nb(
                 kyA = a10 * kx + a11 * ky
                 a2 = kxA * kxA + kyA * kyA
                 in_A = a2 <= pk2
-                if fixnoise:
-                    in_N = a2 <= kcut_noi2
-                else:
-                    kxN = n00 * kx + n01 * ky
-                    kyN = n10 * kx + n11 * ky
-                    in_N = in_gmask[iy, ix] and kxN * kxN + kyN * kyN <= kcut_noi2
+                kxN = n00 * kx + n01 * ky
+                kyN = n10 * kx + n11 * ky
+                in_N = in_gmask[iy, ix] and kxN * kxN + kyN * kyN <= kcut_noi2
                 if not (in_A or in_N):
                     continue
                 jx, wx = _stencil_nb(kxA * inv_dk, npad, real)
                 jy, wy = _stencil_nb(kyA * inv_dk, npad, real)
-                fA = 0.0j
                 if in_A:
                     den = _gather_nb(t_psf, jy, wy, jx, wx)
                     fA = target[iy, ix] * den.conjugate() * (1.0 / (den.real * den.real + den.imag * den.imag + floor2))
@@ -262,10 +254,7 @@ def _build_nb(
                     if a2 <= kcut_img2:
                         khs_gal[t, iy, ix] = _gather_nb(t_img, jy, wy, jx, wx) * fA
                 if in_N:
-                    gn = _gather_nb(t_noi, jy, wy, jx, wx)
-                    khs_noi[t, iy, ix] = gn * fA if fixnoise else gn
-    if fixnoise:
-        return khs_gal, khs_noi, fN, pts_h, pts_rot_h
+                    khs_noi[t, iy, ix] = _gather_nb(t_noi, jy, wy, jx, wx)
 
     for t in range(5):
         n00, n01, n10, n11 = M_N[t, 0, 0], M_N[t, 0, 1], M_N[t, 1, 0], M_N[t, 1, 1]
@@ -348,7 +337,7 @@ def _ring_weights_nb(theta, ring, circle):
 
 
 @njit(cache=True)
-def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=False):
+def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4):
     """Exact compiled FusionFilter harmonic deficit solve on arbitrary 2x2 WCS."""
     half = npix // 2
     nhalf = half + 1
@@ -454,9 +443,6 @@ def _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix, ktol=1.0e-4, full=Fal
                 if pt <= 0.0:
                     continue
                 taper = pt / (pt + eps)
-                if full:
-                    hfilt_h[t, iy, ix] = taper
-                    continue
                 km, cc2, ss2, cc6, ss6 = _polar_nb(j_inv_t, k1[iy], k1[ix])
                 kf = km * inv_dk
                 b0 = int(kf)
@@ -646,17 +632,10 @@ def metacal_epoch(
     noise: np.ndarray,
     psf: np.ndarray,
     jmat: np.ndarray,
-    mode: str = "fusion",
     sigma_target: float = None,
     noise_table: bool = False,
 ):
-    """Metacalibrate one epoch.
-
-    Deconvolve by the PSF stamp, shear by +-step on both axes, reconvolve by
-    the round fitgauss Gaussian, and apply the FusionFilter or fixnoise noise
-    correction: the operator of ``metacal.metacal_obs`` (FusionFilter,
-    DeltaImpulse, fitgauss target) and ``ngmix.metacal`` (fixnoise), on a
-    half-plane k grid with GalSim's Quintic k-interpolation.
+    """Metacalibrate one epoch with FusionFilter and a round fitgauss target.
 
     ``sigma_target`` overrides the reconvolution sigma [arcsec] (already
     dilated by ``1 + 2 step``) that adaptive moments of the PSF would give.
@@ -670,10 +649,9 @@ def metacal_epoch(
     noise_var_factor : float
         Factor by which the correction raises the pixel noise variance.
     noise_table : numpy.ndarray
-        Returned with ``noise_table=True`` (FusionFilter only): the variance
-        of the noise of the ``noshear`` image after round Gaussian filters of
-        the widths ``per_image_detection.NOISE_SIGMAS``, per unit input pixel
-        variance (:func:`.per_image_detection.filtered_noise`).
+        Returned with ``noise_table=True``: the variance of the noise of the
+        ``noshear`` image after round Gaussian filters of the widths
+        ``per_image_detection.NOISE_SIGMAS``, per unit input pixel variance.
     """
     dim = image.shape[0]
     npad, npix = default_pad_and_npix(dim)
@@ -697,9 +675,6 @@ def metacal_epoch(
     # Patches serve the search only, so single precision is enough for them.
     real = np.float32 if dim > 64 else np.float64
     pad = np.zeros((npad, npad), dtype=real)
-    fixnoise = mode == "fixnoise"
-    if fixnoise:
-        noise = np.rot90(noise)
     t_psf, psf_maxk = table(psf, psf_flux)
     t_img, img_maxk = table(image, float(image.sum()))
     t_noi, noi_maxk = table(noise, float(noise.sum()))
@@ -713,20 +688,14 @@ def metacal_epoch(
         min(img_maxk, psf_maxk) ** 2, min(noi_maxk, psf_maxk) ** 2, psf_maxk ** 2,
         min((max_ix_d + 1) * dk_pad, psf_maxk) ** 2,
         frac, 2.0 * math.log(1.0e5) / (sigma_target * sigma_target),
-        (DECONV_FLOOR * psf_flux) ** 2, fixnoise, real,
+        (DECONV_FLOOR * psf_flux) ** 2, real,
     )
 
-    def images(khs):
-        return sp_fft.irfft2(khs, s=(npix, npix), axes=(-2, -1))[:, lo : lo + dim, lo : lo + dim]
-
-    if fixnoise:
-        return images(khs_gal) + np.rot90(images(khs_noi), k=3, axes=(-2, -1)), sigma_target, 2.0
-
-    hfilt_h, nvf = _solve_fusion_filters_nb(
-        pts_h, pts_rot_h, jmat, npix, full=(mode == "fusion_full")
-    )
+    hfilt_h, nvf = _solve_fusion_filters_nb(pts_h, pts_rot_h, jmat, npix)
     _add_noise_nb(khs_gal, khs_noi, fN, hfilt_h)
-    ims = images(khs_gal)
+    ims = sp_fft.irfft2(khs_gal, s=(npix, npix), axes=(-2, -1))[
+        :, lo : lo + dim, lo : lo + dim
+    ]
     if noise_table:
         transfer = pts_h[0] + hfilt_h[0] ** 2 * pts_rot_h[0]
         return ims, sigma_target, float(nvf), filtered_noise(
@@ -1269,7 +1238,10 @@ def _sky_grid_nb(ny, nx, row0, col0, dudcol, dudrow, dvdcol, dvdrow):
 
 def _sky_grid(jacobian, shape):
     """Sky offsets ``(v, u)`` [arcsec] of every pixel from the Jacobian origin."""
-    return _sky_grid_nb(*shape, *jacobian.get_cen(), *_jmat(jacobian).ravel())
+    return _sky_grid_nb(
+        *shape, *jacobian.get_cen(),
+        jacobian.dudcol, jacobian.dudrow, jacobian.dvdcol, jacobian.dvdrow,
+    )
 
 
 def fit_psf(psf_obs, prior):
@@ -1320,35 +1292,12 @@ def fit_bands(images, weights, vs, us, areas, psf_T, prior, joint):
     return tag_band_result(res, joint)
 
 
-def metacal_fit(gal_obs_list, prior, metacal_noise, z_obs=None):
+def metacal_fit(gal_obs_list, prior, z_obs=None):
     """Metacalibrate and fit one multi-epoch object.
 
     Every fit, sheared or not, starts from its own image: the PSF-template
     flux, ``T = 0.25``, round and centred, refit once from ``T = 1`` if it
-    fails. The shape is then a function of the image alone, as the metacal
-    response assumes; sheared fits started from the noshear solution
-    overstate the response of galaxies near the S/N cut.
-
-    Parameters
-    ----------
-    gal_obs_list : ngmix.observation.ObsList
-        The module's per-epoch observations, each with ``.psf`` and
-        ``.noise``.
-    prior : ngmix.joint_prior.PriorSimpleSep
-        The object's fit prior.
-    metacal_noise : {"fusion", "fusion_full", "fixnoise"}
-        The metacal noise correction.
-    z_obs : ngmix.observation.Observation, optional
-        The HSC z stamp, metacalibrated as an epoch and fitted as a second
-        band: one shape, size and centre, a flux of its own.
-
-    Returns
-    -------
-    resdict : dict
-        One result dict per metacal type (:func:`fit_bands`).
-    reconv_fits, orig_fits : list of (dict, float)
-        Per-epoch ``(PSF result, weight)`` for the reconvolution kernel and
-        for the original PSF, for the module's epoch averaging; z's last.
+    fails.
     """
     joint = z_obs is not None
     gal_obs_list = list(gal_obs_list) + ([z_obs] if joint else [])
@@ -1370,7 +1319,6 @@ def metacal_fit(gal_obs_list, prior, metacal_noise, z_obs=None):
             np.asarray(obs.noise, dtype=np.float64),
             np.asarray(obs.psf.image, dtype=np.float64),
             jmat,
-            mode=metacal_noise,
         )
         wts[e] = obs.weight / nvf
         vs[e], us[e] = _sky_grid(jac, shape)
@@ -1394,12 +1342,6 @@ def metacal_fit(gal_obs_list, prior, metacal_noise, z_obs=None):
 # Per-image detection
 # --------------------------------------------------------------------------- #
 
-def _jmat(jacobian):
-    return np.array([
-        [jacobian.dudcol, jacobian.dudrow], [jacobian.dvdcol, jacobian.dvdrow],
-    ])
-
-
 def _metacal_epochs(arrays, noise_table):
     """Metacalibrate every epoch of an :func:`.batches.obs_arrays` stamp.
 
@@ -1410,7 +1352,7 @@ def _metacal_epochs(arrays, noise_table):
     out = [
         metacal_epoch(
             *(arrays[k][e].astype(np.float64) for k in ("image", "noise", "psf")),
-            arrays["jac"][e], mode="fusion", noise_table=noise_table,
+            arrays["jac"][e], noise_table=noise_table,
         )
         for e in range(len(arrays["image"]))
     ]

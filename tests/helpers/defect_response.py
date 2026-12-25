@@ -101,15 +101,11 @@ def defect_response(bad, hlr=0.5, psf=0.7, seeds=range(4),
             data[4] = [flag_value * bad.astype(np.int32)]
             stamp = build_stamp(data)
             stamp.offsets = [offset]
-            if seg is not None:
-                stamp.segs = [seg]
-                stamp.neighbours = [seg == 2]
             if known_rms:
                 stamp.bkg_rms = [np.full((51, 51), 1e-4)]
             rng = np.random.RandomState(seed)
             result, _, _ = ngm.do_ngmix_metacal(
-                stamp, ngm.get_prior(0.1857, rng), rng,
-                centroid_source="wcs", **options,
+                stamp, ngm.get_prior(0.1857, rng), rng, **options,
             )
             assert all(result[t]["flags"] == 0 for t in ngm.METACAL_TYPES)
             s2n.append(result["noshear"]["s2n"])

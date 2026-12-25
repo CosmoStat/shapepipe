@@ -54,18 +54,21 @@ def _recover_g1_with_response(seed=42):
 
     rng = np.random.RandomState(seed)
     prior = get_prior(0.1857, rng)
-    gals, psfs, _, weights, flags, jacobs = make_data(
+    gals, psfs, _, weights, flags, jacobs, centers = make_data(
         rng=np.random.RandomState(123),
         shear=(INJECTED_G1, 0.0),
         noise=1e-4,
         n_epochs=2,
         img_size=51,
+        return_centers=True,
     )
     stamp = Postage_stamp(bkg_sub=False)
     stamp.gals, stamp.psfs, stamp.weights, stamp.flags, stamp.jacobs = (
         gals, psfs, weights, flags, jacobs,
     )
-    res, _, _ = do_ngmix_metacal(stamp, prior, rng, centroid_source="hsm")
+    mid = (51 + 1) / 2
+    stamp.offsets = [np.array([c.y - mid, c.x - mid]) for c in centers]
+    res, _, _ = do_ngmix_metacal(stamp, prior, rng)
 
     g1_noshear = res["noshear"]["g"][0]
     R11 = (res["1p"]["g"][0] - res["1m"]["g"][0]) / (2 * METACAL_STEP)
