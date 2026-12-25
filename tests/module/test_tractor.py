@@ -1850,3 +1850,50 @@ def test_partial_band_without_clean_psf_stars_counts_as_absent(
     np.testing.assert_allclose(
         sed_with["Z_PHOT"].to_numpy(), sed_no["Z_PHOT"].to_numpy(), rtol=1e-6
     )
+
+
+def test_local_star_size_in_fit_tile_arrays_ignores_flagged_detections():
+    """Bright flagged detections with small radii do not pull local_star_size
+    down and apply the model-error floor to clean stars."""
+    size, sigma, flux = 512, 2.0, 4e4
+    yy, xx = np.mgrid[:size, :size]
+    grid = np.arange(48.0, size, 96.0)
+    gx, gy = (g.ravel() for g in np.meshgrid(grid, grid))
+    n_clean = len(gx)
+    img = np.zeros((1, size, size), dtype=np.float32)
+    for x0, y0 in zip(gx, gy):
+        r2 = (xx - x0) ** 2 + (yy - y0) ** 2
+        img[0] += flux * np.exp(-0.5 * r2 / sigma**2) / (2 * np.pi * sigma**2)
+
+    # Cluster 25 flagged bright detections with smaller FLUX_RADIUS around star 0,
+    # outside its stamp so they affect only local_star_size.
+    angles = np.linspace(0.0, 2.0 * np.pi, 25, endpoint=False)
+    fx = np.clip(gx[0] + 35.0 * np.cos(angles), 6.0, size - 6.0)
+    fy = np.clip(gy[0] + 35.0 * np.sin(angles), 6.0, size - 6.0)
+
+    x = np.concatenate([gx, fx])
+    y = np.concatenate([gy, fy])
+    rmag = np.full(len(x), 19.0)
+    fr_star = 1.1774 * sigma
+    fr = np.concatenate([np.full(n_clean, fr_star), np.full(len(fx), 0.7 * fr_star)])
+    flags = np.concatenate([np.zeros(n_clean, dtype=np.int32), np.full(len(fx), 16, dtype=np.int32)])
+    psf = _gaussian_psf(41, 1.03 * sigma)[None, None]
+
+    raw, _ = fit_tile_arrays(
+        img,
+        np.ones_like(img),
+        psf,
+        np.zeros(len(x), dtype=np.int32),
+        x,
+        y,
+        rmag,
+        fr,
+        fr_star=fr_star,
+        noise_corr=np.ones(1, dtype=np.float32),
+        targets=np.array([0], dtype=np.int64),
+        backend="cpu",
+        flags=flags,
+    )
+    # Without flags == 0, local_star_size drops to 0.7 * fr_star so star 0 gets
+    # model_err = 0.08 and its total flux drops ~7% below true under the 3%-wide PSF.
+    assert abs(raw["flux"][0, 0] / flux - 1.0) < 0.04

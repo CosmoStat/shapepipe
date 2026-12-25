@@ -217,6 +217,7 @@ def fit_tile_arrays(
     budget: float | None = None,
     sig_floor: float | None = None,
     model_err: float = MODEL_ERR_FRAC,
+    flags: np.ndarray | None = None,
 ) -> tuple[dict[str, np.ndarray], str]:
     """Run multi-band Tractor + GAaP photometry on calibrated tile arrays.
 
@@ -275,8 +276,20 @@ def fit_tile_arrays(
     fr_clean = np.clip(np.nan_to_num(flux_radius, nan=2.0), 0.5, 40.0)
     re0 = np.sqrt(np.maximum(fr_clean**2 - fr_star**2, 0.4**2))
     s_sizes = scenes.stamp_size(rm_clean, fr_clean)
+    clean_flags = (
+        np.ones(n_cat, dtype=bool)
+        if flags is None
+        else (np.asarray(flags) == 0)
+    )
     star_size = local_star_size(
-        fr_clean, x, y, (rm_clean > 18.0) & (rm_clean < 20.5), fr_star
+        fr_clean,
+        x,
+        y,
+        clean_flags
+        & np.isfinite(flux_radius)
+        & (rm_clean > 18.0)
+        & (rm_clean < 20.5),
+        fr_star,
     )
     b_factors = scenes.bin_factor(rm_clean, fr_clean, fr_star=star_size)
     # A star is its PSF, known better than any galaxy's profile: an error that
@@ -906,6 +919,7 @@ class TractorPhotometry:
             sky=self.sky,
             sky_refit_sigma=self.sky_refit_sigma,
             n_workers=self.n_workers,
+            flags=cat["FLAGS"],
         )
         fit_sec = time.perf_counter() - t_fit
 
