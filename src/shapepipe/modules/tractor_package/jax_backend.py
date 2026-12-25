@@ -631,7 +631,7 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor, raw_ivar=None):
     # Errors with the shapes given, and with what their own errors add.
     light, used = _augment_sky(templates, scene.active, sky)
     cov = jnp.linalg.inv(state.gram.astype(jnp.float64))
-    var_fixed = jnp.maximum(cov[:, 0, 0], 1e-30)
+    var_fixed = jnp.where(cov[:, 0, 0] > 0.0, cov[:, 0, 0], jnp.nan)
     moves = state.shift[:, 0]
     var_shape = jnp.einsum(
         "bi,ib->b", moves, jnp.linalg.solve(state.hess, moves.T)
@@ -641,6 +641,9 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor, raw_ivar=None):
     )
 
     # The sky that the same shapes would leave, in its error.
+    # A sky whose variance is not positive cannot be told from an extended
+    # model that absorbed stray light; clamping sky_var to 1e-30 drives
+    # |skysig| >> 5 and asks for the second fit with a free sky.
     sky_flux, sky_gram, _, _ = _solve_fluxes(
         *_augment_sky(templates, scene.active, True), data, ivar
     )

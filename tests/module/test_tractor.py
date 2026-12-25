@@ -1969,3 +1969,38 @@ def test_mask_lone_light_zeroes_img_and_gaap_ignores_zero_ivar_pixels():
         )[0]["gaap"][0, 0]
 
     assert run(spiked) == pytest.approx(run(clean), rel=1e-4)
+
+
+def test_nonpositive_flux_covariance_marks_variance_nan():
+    """_finish marks non-positive flux covariance diagonals NaN (so OK_b becomes
+    False) rather than clamping var_fixed to 1e-30 and reporting S/N ~ 1e23."""
+    import jax.numpy as jnp
+
+    stamp_s = 16
+    fft_n = jax_backend.fft_size(stamp_s)
+    psfs = _gaussian_psf(15, 1.8)[None]
+    psf_k = jax_backend.precompute_psf_k(psfs, fft_n)
+    tables = (
+        *jax_backend.kgrid(fft_n),
+        jnp.asarray(jax_backend.hankel_table()["s_hat"], dtype=jnp.float32),
+    )
+    theta0 = jnp.zeros((1, 6), dtype=jnp.float32)
+    scene = jax_backend.Scene(
+        psf_index=jnp.int32(0),
+        x0=jnp.array([8.0], dtype=jnp.float32),
+        y0=jnp.array([8.0], dtype=jnp.float32),
+        theta0=theta0,
+        point=jnp.array([False]),
+        active=jnp.array([True]),
+        free=jnp.array([True]),
+        data=jnp.zeros((1, stamp_s, stamp_s), dtype=jnp.float32),
+        ivar=jnp.ones((1, stamp_s, stamp_s), dtype=jnp.float32),
+        sig_w=jnp.float32(3.0),
+    )
+    bad_gram = jnp.array([[[1.0, 2.0], [2.0, 1.0]]], dtype=jnp.float32)
+    state = jax_backend._start_state(theta0, 1, stamp_s)._replace(gram=bad_gram)
+    res = jax_backend._finish(
+        state, scene, psf_k, tables, jnp.bool_(False), jnp.float32(3.0)
+    )
+    assert np.isnan(float(res["flux_ivar"][0]))
+    assert np.isnan(float(res["flux_var_tot"][0]))
