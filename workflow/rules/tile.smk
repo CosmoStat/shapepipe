@@ -285,7 +285,7 @@ rule tile_make_cat:
     priority: 80 * MAKE_CAT_THREADS
     threads: MAKE_CAT_THREADS
     resources:
-        mem_mb = lambda wc, attempt: (7500 if APERTURE_PHOTOMETRY else 1000) * attempt,
+        mem_mb = lambda wc, attempt: (4500 if APERTURE_PHOTOMETRY else 1000) * attempt,
     shell:
         sp_shell("tile_make_cat", "config_tile_Mc.ini", batch="1",
                  post="if [ $rc -eq 0 ]; then\n"
