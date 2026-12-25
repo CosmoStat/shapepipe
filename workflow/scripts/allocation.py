@@ -296,7 +296,7 @@ def publish(local, dest, status, with_exp=False):
 def copy_code(local):
     """The code this run uses, on the node, with the commit it is of."""
     code = local / "code"
-    for d in ("workflow", "src", "scripts"):
+    for d in ("workflow", "src"):
         shutil.copytree(REPO / d, code / d, ignore=shutil.ignore_patterns("__pycache__"))
 
     def git(*args):

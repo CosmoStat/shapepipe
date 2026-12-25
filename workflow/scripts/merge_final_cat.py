@@ -22,7 +22,6 @@ same rows in the same order.
 """
 
 import argparse
-import importlib.util
 import sys
 from pathlib import Path
 
@@ -30,10 +29,7 @@ from pathlib import Path
 import build_index
 import merged_hdf5
 import numpy as np
-
-# <repo>/scripts/python/create_final_cat.py, from <repo>/workflow/scripts/this.
-CFC_PATH = (Path(__file__).resolve().parents[2]
-            / "scripts" / "python" / "create_final_cat.py")
+from shapepipe.utilities.final_cat import read_final_cat
 
 
 def spval_group(campaign: str) -> str:
@@ -47,13 +43,11 @@ def spval_group(campaign: str) -> str:
     return f"patches/{campaign}"
 
 
-def load_create_final_cat():
-    """scripts/python/create_final_cat.py, which reads the list of columns and the
-    tiles' catalogues. It is a script of the repository and not in a package."""
-    spec = importlib.util.spec_from_file_location("create_final_cat", CFC_PATH)
-    mod = importlib.util.module_from_spec(spec)
-    spec.loader.exec_module(mod)
-    return mod
+def read_param_file(path: Path) -> list[str]:
+    """Return unique column names in file order, skipping blank and comment lines."""
+    lines = (line.rstrip() for line in path.read_text().splitlines()
+             if not line.startswith("#"))
+    return list(dict.fromkeys(line for line in lines if line))
 
 
 def with_apertures(rows, path, columns):
@@ -90,18 +84,14 @@ def main() -> None:
                    help="the commit of the code (allocation.py)")
     args = p.parse_args()
 
-    cfc = load_create_final_cat()
     # A process substitution, as the rule gives, can be read once.
-    params = {"param_list": cfc.read_param_file(str(args.param_file), verbose=False),
-              "verbose": False}
-    apertures = (cfc.read_param_file(str(args.aperture_param), verbose=False)
-                 if args.aperture_param else [])
+    param_list = read_param_file(args.param_file)
+    apertures = read_param_file(args.aperture_param) if args.aperture_param else []
     tiles = [(t, args.products_dir / "tiles" / t[:2] / t / f"final_cat-{t}.hdf5")
              for t in build_index.campaign_tiles(args.index_db)]
 
     def read_tile(tile, path):
-        extracted, dtype = cfc.read_data(str(path), params)
-        rows = cfc.copy_data(params["param_list"], extracted, dtype)
+        rows = read_final_cat(str(path), param_list)
         if apertures:
             rows = with_apertures(
                 rows, path.with_name(f"aperture_phot-{tile}.parquet"), apertures)
@@ -111,7 +101,7 @@ def main() -> None:
     merged_hdf5.write(args.output, [(group, "n_tiles", tiles, read_tile)],
                       args.snapshot_json)
     print(f"[merge_final_cat] {len(tiles)} tiles, "
-          f"{len(params['param_list'] + apertures)} columns -> {args.output}, {group}")
+          f"{len(param_list + apertures)} columns -> {args.output}, {group}")
 
 
 if __name__ == "__main__":
