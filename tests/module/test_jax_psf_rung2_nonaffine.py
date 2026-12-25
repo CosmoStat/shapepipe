@@ -785,3 +785,41 @@ def test_leftover_sky_is_taken_off_each_star():
     assert np.std(removed - sky) < 0.25
     assert np.abs(np.polyfit(flux, removed - sky, 1)[0]) < 2.5e-6
     assert np.all(out.vignets[~masks] == 0.0)
+
+
+def test_leftover_sky_falls_back_when_few_stars_have_unmasked_outskirts():
+    """An exposure where almost every star has masked outskirts does not crash
+    the wing-slope line fit and still subtracts each unmasked star's sky."""
+    rng = np.random.default_rng(17)
+    n, sigma = 20, 5.0
+    model = _moffat_with_nonaffine()
+    offsets = rng.uniform(-0.45, 0.45, (n, 2))
+    psf = np.asarray(
+        render_lanczos_batch(
+            jnp.asarray(np.broadcast_to(model, (n, *model.shape))),
+            jnp.asarray(offsets), 0.7, 51, 7,
+        )
+    )
+    flux = 10 ** rng.uniform(4.0, 5.0, n)
+    sky = np.full(n, 2.0)
+    vignets = flux[:, None, None] * psf + sky[:, None, None] + rng.normal(0.0, sigma, (n, 51, 51))
+    g = np.arange(51) - 25
+    outskirts = np.hypot(g[None, :], g[:, None]) > 18.0
+    masks = np.ones((n, 51, 51), bool)
+    # Mask the outskirts of 19 of 20 stars so fewer than 2 stars have sky pixels.
+    masks[:19, outskirts] = False
+    vignets[~masks] = 0.0
+    x, y = rng.uniform(200, 1800, n), rng.uniform(200, 4400, n)
+    exp = ExposureData(
+        eid=0, vignets=vignets.astype(np.float32), masks=masks, sky_std=np.full(n, sigma), gain=np.full(n, 1.6),
+        offsets_fp=offsets, pos_ccd=np.column_stack([x, y]), u_fp=np.zeros(n), v_fp=np.zeros(n),
+        fx=x, fy=y, xa=x * ARCMIN, ya=y * ARCMIN, ccd=np.zeros(n, np.int32), reserve=np.zeros(n, bool),
+        acc=np.ones(n, bool), snr=flux / 60.0, mag=30.0 - 2.5 * np.log10(flux), ra=x, dec=y,
+    )
+    out = without_leftover_sky(exp, Rung2NonAffineConfig(), np.ones(n, bool))
+    assert np.all(np.isfinite(out.vignets))
+    assert np.all(out.vignets[~masks] == 0.0)
+    # Masked-outskirts stars keep their core unchanged (sky=0, wing=0); the lone
+    # unmasked star has its 2 ADU sky removed.
+    np.testing.assert_array_equal(out.vignets[:19, 25, 25], exp.vignets[:19, 25, 25])
+    assert abs((exp.vignets[19, 25, 25] - out.vignets[19, 25, 25]) - 2.0) < 0.6

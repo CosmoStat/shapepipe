@@ -544,11 +544,15 @@ def without_leftover_sky(exp: ExposureData, cfg: Rung2NonAffineConfig, tr_base: 
         k = outskirts & (np.abs(rest - sky) < 3.0 * exp.sky_std[:, None, None])
         sky = np.sum(rest * k, axis=(1, 2), keepdims=True) / np.maximum(np.sum(k, axis=(1, 2), keepdims=True), 1)
     level, flux = sky[:, 0, 0], np.asarray(flux)[:N]
-    use = tr_base
+    pool = tr_base & (np.sum(k, axis=(1, 2)) > 0)
+    wing, use = 0.0, pool
     for _ in range(6):
+        if int(np.sum(use)) < 2:
+            wing = 0.0
+            break
         wing, const = np.polyfit(flux[use], level[use], 1)
         off = np.abs(level - wing * flux - const)
-        use = tr_base & (off < 4.0 * np.median(off[use]))
+        use = pool & (off < 4.0 * np.median(off[use]))
     sky = sky - wing * flux[:, None, None]
     return replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
 
