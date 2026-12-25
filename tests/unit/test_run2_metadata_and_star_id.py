@@ -244,6 +244,7 @@ def test_exposure_seeing_invariants_across_top_bottom_and_ear_ccds(tmp_path, see
         'HSM_FLAG_STAR': np.zeros(len(t_s), dtype=np.int16),
         'HSM_FLAG_PSF': np.zeros(len(t_s), dtype=np.int16),
         'CCD_NB': np.zeros(len(t_s), dtype=np.int32),
+        'GAIA_BINARY': np.zeros(len(t_s), dtype=np.int16),
     })
     assert scaled['FWHM_STAR_MEDIAN'] == pytest.approx(row['FWHM_STAR_MEDIAN'] * math.sqrt(alpha), rel=1e-5)
     assert scaled['FWHM_STAR_IQR'] == pytest.approx(row['FWHM_STAR_IQR'] * math.sqrt(alpha), rel=1e-5)
@@ -548,3 +549,57 @@ def test_star_object_id_cross_exposure_overlap_dateline_and_unmatched(tmp_path, 
         phys_ra, phys_dec, np.array([]), np.array([]), np.array([], dtype=np.int64),
     )
     assert empty_ref_ids.to_pylist() == [None, None, None]
+
+
+def test_summarize_exposure_stars_filters_gaia_binary_zero_and_resolves_moved_tar(tmp_path):
+    """summarize_exposure_stars restricts PSF statistics to GAIA_BINARY == 0,
+    and _star_rows / _exposure_metadata_row read <exp>.tar under products_dir,
+    also after a block's products left its node's disk."""
+    dt = np.dtype([
+        ('HSM_T_STAR', 'f8'), ('HSM_T_PSF', 'f8'),
+        ('HSM_G1_STAR', 'f8'), ('HSM_G2_STAR', 'f8'),
+        ('HSM_G1_PSF', 'f8'), ('HSM_G2_PSF', 'f8'),
+        ('HSM_FLAG_STAR', 'i2'), ('HSM_FLAG_PSF', 'i2'),
+        ('CCD_NB', 'i4'), ('GAIA_BINARY', 'i2'),
+    ])
+    rows = np.zeros(12, dtype=dt)
+    rows['HSM_T_STAR'][:2] = 0.20
+    rows['HSM_T_PSF'][:2] = 0.20
+    rows['GAIA_BINARY'][:2] = 0
+    # 10 binaries / non-single stars with huge T_STAR biasing DT_FRAC if unfiltered
+    rows['HSM_T_STAR'][2:] = 0.60
+    rows['HSM_T_PSF'][2:] = 0.20
+    rows['GAIA_BINARY'][2:] = [1, 1, 2, 2, 2, 2, 2, 2, 2, 2]
+    summary = builder.summarize_exposure_stars(rows)
+    assert summary['N_STARS_CLEAN'] == 2
+    assert summary['DT_FRAC'] == pytest.approx(0.0, abs=1e-12)
+
+    # A block's products, packed on its node and copied away
+    exp = '2605805'
+    exp_dir = tmp_path / 'scratch' / exp
+    val_dir = exp_dir / 'output' / persist_exp.RUN_NAME / 'psfex_interp_runner' / 'output'
+    _write_validation_fits(
+        val_dir / f'validation_psf-{exp}-0.fits',
+        {
+            'HSM_T_STAR': np.array([0.20, 0.20]),
+            'HSM_T_PSF': np.array([0.20, 0.20]),
+            'HSM_G1_STAR': np.zeros(2), 'HSM_G2_STAR': np.zeros(2),
+            'HSM_G1_PSF': np.zeros(2), 'HSM_G2_PSF': np.zeros(2),
+            'HSM_FLAG_STAR': np.zeros(2, dtype=np.int16),
+            'HSM_FLAG_PSF': np.zeros(2, dtype=np.int16),
+        },
+    )
+    local_prod = tmp_path / 'slurm_tmpdir' / 'products'
+    dest_psf = local_prod / 'exp' / exp[:2] / exp / 'psf'
+    dest_man = local_prod / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
+    _run_persist(exp_dir, exp, dest_psf, dest_man)
+
+    import shutil
+    pub_prod = tmp_path / 'published' / 'products'
+    shutil.copytree(local_prod, pub_prod)
+    shutil.rmtree(local_prod)
+
+    tab = builder._star_rows(pub_prod, exp)
+    assert len(tab) == 2
+    meta_row = builder._exposure_metadata_row(pub_prod, exp)
+    assert meta_row['N_STARS_CLEAN'] == 2

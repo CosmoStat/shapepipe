@@ -116,6 +116,11 @@ def ccd_number(member_name: str) -> int:
     return int(ccd)
 
 
+def exposure_tar(products_dir: Path, exp: str) -> Path:
+    """The archive that persist_exp.py wrote for an exposure."""
+    return products_dir / "exp" / exp[:2] / exp / "psf" / f"{exp}.tar"
+
+
 def archives(products_dir: Path, index_db: Path, pattern: str) -> list:
     """``(exposure, tar)`` of the run's exposures with a member named ``pattern``."""
     out = []
@@ -123,7 +128,7 @@ def archives(products_dir: Path, index_db: Path, pattern: str) -> list:
         manifest = json.loads((products_dir / "exp" / exp[:2] / exp / "manifests"
                                / "exp_persist.json").read_text())
         if any(fnmatch(f["name"], pattern) for f in manifest["files"]):
-            out.append((exp, Path(manifest["tar"])))
+            out.append((exp, exposure_tar(products_dir, exp)))
     return out
 
 

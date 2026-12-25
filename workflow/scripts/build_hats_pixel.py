@@ -242,7 +242,7 @@ def _array_table(data):
 def _star_rows(products, exp):
     manifest = products / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
     record = json.loads(manifest.read_text())
-    data = merge_star_cat.read_exposure(exp, Path(record['tar']))
+    data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
     table = _array_table(data)
     # read_exposure supplies EXP_ID as fixed-width bytes; publish it as UTF-8
     # text so leading zeros survive and readers get strings.
@@ -345,6 +345,7 @@ def summarize_exposure_stars(data, n_ccds_valid=None):
         & np.isfinite(t_psf) & (t_psf > 0)
         & np.isfinite(g1_star) & np.isfinite(g2_star)
         & np.isfinite(g1_psf) & np.isfinite(g2_psf)
+        & (np.asarray(data['GAIA_BINARY']) == 0)  # single stars, held out of the fit
     )
     n_clean = int(ok.sum())
     if n_ccds_valid is None:
@@ -392,7 +393,7 @@ def _exposure_metadata_row(products, exp):
     record = json.loads(manifest.read_text())
     files = record.get('files', [])
     n_ccds = sum(1 for f in files if fnmatch(f['name'], merge_star_cat.MEMBER_PATTERN))
-    data = merge_star_cat.read_exposure(exp, Path(record['tar']))
+    data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
     stars = summarize_exposure_stars(data, n_ccds_valid=n_ccds if files else None)
     header = record.get('exposure_header') or {}
     row = {field.name: None for field in EXPOSURE_METADATA_SCHEMA}

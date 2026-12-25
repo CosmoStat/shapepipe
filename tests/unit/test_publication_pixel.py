@@ -259,7 +259,7 @@ def test_star_exp_id_utf8_preserves_leading_zero(tmp_path, monkeypatch, dtype):
     exp = '012345'
     manifest = tmp_path / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
     manifest.parent.mkdir(parents=True)
-    manifest.write_text(json.dumps({'tar': 'unused'}))
+    manifest.write_text('{}')
     data = np.array([(exp, 2, 0), (exp, 2, 1)],
                     dtype=[('EXP_ID', dtype), ('CCD_NB', 'i4'),
                            ('SOURCE_ORDINAL', 'i8')])
@@ -298,7 +298,7 @@ def test_stars_read_persisted_tar(tmp_path):
             info = tarfile.TarInfo(f'validation_psf-123456-{ccd}.fits')
             info.size = len(raw)
             tar.addfile(info, io.BytesIO(raw))
-    (base / 'manifests/exp_persist.json').write_text(json.dumps({'tar': str(tar_path)}))
+    (base / 'manifests/exp_persist.json').write_text('{}')
     rows = builder._star_rows(products, '123456')
     assert rows['EXP_ID'].to_pylist() == ['123456'] * 4
     assert rows['CCD_NB'].to_pylist() == [2, 2, 5, 5]

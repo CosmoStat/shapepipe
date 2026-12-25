@@ -202,7 +202,7 @@ def main() -> None:
     os.replace(part, tar_path)
     body = {
         "stage": "exp_persist", "level": "exp", "unit": args.exp,
-        "status": "complete", "tar": str(tar_path),
+        "status": "complete",
         "products": [product for product, _ in PRODUCTS],
         "files": files,
         "exposure_header": _read_header_metadata(args.exp_dir, args.exp),

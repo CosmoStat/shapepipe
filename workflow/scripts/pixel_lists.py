@@ -13,6 +13,9 @@ from tile_universe import read_tiles, validate_tiles
 
 # @sc [decision:survey_publication.pixel_completeness]
 TILE_CAP_DEG = 0.4
+# MegaCam exposures span ~1 deg (plus outer ear CCDs ~0.62 deg from centre)
+# beyond a perimeter tile's ~0.37 deg corner.
+EXPOSURE_TILE_CAP_DEG = 1.1
 
 
 def tile_centre(tile):
@@ -60,15 +63,18 @@ def tile_exposure_index(tiles, db):
 
 
 def exposure_pairs(tile_pixel_pairs, db):
-    """Union each listed tile's exposures into its pixels.
+    """Map every tile's exposures to every order-5 pixel within
+    ``EXPOSURE_TILE_CAP_DEG`` of the tile's centre.
 
     @sc [decision:survey_publication.pixel_completeness,label:invariant] exposure-list-covers-stars
-    Every star row must land in a pixel listing its exposure: a star belongs
-    to a tile using that exposure, and that tile's cap covers the row.
+    Every star row must land in a pixel listing its exposure, including outer
+    CCDs of 1-degree MegaCam exposures extending past survey perimeter tiles.
     """
-    pairs = list(tile_pixel_pairs)
-    edges = tile_exposure_index((tile for _, tile in pairs), db)
-    return {(pixel, exp) for pixel, tile in pairs for exp in edges[tile]}
+    tiles = sorted({tile for _, tile in tile_pixel_pairs})
+    edges = tile_exposure_index(tiles, db)
+    return {(int(pixel), exp) for tile in tiles
+            for pixel in cap_pixels(*tile_centre(tile), EXPOSURE_TILE_CAP_DEG)
+            for exp in edges[tile]}
 
 
 def write_pairs(path, column, pairs):

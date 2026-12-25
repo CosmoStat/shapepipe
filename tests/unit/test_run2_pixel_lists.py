@@ -71,3 +71,19 @@ def test_cli_missing_tile_writes_neither_list(tmp_path, monkeypatch):
     with pytest.raises(ValueError, match='002.200'):
         p.main()
     assert not tp.exists() and not ep.exists()
+
+
+def test_exposure_pairs_covers_perimeter_exposure_beyond_tile_cap(tmp_path):
+    """A 1-degree MegaCam exposure on a perimeter tile reaches ~0.9 deg from the
+    tile centre and must list adjacent order-5 pixels outside the 0.4 deg tile cap."""
+    tile = '452.246'
+    ra0, dec0 = p.tile_centre(tile)
+    db = tmp_path / 'index.sqlite'
+    make_index(db, [(tile, '2284960')])
+    tp = list(p.tile_pairs([tile]))
+    ep = p.exposure_pairs(tp, db)
+    # Star 0.85 deg east of the tile centre (inside MegaCam 1 deg footprint, outside 0.4 deg tile cap)
+    ra_star = (ra0 + 0.85 / np.cos(np.deg2rad(dec0))) % 360.0
+    pix_star = int(hp.ang2pix(32, ra_star, dec0, nest=True, lonlat=True))
+    assert (pix_star, tile) not in set(tp)
+    assert (pix_star, '2284960') in ep
