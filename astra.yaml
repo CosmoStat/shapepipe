@@ -307,9 +307,7 @@ universes:
       only in the N_EPOCH definition of the 237 smk-g17 tiles (rewritten afterwards to the
       PSF-validated count), the tile pairing guard (no tile lost) and older coverage-map fragments
       (rebuilt). The baseline differs from develop (universes.committed) in the decisions listed there.
-      Run 1 predates the per-detection defect columns (shape_measurement.defect_flagging,
-      #973), and it
-      selected PSF stars with an FWHM box on the highest size peak where develop uses adaptive-moment
+      Run 1 selected PSF stars with an FWHM box on the highest size peak where develop uses adaptive-moment
       sizes and Gaia's binaries (star_selection_psf.star_selection_box). Develop fits the PSF to
       pixels without PSFEx, and detects on the tile filtered with its PSF. It
       also renders PSFs through a native-pixel resampler that is the identity at run 1's
@@ -392,7 +390,6 @@ universes:
       masking.pixel_mask_source: weightmask
       masking.psf_star_mask_veto: manual_mask_veto
       preparation.categorical_registration: native_grid_nearest
-      shape_measurement.defect_flagging: footprint_or_and_interp_epochs
       shape_measurement.fit_initialisation: psf_stamp_flux_t025_ntry5_2
       shape_measurement.footprint_defect_veto: d0
       shape_measurement.galaxy_pixel_weights: exposure_weight

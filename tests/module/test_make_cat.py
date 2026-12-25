@@ -7,7 +7,7 @@ to lock in the column grammar ``ESTIMATOR_COMPONENT[_ERR]_OBJECT[_SHEAR]``
 the PSF families keep an explicit object token —
 ``NGMIX_<COMPONENT>[_ERR]_<OBJECT>_<SHEAR>`` for ``PSF_ORIG``/``PSF_RECONV`` —
 plus the four OBJECT/SHEAR-less metadata columns (``NGMIX[m]_MCAL_FLAGS``,
-``NGMIX_N_EPOCH``, ``NGMIX_MCAL_TYPES_FAIL``, ``NGMIX_NEIGHBOUR_FLAG``). The
+``NGMIX_N_EPOCH``, ``NGMIX_MCAL_TYPES_FAIL``). The
 original image PSF
 (``PSF_ORIG``) and the metacal reconvolution kernel (``PSF_RECONV``) are
 independent fits of *different* PSFs, no longer the single aliased value of
@@ -29,7 +29,7 @@ from sqlitedict import SqliteDict
 from shapepipe.modules.make_cat_package import make_cat
 from shapepipe.modules.make_cat_package.make_cat import SaveCatalogue
 from shapepipe.modules.make_cat_runner import make_cat_runner
-from shapepipe.modules.ngmix_package.ngmix import PER_IMAGE_COLUMNS, Ngmix
+from shapepipe.modules.ngmix_package.ngmix import PER_IMAGE_COLUMNS, Ngmix, hsc_columns
 from shapepipe.pipeline.config import CustomParser
 from shapepipe.utilities import cfis
 
@@ -59,9 +59,7 @@ NGMIX_KEYS = [
     "n_epoch_model",
     "n_epoch_failed",
     "mcal_types_fail",
-    "neighbour_flag",
     "n_epoch_interp", "min_dist_interp", "min_dist_noisefill",
-    "imaflags_iso", "n_epoch_interp_iso",
     "nfev_fit",
     "g1", "g1_err", "g2", "g2_err",
     "T", "T_err",
@@ -91,8 +89,6 @@ def _ngmix_row(obj_id):
         "n_epoch_model": 3,
         "n_epoch_failed": 1,
         "mcal_types_fail": 0,
-        "neighbour_flag": 1,
-        "imaflags_iso": 1028, "n_epoch_interp_iso": 1,
         "n_epoch_interp": 2, "min_dist_interp": 7.5,
         "min_dist_noisefill": 14.25,
         "nfev_fit": 7,
@@ -127,7 +123,6 @@ def _write_ngmix_cat(path, obj_ids, extra_cols=None):
                 name=key,
                 format="K" if key in ("id", "n_epoch_model", "n_epoch_failed",
                                        "mcal_types_fail",
-                                       "imaflags_iso", "n_epoch_interp_iso",
                                        "n_epoch_interp", "nfev_fit", "flags",
                                        "mcal_flags") else "D",
                 array=np.array([row[key] for row in rows]),
@@ -193,7 +188,7 @@ def test_save_ngmix_data_uses_new_grammar_and_no_old_names(tmp_path):
     # Object-level metadata columns carry no OBJECT/SHEAR token.
     for col in (
         "NGMIX_MCAL_FLAGS", "NGMIX_N_EPOCH", "NGMIX_MCAL_TYPES_FAIL",
-        "NGMIX_NEIGHBOUR_FLAG", "NGMIX_N_EPOCH_FAILED", "NGMIX_N_EPOCH_INTERP",
+        "NGMIX_N_EPOCH_FAILED", "NGMIX_N_EPOCH_INTERP",
         "NGMIX_MIN_DIST_INTERP", "NGMIX_MIN_DIST_NOISEFILL",
     ):
         assert col in out, f"missing {col}"
@@ -296,8 +291,6 @@ def test_save_ngmix_data_fills_sentinels_for_absent_objects(tmp_path):
     for col, key, never_fit in (
         ("NGMIX_N_EPOCH_FAILED", "n_epoch_failed", 0.0),
         ("NGMIX_N_EPOCH_INTERP", "n_epoch_interp", 0.0),
-        ("NGMIX_IMAFLAGS_ISO", "imaflags_iso", 0),
-        ("NGMIX_N_EPOCH_INTERP_ISO", "n_epoch_interp_iso", 0),
         ("NGMIX_MIN_DIST_INTERP", "min_dist_interp", -1.0),
         ("NGMIX_MIN_DIST_NOISEFILL", "min_dist_noisefill", -1.0),
     ):
@@ -344,10 +337,7 @@ def _metacal_result(obj_id):
         "obj_id": obj_id,
         "n_epoch_model": row["n_epoch_model"],
         "n_epoch_failed": row["n_epoch_failed"],
-        "neighbour_flag": row["neighbour_flag"],
         "n_epoch_interp": row["n_epoch_interp"],
-        "imaflags_iso": row["imaflags_iso"],
-        "n_epoch_interp_iso": row["n_epoch_interp_iso"],
         "min_dist_interp": row["min_dist_interp"],
         "min_dist_noisefill": row["min_dist_noisefill"],
         "ra_stamp": np.nan,
@@ -360,7 +350,7 @@ def _metacal_result(obj_id):
     return res
 
 
-def _serialise_then_merge(tmp_path, results, cat_ids):
+def _serialise_then_merge(tmp_path, results, cat_ids, hsc_paths=None):
     """Write ``results`` with ngmix's own write path, read via make_cat.
 
     ``compile_results`` + ``save_results`` produce the ngmix catalogue;
@@ -368,6 +358,7 @@ def _serialise_then_merge(tmp_path, results, cat_ids):
     """
     ngmix_inst = object.__new__(Ngmix)
     ngmix_inst._zero_point = 30.0
+    ngmix_inst._hsc_paths = hsc_paths or {}
     ngmix_inst._output_dir = str(tmp_path)
     ngmix_inst._file_number_string = "-0"
     ngmix_inst.save_results(ngmix_inst.compile_results(results))
@@ -398,6 +389,21 @@ def test_save_ngmix_data_matches_module_serialised_catalogue(tmp_path):
     assert not np.allclose(
         out["NGMIX_G1_PSF_ORIG_NOSHEAR"], out["NGMIX_G1_PSF_RECONV_NOSHEAR"]
     )
+
+
+def test_subaru_psf_is_blank_where_the_fit_did_not_take_the_band(tmp_path):
+    """Two galaxies on one stamp share its z PSF; one of them is fitted without z."""
+    results = [_metacal_result(oid) for oid in (5, 7)]
+    for res, joint in zip(results, (1, 0)):
+        res.update({c: 0.1 for c in hsc_columns("z") if "psf" in c})
+        for name in SHEAR_EXTS_LOWER:
+            res[name]["hsc_z"] = joint
+            if joint:
+                res[name].update(s2n_z=8.0, flux_z=3.0, flux_err_z=0.4)
+    out = _serialise_then_merge(tmp_path, results, [5, 7], hsc_paths={"z": ""})
+    npt.assert_array_equal(out["NGMIX_HSC_Z_NOSHEAR"], [1, 0])
+    for col in hsc_columns("z")[4:]:
+        npt.assert_allclose(out[f"NGMIX_{col.upper()}"], [0.1, np.nan])
 
 
 # --- _save_psf_data: EXP_ID_n / CCD_n alignment with HSM_*_PSF_n (#890) ---
@@ -1303,7 +1309,7 @@ def test_make_cat_persists_nfev_fit_and_final_cat_params_keep_it(tmp_path):
                 name=key,
                 format="K" if key in (
                     "id", "n_epoch_model", "n_epoch_failed",
-                    "mcal_types_fail", "imaflags_iso", "n_epoch_interp_iso",
+                    "mcal_types_fail",
                     "n_epoch_interp", "nfev_fit", "flags", "mcal_flags",
                 ) else "D",
                 array=np.array([

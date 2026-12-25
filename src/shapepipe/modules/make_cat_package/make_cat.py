@@ -597,13 +597,7 @@ class SaveCatalogue:
         (``NGMIX[m]_MCAL_FLAGS``, ``NGMIX_N_EPOCH``,
         ``NGMIX_N_EPOCH_FAILED`` — epochs dropped because building their
         observation raised, see ``ngmix.do_ngmix_metacal`` —
-        ``NGMIX_MCAL_TYPES_FAIL``, ``NGMIX_NEIGHBOUR_FLAG`` — a blend
-        flag set when the coadd segmentation stamp contains a non-central
-        footprint — the adaptive defect diagnostics
-        ``NGMIX_IMAFLAGS_ISO`` and ``NGMIX_N_EPOCH_INTERP_ISO`` (defined by
-        ``Postage_stamp.record_footprint_defects``; unknown footprints -1,
-        never-fit rows 0; complete kept footprints have zero hits under D0),
-        and the stamp diagnostics ``NGMIX_N_EPOCH_INTERP``,
+        ``NGMIX_MCAL_TYPES_FAIL``, and the stamp diagnostics ``NGMIX_N_EPOCH_INTERP``,
         ``NGMIX_MIN_DIST_INTERP``, ``NGMIX_MIN_DIST_NOISEFILL``, described
         by ``Postage_stamp.record_defects``; -1 is their absent distance,
         and a never-fit row carries 0 counts and -1 distances).
@@ -661,15 +655,11 @@ class SaveCatalogue:
             self._w_log.warning(warning)
 
         ngmix_mcal_types_fail = first["mcal_types_fail"]
-        # Per-object blend flag: galaxy-only (non-moments), like N_EPOCH.
-        ngmix_neighbour_flag = first["neighbour_flag"]
         # Failed-epoch count (ngmix.do_ngmix_metacal) and defect diagnostics
         # (ngmix Postage_stamp.record_defects).
         defect_columns = {
             "NGMIX_N_EPOCH_FAILED": "n_epoch_failed",
             "NGMIX_N_EPOCH_INTERP": "n_epoch_interp",
-            "NGMIX_IMAFLAGS_ISO": "imaflags_iso",
-            "NGMIX_N_EPOCH_INTERP_ISO": "n_epoch_interp_iso",
             "NGMIX_MIN_DIST_INTERP": "min_dist_interp",
             "NGMIX_MIN_DIST_NOISEFILL": "min_dist_noisefill",
         }
@@ -697,11 +687,8 @@ class SaveCatalogue:
                 "NGMIX_MCAL_TYPES_FAIL",
                 np.full(n_obj, get_mcal_types_fail(never_fit), dtype=float),
             )
-            self._add2dict("NGMIX_NEIGHBOUR_FLAG", np.zeros(n_obj))
             self._add2dict("NGMIX_N_EPOCH_FAILED", np.zeros(n_obj))
             self._add2dict("NGMIX_N_EPOCH_INTERP", np.zeros(n_obj))
-            self._add2dict("NGMIX_IMAFLAGS_ISO", np.zeros(n_obj, dtype=np.int64))
-            self._add2dict("NGMIX_N_EPOCH_INTERP_ISO", np.zeros(n_obj, dtype=np.int64))
             self._add2dict("NGMIX_MIN_DIST_INTERP", np.full(n_obj, -1.0))
             self._add2dict("NGMIX_MIN_DIST_NOISEFILL", np.full(n_obj, -1.0))
 
@@ -838,9 +825,6 @@ class SaveCatalogue:
                 self._output_dict[f"NGMIX{m}_MCAL_TYPES_FAIL"][found] = (
                     ngmix_mcal_types_fail[src_idx]
                 )
-                self._output_dict["NGMIX_NEIGHBOUR_FLAG"][found] = (
-                    ngmix_neighbour_flag[src_idx]
-                )
                 for out, values in ngmix_defects.items():
                     self._output_dict[out][found] = values[src_idx]
 
@@ -855,8 +839,8 @@ class SaveCatalogue:
         # Columns of a fit joint with Subaru's coadds (ngmix HSC_Z_DIR and
         # HSC_G_DIR): NGMIX_SNR_R, and for each band NGMIX_HSC_<B>,
         # NGMIX_SNR_<B> and NGMIX_FLUX[_ERR]_<B> per metacal type, and the
-        # object's PSF in it from the noshear table. Rows ngmix never fit get
-        # HSC_<B> 0 and NaN elsewhere.
+        # object's PSF in it from the noshear table. Rows whose fit did not
+        # take the band have HSC_<B> 0 and NaN elsewhere.
         bands = [band for band in HSC_BANDS if f"hsc_{band}" in first]
         for key in self._key_ends if bands else ():
             data = tables[key]

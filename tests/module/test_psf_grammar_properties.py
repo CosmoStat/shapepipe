@@ -6,8 +6,7 @@ hypothesis to pin three invariants of the renamed grammar
 galaxy is the implicit default object and carries NO ``OBJECT`` token
 (``NGMIX_G1_NOSHEAR``, never ``NGMIX_G1_GAL_NOSHEAR``), plus the
 OBJECT/SHEAR-less metadata columns (``NGMIX[m]_MCAL_FLAGS``, ``NGMIX_N_EPOCH``,
-``NGMIX_MCAL_TYPES_FAIL``, ``NGMIX_NEIGHBOUR_FLAG`` and the defect
-diagnostics), where the ORIGINAL image
+``NGMIX_MCAL_TYPES_FAIL`` and the defect diagnostics), where the ORIGINAL image
 PSF (``PSF_ORIG``) and the
 metacal RECONVOLUTION kernel (``PSF_RECONV``) are independent fits of
 *different* PSFs:
@@ -65,15 +64,11 @@ SHEAR_EXTS = ["1M", "1P", "2M", "2P", "NOSHEAR"]
 # "D"; everything else mirrors test_make_cat._ngmix_row.
 INT_KEYS = {
     "id", "n_epoch_model", "n_epoch_failed", "mcal_types_fail",
-    "neighbour_flag",
     "n_epoch_interp", "nfev_fit", "flags", "mcal_flags",
-    "imaflags_iso", "n_epoch_interp_iso",
 }
 NGMIX_KEYS = [
     "id", "n_epoch_model", "n_epoch_failed", "mcal_types_fail",
-    "neighbour_flag",
     "n_epoch_interp", "min_dist_interp", "min_dist_noisefill", "nfev_fit",
-    "imaflags_iso", "n_epoch_interp_iso",
     "g1", "g1_err", "g2", "g2_err",
     "T", "T_err",
     "flux", "flux_err", "s2n", "mag", "mag_err",
@@ -114,8 +109,7 @@ def _base_row(obj_id):
     """One object's per-key values; PSF keys overwritten by the caller."""
     return {
         "id": obj_id,
-        "n_epoch_model": 3, "n_epoch_failed": 1, "mcal_types_fail": 0, "neighbour_flag": 1,
-        "imaflags_iso": 1028, "n_epoch_interp_iso": 1,
+        "n_epoch_model": 3, "n_epoch_failed": 1, "mcal_types_fail": 0,
         "n_epoch_interp": 2, "min_dist_interp": 7.5,
         "min_dist_noisefill": 14.25, "nfev_fit": 7,
         "g1": 0.10, "g1_err": 0.011, "g2": -0.20, "g2_err": 0.022,
@@ -187,9 +181,8 @@ _OBJECT = "PSF_ORIG|PSF_RECONV"
 _SHEAR = "NOSHEAR|1P|1M|2P|2M"
 GRAMMAR_RE = re.compile(
     rf"^NGMIXm?_(?:{_COMPONENT})(?:_ERR)?(?:_(?:{_OBJECT}))?_(?:{_SHEAR})$"
-    rf"|^NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH|NEIGHBOUR_FLAG"
-    rf"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL"
-    rf"|IMAFLAGS_ISO|N_EPOCH_INTERP_ISO)$"
+    rf"|^NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH"
+    rf"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL)$"
 )
 
 # The shipped final-catalogue param files, two levels up from tests/module/.
@@ -428,9 +421,8 @@ FROZEN_GRAMMAR_RE = re.compile(
     # ngmix: galaxy (no object token) or explicit PSF_ORIG/PSF_RECONV.
     r"NGMIXm?_(?:G1|G2|T|SNR|FLUX|MAG|FLAGS)(?:_ERR)?"
     r"(?:_(?:PSF_ORIG|PSF_RECONV))?_(?:NOSHEAR|1P|1M|2P|2M)"
-    r"|NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH|NEIGHBOUR_FLAG"
-    r"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL"
-    r"|IMAFLAGS_ISO|N_EPOCH_INTERP_ISO)"
+    r"|NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH"
+    r"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL)"
     # HSM: g-type, explicit PSF/PSF_GAL/PSF_GAL_ZEROFLUX/STAR object,
     # singular FLAG; the multi-epoch sink in make_cat._save_psf_data appends a bare epoch index.
     r"|HSM_(?:G1|G2|T|M4_1|M4_2|RHO4)_(?:PSF_GAL_ZEROFLUX|PSF_GAL|PSF|STAR)(?:_\d+)?"
@@ -447,7 +439,6 @@ _GRAMMAR_VALID_EXAMPLES = [
     "NGMIX_FLAGS_2P",
     "NGMIXm_G1_PSF_RECONV_NOSHEAR",
     "NGMIX_MCAL_FLAGS",
-    "NGMIX_NEIGHBOUR_FLAG",  # per-object blend flag (shapepipe#776)
     "HSM_G1_PSF",
     "HSM_T_STAR",
     "HSM_FLAG_PSF",
