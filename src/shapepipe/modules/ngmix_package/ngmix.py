@@ -527,7 +527,6 @@ class HscBand:
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
         )
         world = self._coadd.wcs.all_pix2world(b.pixel_pos, 0)
-        rejected = b.mask & self._coadd.bad_bitmask(("REJECTED",)) != 0
         detected = b.mask & self._coadd.bad_bitmask(("DETECTED",)) != 0
         for k in range(len(b.valid)):
             weight = b.weight[k]
@@ -551,7 +550,7 @@ class HscBand:
                 offset=b.offsets[k],
                 psf_offset=b.offsets[k],
                 unit_noise=None if noise is None else noise(*b.int_pos[k]),
-                psf_wrong=rejected[k],
+                psf_wrong=b.psf_wrong[k],
             )
 
 
