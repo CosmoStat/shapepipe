@@ -167,6 +167,7 @@ def test_three_lines_are_a_whole_run():
     ({"tractor": {"bands": None}}, False, False, False),
     ({"frostz": {"bundle": ""}}, False, False, True),
     ({"aperture_photometry": False, "hsc_z_fit": False}, True, False, False),
+    ({"ngmix_backend": "jax"}, True, True, True),
     ({"input_type": "image_sims", "tractor": {"bands": "u,r"}}, False, False, False),
     ({"input_type": "image_sims", "tractor": {"bands": "u,r"}, "hsc_z_dir": "/z",
       "frostz": {"bundle": "/b.npz"}}, True, True, True),
