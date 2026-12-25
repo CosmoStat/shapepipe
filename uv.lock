@@ -4355,7 +4355,7 @@ requires-dist = [
     { name = "tqdm", specifier = ">=4.68.1" },
     { name = "twine", marker = "extra == 'release'" },
     { name = "vos", specifier = ">=3.6" },
-    { name = "weightmask", git = "https://github.com/cailmdaley/weightmask?rev=5e1e4078fd657d77e5d421dc8aa78c09c0674a71" },
+    { name = "weightmask", git = "https://github.com/cailmdaley/weightmask?rev=a62fc16960d2f4907a1bcac515139c791ea1db9c" },
 ]
 provides-extras = ["doc", "jupyter", "lint", "plot", "release", "test", "fitsio", "cuda", "dev"]
 
@@ -4930,7 +4930,7 @@ wheels = [
 [[package]]
 name = "weightmask"
 version = "0.4.0"
-source = { git = "https://github.com/cailmdaley/weightmask?rev=5e1e4078fd657d77e5d421dc8aa78c09c0674a71#5e1e4078fd657d77e5d421dc8aa78c09c0674a71" }
+source = { git = "https://github.com/cailmdaley/weightmask?rev=a62fc16960d2f4907a1bcac515139c791ea1db9c#a62fc16960d2f4907a1bcac515139c791ea1db9c" }
 dependencies = [
     { name = "astropy" },
     { name = "astroscrappy" },

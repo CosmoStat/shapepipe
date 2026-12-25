@@ -105,8 +105,9 @@ metacal = { git = "https://github.com/cailmdaley/metacal", rev = "808cb2934fe3e0
 # The column grammar uses cs_util's size (T = 2*sigma^2) and ellipticity
 # conversions. Resolve develop at lock generation; uv.lock pins the commit.
 cs_util = { git = "https://github.com/CosmoStat/cs_util", branch = "develop" }
-# weightmask 0.4.0 with the faster bit-identical cosmic-ray search.
-weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "5e1e4078fd657d77e5d421dc8aa78c09c0674a71" }
+# weightmask 0.4.0 with a faster cosmic-ray search, and cosmic rays on galaxies flagged
+# where they outnumber the bright stars.
+weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "a62fc16960d2f4907a1bcac515139c791ea1db9c" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv
