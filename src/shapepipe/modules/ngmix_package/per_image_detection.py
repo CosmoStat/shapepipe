@@ -73,6 +73,7 @@ sheared image's own selected rows.
 """
 
 import math
+from functools import lru_cache
 from typing import NamedTuple
 
 import numpy as np
@@ -237,18 +238,29 @@ class Grid:
         return epoch.pixel(self.u, self.v)
 
 
+@lru_cache(maxsize=8)
+def _fft_k_grid(m):
+    """Cached half-plane wavevector grids ``(kxg, kyg)`` [rad/pix] of size ``m``."""
+    return np.meshgrid(2.0 * np.pi * fft.rfftfreq(m), 2.0 * np.pi * fft.fftfreq(m))
+
+
+def _gauss_k2(n, epoch):
+    """Squared sky wavevector ``|k_sky|^2`` on the padded FFT grid of ``epoch``."""
+    m = fft.next_fast_len(n + FILTER_PAD, real=True)
+    kxg, kyg = _fft_k_grid(m)
+    jt = epoch.jinv.T
+    ksx = jt[0, 0] * kxg + jt[0, 1] * kyg
+    ksy = jt[1, 0] * kxg + jt[1, 1] * kyg
+    return ksx * ksx + ksy * ksy
+
+
 def gauss_kernels(n, epoch, sigmas):
     """Fourier transforms of Gaussians of each of ``sigmas`` [arcsec], round on
     the sky, for :func:`gauss_filter` of an ``n``-pixel stamp of ``epoch``.
 
     The kernel is ``exp(-sigma^2 |k_sky|^2 / 2)``, as :func:`filtered_noise` assumes.
     """
-    m = fft.next_fast_len(n + FILTER_PAD, real=True)
-    kxg, kyg = np.meshgrid(2.0 * np.pi * fft.rfftfreq(m), 2.0 * np.pi * fft.fftfreq(m))
-    jt = epoch.jinv.T
-    ksx = jt[0, 0] * kxg + jt[0, 1] * kyg
-    ksy = jt[1, 0] * kxg + jt[1, 1] * kyg
-    k2 = ksx * ksx + ksy * ksy
+    k2 = _gauss_k2(n, epoch)
     return [np.exp(-0.5 * s * s * k2).astype(np.float32) for s in sigmas]
 
 
@@ -260,24 +272,101 @@ def gauss_filter(image, kernels):
 
 
 @njit(cache=True, fastmath=True)
-def _spline_filter1d_nb(x):
-    """Cubic B-spline coefficients of ``x`` along its first axis, as
-    ``scipy.ndimage.spline_filter1d``."""
-    ny, nx = x.shape
-    p = math.sqrt(3.0) - 2.0
-    out = np.zeros_like(x)
-    for r in range(min(ny, 28)):
+def _spline_coeff_2d_nb(image):
+    """2D cubic B-spline coefficients of ``image`` with a 4-pixel zero border,
+    matching ``scipy.ndimage.spline_filter`` along both axes.
+
+    Axis 0 scans columns contiguously; axis 1 processes 16-row strips in an
+    L1-resident transposed buffer so both passes vectorise without loop-carried
+    dependencies on the inner loop.
+    """
+    ny, nx = image.shape
+    dt = image.dtype
+    pf = math.sqrt(3.0) - 2.0
+    p = dt.type(pf)
+    six = dt.type(6.0)
+    end_scale = dt.type(pf / (pf * pf - 1.0))
+    out = np.zeros((ny + 8, nx + 8), dtype=dt)
+    m_y = min(ny, 28)
+    m_x = min(nx, 28)
+    m_max = max(m_y, m_x)
+    p6 = np.empty(m_max, dtype=dt)
+    w = 6.0
+    for k in range(m_max):
+        p6[k] = dt.type(w)
+        w *= pf
+
+    # Axis 0: scan columns contiguously.
+    for k in range(m_y):
+        pk = p6[k]
         for c in range(nx):
-            out[0, c] += 6.0 * p ** r * x[r, c]
+            out[4, 4 + c] += pk * image[k, c]
     for r in range(1, ny):
+        rr = 4 + r
         for c in range(nx):
-            out[r, c] = 6.0 * x[r, c] + p * out[r - 1, c]
+            out[rr, 4 + c] = six * image[r, c] + p * out[rr - 1, 4 + c]
+    last_r = 3 + ny
     for c in range(nx):
-        out[-1, c] = p / (p * p - 1.0) * (out[-1, c] + p * out[-2, c])
+        out[last_r, 4 + c] = end_scale * (
+            out[last_r, 4 + c] + p * out[last_r - 1, 4 + c]
+        )
     for r in range(ny - 2, -1, -1):
+        rr = 4 + r
         for c in range(nx):
-            out[r, c] = p * (out[r + 1, c] - out[r, c])
+            out[rr, 4 + c] = p * (out[rr + 1, 4 + c] - out[rr, 4 + c])
+
+    # Axis 1: 16-row strips transposed into L1-resident (nx, 16) for SIMD.
+    B = 16
+    buf = np.empty((nx, B), dtype=dt)
+    acc = np.empty(B, dtype=dt)
+    r0 = 0
+    while r0 < ny:
+        bh = min(B, ny - r0)
+        for rr in range(bh):
+            src_r = 4 + r0 + rr
+            for c in range(nx):
+                buf[c, rr] = out[src_r, 4 + c]
+        for rr in range(bh):
+            acc[rr] = dt.type(0.0)
+        for k in range(m_x):
+            pk = p6[k]
+            for rr in range(bh):
+                acc[rr] += pk * buf[k, rr]
+        for rr in range(bh):
+            buf[0, rr] = acc[rr]
+        for c in range(1, nx):
+            for rr in range(bh):
+                buf[c, rr] = six * buf[c, rr] + p * buf[c - 1, rr]
+        for rr in range(bh):
+            buf[nx - 1, rr] = end_scale * (buf[nx - 1, rr] + p * buf[nx - 2, rr])
+        for c in range(nx - 2, -1, -1):
+            for rr in range(bh):
+                buf[c, rr] = p * (buf[c + 1, rr] - buf[c, rr])
+        for rr in range(bh):
+            dst_r = 4 + r0 + rr
+            for c in range(nx):
+                out[dst_r, 4 + c] = buf[c, rr]
+        r0 += B
     return out
+
+
+@njit(cache=True, fastmath=True)
+def _sampler_weights_nb(x):
+    """First of the four pixels around each position, and their B-spline weights."""
+    n = x.size
+    low = np.empty(n, dtype=np.int64)
+    w = np.empty((n, 4), dtype=np.float64)
+    inv6 = 1.0 / 6.0
+    for i in range(n):
+        fl = math.floor(x[i])
+        t = x[i] - fl
+        u = 1.0 - t
+        low[i] = int(fl) - 1
+        w[i, 0] = u * u * u * inv6
+        w[i, 1] = ((3.0 * t - 6.0) * t * t + 4.0) * inv6
+        w[i, 2] = ((3.0 * u - 6.0) * u * u + 4.0) * inv6
+        w[i, 3] = t * t * t * inv6
+    return low, w
 
 
 @njit(cache=True, fastmath=True)
@@ -285,18 +374,82 @@ def _add_samples_nb(out, weight, coeff, r0, c0, wr, wc):
     """Add ``weight`` times the spline at each position to ``out``. ``coeff``
     has a border of four zeros, where positions off the stamp are read."""
     ny, nx = coeff.shape
+    max_r = ny - 4
+    max_c = nx - 4
     for i in range(out.size):
-        if weight[i] == 0.0:
+        wi = weight[i]
+        if wi == 0.0:
             continue
-        r = min(max(r0[i] + 4, 0), ny - 4)
-        c = min(max(c0[i] + 4, 0), nx - 4)
-        total = 0.0
-        for a in range(4):
-            row = 0.0
-            for b in range(4):
-                row += wc[i, b] * coeff[r + a, c + b]
-            total += wr[i, a] * row
-        out[i] += weight[i] * total
+        r = r0[i] + 4
+        if r < 0:
+            r = 0
+        elif r > max_r:
+            r = max_r
+        c = c0[i] + 4
+        if c < 0:
+            c = 0
+        elif c > max_c:
+            c = max_c
+        wc0, wc1, wc2, wc3 = wc[i, 0], wc[i, 1], wc[i, 2], wc[i, 3]
+        total = (
+            wr[i, 0] * (wc0 * coeff[r, c] + wc1 * coeff[r, c + 1] + wc2 * coeff[r, c + 2] + wc3 * coeff[r, c + 3])
+            + wr[i, 1] * (wc0 * coeff[r + 1, c] + wc1 * coeff[r + 1, c + 1] + wc2 * coeff[r + 1, c + 2] + wc3 * coeff[r + 1, c + 3])
+            + wr[i, 2] * (wc0 * coeff[r + 2, c] + wc1 * coeff[r + 2, c + 1] + wc2 * coeff[r + 2, c + 2] + wc3 * coeff[r + 2, c + 3])
+            + wr[i, 3] * (wc0 * coeff[r + 3, c] + wc1 * coeff[r + 3, c + 1] + wc2 * coeff[r + 3, c + 2] + wc3 * coeff[r + 3, c + 3])
+        )
+        out[i] += wi * total
+
+
+@njit(cache=True, fastmath=True)
+def _add_three_samples_nb(out0, out1, out2, weight, c0_im, c1_im, c2_im, r0, c0, wr, wc):
+    """Add ``weight`` times the spline of three float32 planes to ``out0..2`` in one pass."""
+    ny, nx = c0_im.shape
+    max_r = ny - 4
+    max_c = nx - 4
+    for i in range(out0.size):
+        wi = weight[i]
+        if wi == 0.0:
+            continue
+        r = r0[i] + 4
+        if r < 0:
+            r = 0
+        elif r > max_r:
+            r = max_r
+        c = c0[i] + 4
+        if c < 0:
+            c = 0
+        elif c > max_c:
+            c = max_c
+        wr0, wr1, wr2, wr3 = wr[i, 0], wr[i, 1], wr[i, 2], wr[i, 3]
+        wc0, wc1, wc2, wc3 = wc[i, 0], wc[i, 1], wc[i, 2], wc[i, 3]
+        t0 = (
+            wr0 * (wc0 * c0_im[r, c] + wc1 * c0_im[r, c + 1] + wc2 * c0_im[r, c + 2] + wc3 * c0_im[r, c + 3])
+            + wr1 * (wc0 * c0_im[r + 1, c] + wc1 * c0_im[r + 1, c + 1] + wc2 * c0_im[r + 1, c + 2] + wc3 * c0_im[r + 1, c + 3])
+            + wr2 * (wc0 * c0_im[r + 2, c] + wc1 * c0_im[r + 2, c + 1] + wc2 * c0_im[r + 2, c + 2] + wc3 * c0_im[r + 2, c + 3])
+            + wr3 * (wc0 * c0_im[r + 3, c] + wc1 * c0_im[r + 3, c + 1] + wc2 * c0_im[r + 3, c + 2] + wc3 * c0_im[r + 3, c + 3])
+        )
+        t1 = (
+            wr0 * (wc0 * c1_im[r, c] + wc1 * c1_im[r, c + 1] + wc2 * c1_im[r, c + 2] + wc3 * c1_im[r, c + 3])
+            + wr1 * (wc0 * c1_im[r + 1, c] + wc1 * c1_im[r + 1, c + 1] + wc2 * c1_im[r + 1, c + 2] + wc3 * c1_im[r + 1, c + 3])
+            + wr2 * (wc0 * c1_im[r + 2, c] + wc1 * c1_im[r + 2, c + 1] + wc2 * c1_im[r + 2, c + 2] + wc3 * c1_im[r + 2, c + 3])
+            + wr3 * (wc0 * c1_im[r + 3, c] + wc1 * c1_im[r + 3, c + 1] + wc2 * c1_im[r + 3, c + 2] + wc3 * c1_im[r + 3, c + 3])
+        )
+        t2 = (
+            wr0 * (wc0 * c2_im[r, c] + wc1 * c2_im[r, c + 1] + wc2 * c2_im[r, c + 2] + wc3 * c2_im[r, c + 3])
+            + wr1 * (wc0 * c2_im[r + 1, c] + wc1 * c2_im[r + 1, c + 1] + wc2 * c2_im[r + 1, c + 2] + wc3 * c2_im[r + 1, c + 3])
+            + wr2 * (wc0 * c2_im[r + 2, c] + wc1 * c2_im[r + 2, c + 1] + wc2 * c2_im[r + 2, c + 2] + wc3 * c2_im[r + 2, c + 3])
+            + wr3 * (wc0 * c2_im[r + 3, c] + wc1 * c2_im[r + 3, c + 1] + wc2 * c2_im[r + 3, c + 2] + wc3 * c2_im[r + 3, c + 3])
+        )
+        out0[i] += wi * t0
+        out1[i] += wi * t1
+        out2[i] += wi * t2
+
+
+def _spline_coeff_2d(image):
+    arr = np.asarray(image)
+    if arr.dtype != np.float32:
+        arr = np.asarray(arr, dtype=np.float64)
+    return _spline_coeff_2d_nb(np.ascontiguousarray(arr))
 
 
 class Sampler:
@@ -306,22 +459,28 @@ class Sampler:
         self._shape = np.shape(rows)
         self._r0, self._wr = self._weights(rows)
         self._c0, self._wc = self._weights(cols)
+        self._wr32 = self._wc32 = None
 
     @staticmethod
     def _weights(x):
         """First of the four pixels around each position, and their B-spline weights."""
-        x = np.ravel(x).astype(float)
-        low = np.floor(x)
-        t = x - low
-        u = 1 - t
-        w = [u * u * u, (3 * t - 6) * t * t + 4, (3 * u - 6) * u * u + 4, t * t * t]
-        return low.astype(np.int64) - 1, np.stack(w, axis=-1) / 6.0
+        return _sampler_weights_nb(np.ascontiguousarray(np.ravel(x), dtype=np.float64))
 
     def add(self, out, weight, image):
         """Add ``weight`` times the samples of ``image`` to ``out``, all flat."""
-        coeff = _spline_filter1d_nb(_spline_filter1d_nb(np.ascontiguousarray(image)).T)
         _add_samples_nb(
-            out, weight, np.pad(coeff.T, 4), self._r0, self._c0, self._wr, self._wc
+            out, weight, _spline_coeff_2d(image), self._r0, self._c0, self._wr, self._wc
+        )
+
+    def add_three(self, out0, out1, out2, weight, img0, img1, img2):
+        """Add ``weight`` times the samples of three float32 images to ``out0..2``, all flat."""
+        if self._wr32 is None:
+            self._wr32 = self._wr.astype(np.float32)
+            self._wc32 = self._wc.astype(np.float32)
+        _add_three_samples_nb(
+            out0, out1, out2, weight,
+            _spline_coeff_2d(img0), _spline_coeff_2d(img1), _spline_coeff_2d(img2),
+            self._r0, self._c0, self._wr32, self._wc32,
         )
 
     def __call__(self, image):
@@ -437,39 +596,343 @@ def decide(filt_out, sig_out, filt_ex, sig_ex):
     return labels, dict(enumerate(status.tolist(), start=1))
 
 
+@njit(cache=True)
+def _centre_nb(labels, lab, image, y0, y1, x0, x1):
+    """Windowed centroid ``(row, col)`` of footprint ``lab`` inside ``[y0:y1, x0:x1]``."""
+    cnt = 0
+    for r in range(y0, y1):
+        for c in range(x0, x1):
+            if labels[r, c] == lab:
+                cnt += 1
+    if cnt == 0:
+        return math.nan, math.nan
+    yy = np.empty(cnt, dtype=np.float64)
+    xx = np.empty(cnt, dtype=np.float64)
+    pos = np.empty(cnt, dtype=np.float64)
+    k = 0
+    pos_sum = 0.0
+    sy = sx = 0.0
+    for r in range(y0, y1):
+        for c in range(x0, x1):
+            if labels[r, c] == lab:
+                yy[k] = float(r)
+                xx[k] = float(c)
+                v = float(image[r, c])
+                if v < 0.0:
+                    v = 0.0
+                pos[k] = v
+                pos_sum += v
+                sy += r
+                sx += c
+                k += 1
+    if pos_sum <= 0.0:
+        return sy / cnt, sx / cnt
+    cy = cx = 0.0
+    for it in range(4):
+        total = wy = wx = 0.0
+        if it == 0:
+            for i in range(cnt):
+                w = pos[i]
+                total += w
+                wy += w * yy[i]
+                wx += w * xx[i]
+        else:
+            for i in range(cnt):
+                dy = yy[i] - cy
+                dx = xx[i] - cx
+                w = pos[i] * math.exp(-0.125 * (dy * dy + dx * dx))
+                total += w
+                wy += w * yy[i]
+                wx += w * xx[i]
+        if total > 0.0:
+            cy = wy / total
+            cx = wx / total
+    return cy, cx
+
+
 def centre(labels, lab, image):
     """Windowed centroid ``(row, col)`` of footprint ``lab`` on ``image``."""
-    yy, xx = np.nonzero(labels == lab)
-    pos = np.maximum(image[yy, xx], 0.0)
-    if pos.sum() <= 0.0:
-        return float(yy.mean()), float(xx.mean())
-    weight = pos
-    for _ in range(4):
-        total = weight.sum()
-        if total > 0.0:
-            cy, cx = float(weight @ yy / total), float(weight @ xx / total)
-        weight = pos * np.exp(-0.5 * ((yy - cy) ** 2 + (xx - cx) ** 2) / 4.0)
-    return cy, cx
+    return _centre_nb(
+        labels, lab, image, 0, labels.shape[0], 0, labels.shape[1]
+    )
+
+
+@njit(cache=True)
+def _edt2_sq_nb(src, out, v, z):
+    """Exact 2D squared Euclidean distance transform to True pixels in ``src``."""
+    ny, nx = src.shape
+    inf = np.int64(2) * (np.int64(ny) * ny + np.int64(nx) * nx) + 1
+    # Pass 1: exact vertical squared distance per column.
+    for c in range(nx):
+        d = inf
+        for r in range(ny):
+            if src[r, c]:
+                d = 0
+            elif d < inf:
+                d += 1
+            out[r, c] = d
+        d = inf
+        for r in range(ny - 1, -1, -1):
+            if src[r, c]:
+                d = 0
+            elif d < inf:
+                d += 1
+            cur = out[r, c]
+            if d < cur:
+                cur = d
+            out[r, c] = cur * cur if cur < inf else inf
+    # Pass 2: 1D Felzenszwalb-Huttenlocher lower envelope along each row.
+    row_in = np.empty(nx, dtype=np.int64)
+    for r in range(ny):
+        first = -1
+        for c in range(nx):
+            fv = out[r, c]
+            row_in[c] = fv
+            if first < 0 and fv < inf:
+                first = c
+        if first < 0:
+            continue
+        k = 0
+        v[0] = first
+        z[0] = -1.0e20
+        z[1] = 1.0e20
+        for q in range(first + 1, nx):
+            fq = row_in[q]
+            if fq >= inf:
+                continue
+            qq = fq + q * q
+            while True:
+                p = v[k]
+                s = (qq - (row_in[p] + p * p)) / (2.0 * (q - p))
+                if s <= z[k]:
+                    k -= 1
+                else:
+                    break
+            k += 1
+            v[k] = q
+            z[k] = s
+            z[k + 1] = 1.0e20
+        k = 0
+        for q in range(nx):
+            while z[k + 1] < q:
+                k += 1
+            p = v[k]
+            dq = q - p
+            out[r, q] = dq * dq + row_in[p]
+
+
+@njit(cache=True)
+def _neighbour_mask_nb(labels, lab):
+    """Exact UberSeg partition via integer squared-Euclidean distance transforms."""
+    ny, nx = labels.shape
+    raw_other = np.empty((ny, nx), dtype=np.bool_)
+    any_other = False
+    for r in range(ny):
+        for c in range(nx):
+            v = labels[r, c]
+            is_o = (v != 0) and (v != lab)
+            raw_other[r, c] = is_o
+            if is_o:
+                any_other = True
+    out = np.zeros((ny, nx), dtype=np.bool_)
+    if not any_other:
+        return out
+    other = np.empty((ny, nx), dtype=np.bool_)
+    own = np.empty((ny, nx), dtype=np.bool_)
+    any_own = False
+    for r in range(ny):
+        for c in range(nx):
+            d = raw_other[r, c]
+            if not d:
+                if (r > 0 and raw_other[r - 1, c]) or (r + 1 < ny and raw_other[r + 1, c]) or (c > 0 and raw_other[r, c - 1]) or (c + 1 < nx and raw_other[r, c + 1]):
+                    d = True
+            other[r, c] = d
+            is_own = (labels[r, c] == lab) and not d
+            own[r, c] = is_own
+            if is_own:
+                any_own = True
+    if not any_own:
+        return other
+    d_other = np.empty((ny, nx), dtype=np.int64)
+    d_own = np.empty((ny, nx), dtype=np.int64)
+    v = np.empty(nx, dtype=np.int64)
+    z = np.empty(nx + 1, dtype=np.float64)
+    _edt2_sq_nb(other, d_other, v, z)
+    _edt2_sq_nb(own, d_own, v, z)
+    for r in range(ny):
+        for c in range(nx):
+            out[r, c] = other[r, c] or (d_other[r, c] < d_own[r, c])
+    return out
 
 
 def neighbour_mask(labels, lab):
     """UberSeg partition: every other footprint, dilated once, and the pixels nearer to them."""
-    own = labels == lab
-    other = (labels != 0) & ~own
-    if not other.any():
-        return np.zeros_like(own)
-    other = ndimage.binary_dilation(other, iterations=1)
-    own = own & ~other
-    if not own.any():
-        return other
-    return other | (
-        ndimage.distance_transform_edt(~other) < ndimage.distance_transform_edt(~own)
-    )
+    return _neighbour_mask_nb(labels, lab)
 
 
 # --------------------------------------------------------------------------- #
 # One patch
 # --------------------------------------------------------------------------- #
+
+@njit(cache=True, inline="always", fastmath=True)
+def _bilinear_nearest_nb(arr, r, c, ny, nx):
+    """Bilinear sample matching ``scipy.ndimage.map_coordinates(arr, (r, c), order=1, mode='nearest')``."""
+    rc = 0.0 if r < 0.0 else (float(ny - 1) if r > ny - 1 else r)
+    cc = 0.0 if c < 0.0 else (float(nx - 1) if c > nx - 1 else c)
+    if ny == 1:
+        ir = 0
+        ir1 = 0
+        fr = 0.0
+    else:
+        ir = int(math.floor(rc))
+        if ir >= ny - 1:
+            ir = ny - 2
+            fr = 1.0
+        else:
+            fr = rc - ir
+        ir1 = ir + 1
+    if nx == 1:
+        ic = 0
+        ic1 = 0
+        fc = 0.0
+    else:
+        ic = int(math.floor(cc))
+        if ic >= nx - 1:
+            ic = nx - 2
+            fc = 1.0
+        else:
+            fc = cc - ic
+        ic1 = ic + 1
+    v0 = arr[ir, ic] * (1.0 - fc) + arr[ir, ic1] * fc
+    v1 = arr[ir1, ic] * (1.0 - fc) + arr[ir1, ic1] * fc
+    return v0 * (1.0 - fr) + v1 * fr
+
+
+@njit(cache=True, inline="always", fastmath=True)
+def _spline_eval_pt_nb(coeff, r, c, max_r, max_c):
+    """Cubic B-spline sample at ``(r, c)`` from 4-zero-bordered ``coeff``."""
+    rl = math.floor(r)
+    tr = r - rl
+    ur = 1.0 - tr
+    cl = math.floor(c)
+    tc = c - cl
+    uc = 1.0 - tc
+    sr = int(rl) + 3
+    if sr < 0:
+        sr = 0
+    elif sr > max_r:
+        sr = max_r
+    sc = int(cl) + 3
+    if sc < 0:
+        sc = 0
+    elif sc > max_c:
+        sc = max_c
+    inv6 = 1.0 / 6.0
+    wr0 = ur * ur * ur * inv6
+    wr1 = ((3.0 * tr - 6.0) * tr * tr + 4.0) * inv6
+    wr2 = ((3.0 * ur - 6.0) * ur * ur + 4.0) * inv6
+    wr3 = tr * tr * tr * inv6
+    wc0 = uc * uc * uc * inv6
+    wc1 = ((3.0 * tc - 6.0) * tc * tc + 4.0) * inv6
+    wc2 = ((3.0 * uc - 6.0) * uc * uc + 4.0) * inv6
+    wc3 = tc * tc * tc * inv6
+    return (
+        wr0 * (wc0 * coeff[sr, sc] + wc1 * coeff[sr, sc + 1] + wc2 * coeff[sr, sc + 2] + wc3 * coeff[sr, sc + 3])
+        + wr1 * (wc0 * coeff[sr + 1, sc] + wc1 * coeff[sr + 1, sc + 1] + wc2 * coeff[sr + 1, sc + 2] + wc3 * coeff[sr + 1, sc + 3])
+        + wr2 * (wc0 * coeff[sr + 2, sc] + wc1 * coeff[sr + 2, sc + 1] + wc2 * coeff[sr + 2, sc + 2] + wc3 * coeff[sr + 2, sc + 3])
+        + wr3 * (wc0 * coeff[sr + 3, sc] + wc1 * coeff[sr + 3, sc + 1] + wc2 * coeff[sr + 3, sc + 2] + wc3 * coeff[sr + 3, sc + 3])
+    )
+
+
+@njit(cache=True, fastmath=True)
+def _eval_seen_pts_nb(rows, cols, has_share, share_coeff, has_away, away, defect_share, missing_reach):
+    """Evaluate :func:`sees` at flat arrays ``(rows, cols)``."""
+    n = rows.size
+    out = np.ones(n, dtype=np.bool_)
+    max_r = share_coeff.shape[0] - 4
+    max_c = share_coeff.shape[1] - 4
+    ny, nx = away.shape
+    for i in range(n):
+        r = rows[i]
+        c = cols[i]
+        if has_away and _bilinear_nearest_nb(away, r, c, ny, nx) <= missing_reach:
+            out[i] = False
+            continue
+        if has_share and _spline_eval_pt_nb(share_coeff, r, c, max_r, max_c) >= defect_share:
+            out[i] = False
+    return out
+
+
+@njit(cache=True, fastmath=True)
+def _eval_wmap_epoch_nb(
+    wmap_te, weight_e, n, r0, dr_di, dr_dj, c0, dc_di, dc_dj,
+    has_share, share_coeff, has_away, away, defect_share, missing_reach,
+):
+    """Fill one epoch's weight map on the sky grid directly from its affine WCS."""
+    hi = n - 0.5
+    max_r = share_coeff.shape[0] - 4
+    max_c = share_coeff.shape[1] - 4
+    ny, nx = away.shape
+    for i in range(n):
+        ri = r0 + dr_di * i
+        ci = c0 + dc_di * i
+        for j in range(n):
+            r = ri + dr_dj * j
+            c = ci + dc_dj * j
+            if r < -0.5 or r > hi or c < -0.5 or c > hi:
+                wmap_te[i, j] = 0.0
+                continue
+            if has_away and _bilinear_nearest_nb(away, r, c, ny, nx) <= missing_reach:
+                wmap_te[i, j] = 0.0
+                continue
+            if has_share and _spline_eval_pt_nb(share_coeff, r, c, max_r, max_c) >= defect_share:
+                wmap_te[i, j] = 0.0
+                continue
+            wmap_te[i, j] = weight_e
+
+
+@njit(cache=True, fastmath=True)
+def _normalize_wmap_and_sig_nb(wmap, var_out, var_ex):
+    """Renormalize ``wmap`` over epochs in place and compute ``(sig_out, sig_ex)``."""
+    nt, ne, ny, nx = wmap.shape
+    sig_out = np.empty((nt, ny, nx), dtype=np.float64)
+    sig_ex = np.empty((nt, ny, nx), dtype=np.float64)
+    for t in range(nt):
+        for i in range(ny):
+            for j in range(nx):
+                wsum = 0.0
+                for e in range(ne):
+                    wsum += wmap[t, e, i, j]
+                inv = 1.0 / (wsum if wsum > 1e-300 else 1e-300)
+                vo = 0.0
+                ve = 0.0
+                for e in range(ne):
+                    w = wmap[t, e, i, j] * inv
+                    wmap[t, e, i, j] = w
+                    w2 = w * w
+                    vo += var_out[e] * w2
+                    ve += var_ex[e] * w2
+                sig_out[t, i, j] = math.sqrt(vo)
+                sig_ex[t, i, j] = math.sqrt(ve)
+    return sig_out, sig_ex
+
+
+_EMPTY_2D = np.zeros((1, 1), dtype=np.float64)
+
+
+def _sees_maps(epoch, bmask, sigma, k_point=None):
+    """Precompute ``(share_coeff, away)`` for :func:`sees` and :class:`Coadder`."""
+    interpolated, missing = bmask == INTERPOLATED, bmask == MISSING
+    share_coeff = away = None
+    if interpolated.any():
+        k = [k_point] if k_point is not None else gauss_kernels(len(interpolated), epoch, [sigma])
+        share, = gauss_filter(interpolated.astype(float), k)
+        share_coeff = _spline_coeff_2d(share)
+    if missing.any():
+        away = ndimage.distance_transform_edt(~missing)
+        away *= np.sqrt(abs(np.linalg.det(epoch.jmat)))
+    return share_coeff, away
+
 
 def sees(epoch, bmask, sigma):
     """Where an epoch shows the sky: a function of pixel positions ``(rows, cols)``.
@@ -479,25 +942,21 @@ def sees(epoch, bmask, sigma):
     missing light is farther than ``MISSING_LIGHT_REACH``. Both read the
     defects alone, not the galaxy.
     """
-    interpolated, missing = bmask == INTERPOLATED, bmask == MISSING
-    share = away = None
-    if interpolated.any():
-        share, = gauss_filter(
-            interpolated.astype(float), gauss_kernels(len(interpolated), epoch, [sigma])
-        )
-    if missing.any():
-        away = ndimage.distance_transform_edt(~missing)
-        away *= np.sqrt(abs(np.linalg.det(epoch.jmat)))
+    share_coeff, away = _sees_maps(epoch, bmask, sigma)
+    has_share = share_coeff is not None
+    has_away = away is not None
+    sc = share_coeff if has_share else _EMPTY_2D
+    aw = away if has_away else _EMPTY_2D
 
     def seen(rows, cols):
-        out = np.ones(np.shape(rows), dtype=bool)
-        if share is not None:
-            out &= Sampler(rows, cols)(share) < DEFECT_SHARE
-        if away is not None:
-            out &= ndimage.map_coordinates(
-                away, (rows, cols), order=1, mode="nearest"
-            ) > MISSING_LIGHT_REACH
-        return out
+        shape = np.shape(rows)
+        if not has_share and not has_away:
+            return np.ones(shape, dtype=bool)
+        r = np.ascontiguousarray(np.ravel(rows), dtype=np.float64)
+        c = np.ascontiguousarray(np.ravel(cols), dtype=np.float64)
+        return _eval_seen_pts_nb(
+            r, c, has_share, sc, has_away, aw, DEFECT_SHARE, MISSING_LIGHT_REACH
+        ).reshape(shape)
 
     return seen
 
@@ -545,52 +1004,90 @@ class Coadder:
         self.weights = a / a.sum()
         self.sigma_out = OUTLINE_FWHM_PX * FWHM_TO_SIGMA * scale
         self.sigma_ex = float(np.dot(self.weights, sigma_reconv))
-        self._sample = [Sampler(*grid.coords_in(e)) for e in epochs]
-        self._kernels = [
-            gauss_kernels(n, e, (self.sigma_out, self.sigma_ex)) for e in epochs
-        ]
-        # A point source on the filtered image: reconvolution PSF and
-        # existence filter, both of sigma_ex.
-        point = np.sqrt(2.0) * self.sigma_ex
-        shows = [sees(e, b, point) for e, b in zip(epochs, bmasks)]
-        # The weights are renormalised so the coadd is an average.
-        self.wmap = np.zeros((5, len(epochs), n, n))
-        for wmap, unshear in zip(self.wmap, np.linalg.inv(shear_matrices())):
-            u, v = np.tensordot(unshear, (grid.u, grid.v), axes=1)
-            for e, epoch in enumerate(epochs):
-                r, c = epoch.pixel(u, v)
-                seen = (r >= -0.5) & (r <= n - 0.5) & (c >= -0.5) & (c <= n - 0.5)
-                wmap[e] = self.weights[e] * (seen & shows[e](r, c))
-            wmap /= np.maximum(wmap.sum(axis=0), 1e-300)
-        self.sig_out, self.sig_ex = (
-            np.sqrt(np.einsum(
-                "e,teij->tij", pixel_var * [noise_at(t, s) for t in noise_tables],
-                self.wmap ** 2,
-            ))
-            for s in (self.sigma_out, self.sigma_ex)
-        )
         # The reconvolution PSF differs between epochs. These filters bring
         # every epoch to one PSF, on which a constant source has one flux.
         sr2 = np.asarray(sigma_reconv, dtype=float) ** 2
         self.sigma_same = np.sqrt(self.sigma_ex ** 2 + sr2.max() - sr2)
-        self._kernels_same = [
-            gauss_kernels(n, e, [s]) for e, s in zip(epochs, self.sigma_same)
-        ]
         self.var_same = pixel_var * [
             noise_at(t, s) for t, s in zip(noise_tables, self.sigma_same)
         ]
 
+        # A point source on the filtered image: reconvolution PSF and
+        # existence filter, both of sigma_ex.
+        point = np.sqrt(2.0) * self.sigma_ex
+        self._sample = [Sampler(*grid.coords_in(e)) for e in epochs]
+        self._kernels = []
+        self._kernels_same = []
+        seen_maps = []
+        for e, b, s_same in zip(epochs, bmasks, self.sigma_same):
+            k2 = _gauss_k2(n, e)
+            self._kernels.append([
+                np.exp(-0.5 * self.sigma_out * self.sigma_out * k2).astype(np.float32),
+                np.exp(-0.5 * self.sigma_ex * self.sigma_ex * k2).astype(np.float32),
+            ])
+            self._kernels_same.append([
+                np.exp(-0.5 * s_same * s_same * k2).astype(np.float32)
+            ])
+            k_pt = (
+                np.exp(-0.5 * point * point * k2).astype(np.float32)
+                if np.any(b == INTERPOLATED) else None
+            )
+            seen_maps.append(_sees_maps(e, b, point, k_point=k_pt))
+
+        # Evaluate each epoch's visibility across all five metacalibrated images
+        # directly on the affine sky grid, then normalize weights and compute
+        # sig_out/sig_ex in one pass.
+        self.wmap = np.empty((5, len(epochs), n, n), dtype=np.float64)
+        c_grid = grid.c
+        for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
+            for e, (epoch, (share_coeff, away)) in enumerate(zip(epochs, seen_maps)):
+                m = epoch.jinv @ unshear * scale
+                r0 = epoch.cen[0] - (m[1, 0] + m[1, 1]) * c_grid
+                c0 = epoch.cen[1] - (m[0, 0] + m[0, 1]) * c_grid
+                has_share = share_coeff is not None
+                has_away = away is not None
+                _eval_wmap_epoch_nb(
+                    self.wmap[t, e], float(self.weights[e]), n,
+                    float(r0), float(m[1, 1]), float(m[1, 0]),
+                    float(c0), float(m[0, 1]), float(m[0, 0]),
+                    has_share, share_coeff if has_share else _EMPTY_2D,
+                    has_away, away if has_away else _EMPTY_2D,
+                    DEFECT_SHARE, MISSING_LIGHT_REACH,
+                )
+        var_out = np.asarray(
+            pixel_var * [noise_at(t, self.sigma_out) for t in noise_tables],
+            dtype=np.float64,
+        )
+        var_ex = np.asarray(
+            pixel_var * [noise_at(t, self.sigma_ex) for t in noise_tables],
+            dtype=np.float64,
+        )
+        self.sig_out, self.sig_ex = _normalize_wmap_and_sig_nb(
+            self.wmap, var_out, var_ex
+        )
+
+    def _coadds_and_ffts(self, images, t):
+        """Build the three coadds and return each epoch's padded ``rfft2``."""
+        n = self.grid.n
+        m = self._kernels[0][0].shape[0]
+        out = np.zeros((3, n * n))
+        ffts = []
+        for img, kernels, sample, w in zip(images, self._kernels, self._sample, self.wmap[t]):
+            img32 = img if img.dtype == np.float32 else img.astype(np.float32)
+            image_k = fft.rfft2(img32, s=(m, m))
+            ffts.append(image_k)
+            p_out = fft.irfft2(image_k * kernels[0], s=(m, m))[:n, :n]
+            p_ex = fft.irfft2(image_k * kernels[1], s=(m, m))[:n, :n]
+            sample.add_three(out[0], out[1], out[2], w.ravel(), p_out, p_ex, img32)
+        return out.reshape(3, n, n), ffts
+
     def coadds(self, images, t):
         """Weighted coadds on the grid of image ``t``'s epochs: filtered for
         outlines, filtered for existence, and unfiltered."""
-        out = np.zeros((3, self.grid.n ** 2))
-        for img, kernels, sample, w in zip(images, self._kernels, self._sample, self.wmap[t]):
-            img = img.astype(np.float32)
-            for total, plane in zip(out, (*gauss_filter(img, kernels), img)):
-                sample.add(total, w.ravel(), plane)
-        return out.reshape(3, self.grid.n, self.grid.n)
+        coadds, _ = self._coadds_and_ffts(images, t)
+        return coadds
 
-    def disagree(self, images, t, rows, cols):
+    def disagree(self, images, t, rows, cols, _ffts=None):
         """Whether image ``t``'s epochs disagree about the flux at grid pixels ``(rows, cols)``.
 
         Each epoch's flux is read from its image at one PSF
@@ -598,11 +1095,17 @@ class Coadder:
         chi-square of one less than the number of epochs seen there, so a
         detection on a single epoch passes.
         """
+        n = self.grid.n
+        m = self._kernels_same[0][0].shape[0]
         at = self.grid.sky(rows, cols)
-        flux = np.array([
-            Sampler(*ep.pixel(*at))(gauss_filter(img, k)[0])
-            for img, ep, k in zip(images, self.epochs, self._kernels_same)
-        ])
+        flux_list = []
+        for e, (img, ep, k) in enumerate(zip(images, self.epochs, self._kernels_same)):
+            if _ffts is not None and img.dtype == np.float32:
+                filt = fft.irfft2(_ffts[e] * k[0], s=(m, m))[:n, :n]
+            else:
+                filt = gauss_filter(img, k)[0]
+            flux_list.append(Sampler(*ep.pixel(*at))(filt))
+        flux = np.array(flux_list)
         seen = self.wmap[t][:, rows, cols] > 0
         var = self.var_same[:, None]
         mean = (seen * flux / var).sum(axis=0) / (seen / var).sum(axis=0)
@@ -626,7 +1129,7 @@ class Coadder:
         image : numpy.ndarray
             The unfiltered coadd.
         """
-        f_out, f_ex, image = self.coadds(images, t)
+        (f_out, f_ex, image), ffts = self._coadds_and_ffts(images, t)
         sig_ex = self.sig_ex[t]
         labels, status = decide(f_out, self.sig_out[t], f_ex, sig_ex)
         nu = f_ex / np.where(sig_ex > 0, sig_ex, np.inf)
@@ -634,7 +1137,7 @@ class Coadder:
             found = list(status)
             peaks = np.array(ndimage.maximum_position(nu, labels, found))
             unseen = ndimage.binary_dilation(self.wmap[t].sum(axis=0) == 0, _EIGHT)
-            drop = unseen[tuple(peaks.T)] | self.disagree(images, t, *peaks.T)
+            drop = unseen[tuple(peaks.T)] | self.disagree(images, t, *peaks.T, _ffts=ffts)
             for lab in np.array(found)[drop]:
                 labels[labels == lab] = -lab
                 del status[int(lab)]
@@ -733,12 +1236,7 @@ def patch_rows(coadder, ims, owns):
         centres = []
         for lab in status:
             ys, xs = boxes[lab - 1]
-            iy, ix = (ys.start + ys.stop) // 2, (xs.start + xs.stop) // 2
-            half = max(ys.stop - ys.start, xs.stop - xs.start) // 2 + 1
-            cy, cx = centre(
-                window(labels, iy, ix, half), lab, window(img, iy, ix, half)
-            )
-            centres.append((cy + iy - half, cx + ix - half))
+            centres.append(_centre_nb(labels, lab, img, ys.start, ys.stop, xs.start, xs.stop))
         if not centres:
             continue
         centres = np.array(centres)
@@ -766,6 +1264,32 @@ def place(row, du, dv):
     return row
 
 
+@njit(cache=True)
+def _row_mask_nb(out_e, row_mask, j00, j01, j10, j11, cen0, cen1, ru, rv, inv_scale, frac0, frac1, mask_half):
+    """Map a row's common-grid neighbour mask onto one epoch's stamp."""
+    ny, nx = out_e.shape
+    max_idx = 2 * mask_half
+    for r in range(ny):
+        dr = r - cen0
+        ur = j01 * dr - ru
+        vr = j11 * dr - rv
+        for c in range(nx):
+            dc = c - cen1
+            u = j00 * dc + ur
+            v = j10 * dc + vr
+            ii = int(round(v * inv_scale + frac0)) + mask_half
+            if ii < 0:
+                ii = 0
+            elif ii > max_idx:
+                ii = max_idx
+            jj = int(round(u * inv_scale + frac1)) + mask_half
+            if jj < 0:
+                jj = 0
+            elif jj > max_idx:
+                jj = max_idx
+            out_e[r, c] = row_mask[ii, jj]
+
+
 def row_on_stamp(row, epochs, names, shape):
     """What a row's fit needs on its stamp.
 
@@ -786,19 +1310,23 @@ def row_on_stamp(row, epochs, names, shape):
     origins : numpy.ndarray
         ``(E, 2)`` the row's centre ``(row, col)`` on each epoch's stamp.
     """
-    origins = np.array([ep.pixel(row["u"], row["v"]) for ep in epochs])
+    ru, rv = float(row["u"]), float(row["v"])
+    origins = np.array([ep.pixel(ru, rv) for ep in epochs])
     masks = np.ones((len(epochs),) + shape, dtype=bool)
-    r, c = np.indices(shape, dtype=float)
+    row_mask = row["mask"]
+    inv_scale = 1.0 / float(row["scale"])
+    frac0, frac1 = float(row["frac"][0]), float(row["frac"][1])
+    row_epochs = row["epochs"]
     for e, (ep, name) in enumerate(zip(epochs, names)):
-        if name not in row["epochs"]:
+        if name not in row_epochs:
             continue
-        u, v = ep.sky(r, c)
-        i = np.rint((v - row["v"]) / row["scale"] + row["frac"][0]).astype(int)
-        j = np.rint((u - row["u"]) / row["scale"] + row["frac"][1]).astype(int)
-        masks[e] = row["mask"][
-            np.clip(i + MASK_HALF, 0, 2 * MASK_HALF),
-            np.clip(j + MASK_HALF, 0, 2 * MASK_HALF),
-        ]
+        jm = ep.jmat
+        _row_mask_nb(
+            masks[e], row_mask,
+            float(jm[0, 0]), float(jm[0, 1]), float(jm[1, 0]), float(jm[1, 1]),
+            float(ep.cen[0]), float(ep.cen[1]),
+            ru, rv, inv_scale, frac0, frac1, MASK_HALF,
+        )
     return masks, origins
 
 
