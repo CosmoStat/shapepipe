@@ -333,13 +333,16 @@ decisions:
       The background map leaves 0.1 ADU or so under a star, faint neighbours and an
       under-subtracted sky together, which the pixel PSF would take for the star's wings. Before the
       fit, each star's clipped mean beyond 18 pixels is taken off its stamp, after the exposure's
-      mean PSF at the star's flux is subtracted (without_leftover_sky). It counts the PSF's halo
-      beyond 18 pixels as sky, 0.035% of the area. On 107 exposures it makes the PSF's area
-      0.19 +- 0.01% smaller, alike from star-poor to star-rich sky, and leaves rho_1 as it is.
+      mean PSF at the star's flux is subtracted (without_leftover_sky). That PSF is fitted within 20
+      pixels, so the star's own light farther out is in the mean too, in proportion to its flux: a
+      line in flux over the exposure's stars finds that part, and it stays. On 28 exposures the PSF
+      then has the light of held-out stars within 3% out to 3.7 arcsec; with that part taken off as
+      sky it lacks 13% at 3.0 to 3.4 arcsec and 23% at 3.4 to 3.7. On 107 exposures the area is
+      0.17 +- 0.01% smaller than with the background map alone, and rho_1 is the same.
       The radius is SKY_MIN_RADIUS in rung2_nonaffine.py.
     options:
       per_star_outskirts:
-        label: Clipped mean of the star's own stamp beyond 18 pixels, PSF subtracted
+        label: Clipped mean of the star's own stamp beyond 18 pixels, PSF subtracted, less the part that grows with flux
       background_map_only:
         label: The background map alone
   psf_rendering:
