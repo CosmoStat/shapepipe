@@ -9,6 +9,7 @@ astrometric offsets against a reference catalogue.
 """
 
 import os
+import pickle
 import re
 from dataclasses import dataclass
 from typing import Optional
@@ -1006,13 +1007,12 @@ class HscCoaddPsf:
         return stamps, valid
 
 
-def slice_stamps(image, positions_rc, rad, corner=(0, 0)):
+def slice_stamps(image, positions_rc, rad):
     """Extract ``(2*rad+1)`` stamps with zero padding at image edges.
 
     Uses the same ``round`` centring convention as
     ``vignetmaker.get_stamps`` (``int_pos = round(pos)``,
     ``offsets = pos - int_pos``) without copying the full coadd array.
-    ``image`` begins at pixel ``corner`` of the frame the positions are in.
     """
     rad = int(rad)
     size = 2 * rad + 1
@@ -1022,7 +1022,7 @@ def slice_stamps(image, positions_rc, rad, corner=(0, 0)):
     offsets = pos - int_pos
     stamps = np.zeros((len(pos), size, size), dtype=image.dtype)
     for k, (row, col) in enumerate(int_pos):
-        r0, c0 = row - rad - corner[0], col - rad - corner[1]
+        r0, c0 = row - rad, col - rad
         r1, c1 = r0 + size, c0 + size
         sr0, sr1 = max(r0, 0), min(r1, ny)
         sc0, sc1 = max(c0, 0), min(c1, nx)
@@ -1056,8 +1056,9 @@ class HscCoadd:
         self._image = None
         self._mask = None
         self._variance = None
-        # Pixel (row, col) of the coadd where the planes in memory begin.
-        self._corner = (0, 0)
+        self._plane_dir = None
+        self.offset = None
+        self.align_error = None
 
         if fitsio is not None:
             with fitsio.FITS(self.path, "r") as f:
@@ -1094,7 +1095,12 @@ class HscCoadd:
                 return val
         return self.psf.band
 
-    def _read_plane(self, hdu_index, dtype):
+    def _plane(self, name, hdu_index, dtype):
+        if self._plane_dir is not None:
+            return np.load(
+                os.path.join(self._plane_dir, f"hsc_z_{name}.npy"),
+                mmap_mode="r",
+            )
         if fitsio is not None:
             with fitsio.FITS(self.path, "r") as f:
                 return np.asarray(f[hdu_index].read(), dtype=dtype)
@@ -1105,22 +1111,60 @@ class HscCoadd:
     def image(self):
         """2D float32 coadd science image."""
         if self._image is None:
-            self._image = self._read_plane(1, np.float32)
+            self._image = self._plane("image", 1, np.float32)
         return self._image
 
     @property
     def mask(self):
         """2D int32 LSST bitmask plane."""
         if self._mask is None:
-            self._mask = self._read_plane(2, np.int32)
+            self._mask = self._plane("mask", 2, np.int32)
         return self._mask
 
     @property
     def variance(self):
         """2D float32 coadd variance plane."""
         if self._variance is None:
-            self._variance = self._read_plane(3, np.float32)
+            self._variance = self._plane("variance", 3, np.float32)
         return self._variance
+
+    def save_prepared(self, dest, *, offset=None, align_error=None):
+        """Write raw image, mask, and variance planes as ``.npy`` files and
+        pickle this coadd (without planes, PSF, or WCS) beside them."""
+        dest = os.fspath(dest)
+        os.makedirs(dest, exist_ok=True)
+        for name, arr in (
+            ("image", self.image),
+            ("mask", self.mask),
+            ("variance", self.variance),
+        ):
+            np.save(os.path.join(dest, f"hsc_z_{name}.npy"), arr)
+        state = dict(self.__dict__)
+        for key in ("_image", "_mask", "_variance", "_psf", "_plane_dir", "wcs"):
+            state[key] = None
+        state["offset"] = offset
+        state["align_error"] = align_error
+        pkl = os.path.join(dest, "hsc_z.pkl")
+        with open(pkl, "wb") as f:
+            pickle.dump(state, f, protocol=pickle.HIGHEST_PROTOCOL)
+        return pkl
+
+    @classmethod
+    def load_prepared(cls, path):
+        """Open a coadd written by :meth:`save_prepared`, mapping its planes read-only."""
+        path = os.fspath(path)
+        plane_dir, pkl = (
+            (path, os.path.join(path, "hsc_z.pkl"))
+            if os.path.isdir(path)
+            else (os.path.dirname(path), path)
+        )
+        with open(pkl, "rb") as f:
+            state = pickle.load(f)
+        obj = cls.__new__(cls)
+        obj.__dict__.update(state)
+        obj._plane_dir = plane_dir
+        obj.wcs = WCS(obj.wcs_header)
+        return obj
 
     @property
     def psf(self):
@@ -1136,20 +1180,6 @@ class HscCoadd:
             if name in self.mask_bits:
                 bits |= 1 << self.mask_bits[name]
         return bits
-
-    def crop(self, ra_deg, dec_deg, reach):
-        """Keep in memory only the pixels within ``reach`` of the box that these positions span."""
-        x, y = self.wcs.all_world2pix(ra_deg, dec_deg, 0)
-        (r0, r1), (c0, c1) = (
-            np.clip([np.floor(p.min()) - reach, np.ceil(p.max()) + reach + 1], 0, n)
-            .astype(int)
-            for p, n in zip((y, x), self.shape)
-        )
-        self._image, self._mask, self._variance = (
-            plane[r0:r1, c0:c1].copy()
-            for plane in (self.image, self.mask, self.variance)
-        )
-        self._corner = (r0, c0)
 
     def extract_stamps(
         self,
@@ -1244,7 +1274,7 @@ class HscCoadd:
         idx = np.where(in_bounds)[0]
         pos_rc = np.column_stack((y_pix[idx], x_pix[idx]))
         (im_v, ip_rc, off_rc), (mask_v, _, _), (var_v, _, _) = (
-            slice_stamps(plane, pos_rc, rad, self._corner)
+            slice_stamps(plane, pos_rc, rad)
             for plane in (self.image, self.mask, self.variance)
         )
 

@@ -1163,7 +1163,6 @@ class HscZBand():
 
         self._coadd = HscCoadd(path)
         self.offset = galaxy_astrometric_offset(self._coadd, *galaxies)
-        self._coadd.crop(ra, dec, PATCH_SIZE // 2)
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
 
     def stamps(self, ra, dec, noise=None):

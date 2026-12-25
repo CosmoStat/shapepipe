@@ -639,13 +639,18 @@ def test_coadd_psf_degree2_spatial_variation_and_header_filter(tmp_path):
     psf = coadd.psf
     assert psf.band == "z"
 
-    # Cropped to the sky around some positions, the coadd gives the same stamps.
+    # Prepared coadd maps its planes read-only and gives bit-identical stamps.
     pos = np.array([[60.2, 300.7], [90.9, 340.1], [2.0, 330.0]])
     sky = coadd.wcs.all_pix2world(pos, 0).T
-    whole = coadd.extract_stamps(*sky)
-    coadd.crop(*sky, reach=40)
-    assert coadd.image.shape == (122, 132)
-    part = coadd.extract_stamps(*sky)
+    off = hsc.AstrometricOffset(0.02, -0.01, 0.003, 0.004, 0.02, 0.02, 42)
+    whole = coadd.extract_stamps(*sky, astrometric_offset=off)
+    prep_dir = tmp_path / "prepared"
+    pkl = coadd.save_prepared(prep_dir, offset=off, align_error=None)
+    loaded = hsc.HscCoadd.load_prepared(pkl)
+    assert loaded.offset == off
+    assert loaded.align_error is None
+    assert isinstance(loaded.image, np.memmap) and not loaded.image.flags.writeable
+    part = loaded.extract_stamps(*sky, astrometric_offset=loaded.offset)
     for key in ("image", "weight", "flag", "mask", "psf", "int_pos", "offsets"):
         np.testing.assert_array_equal(getattr(whole, key), getattr(part, key))
 
