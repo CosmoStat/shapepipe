@@ -99,13 +99,15 @@ rule tile_detect:
     resources:
         mem_mb = lambda wc, attempt: 8000 * attempt,
     shell:
+        # Tractor and the apertures read data's r image in inputs.tiles, but a simulated
+        # tile's only here: a simulation names it differently there.
         sp_shell(
             "tile_detect", "config_tile_Sx.ini",
             post=(
                 'if [ $rc -eq 0 ]; then\n'
                 '  rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"\n'
                 'fi\n'
-                if config["clean"] else ""
+                if config["clean"] and INPUT_TYPE == "data" else ""
             ),
         )
 

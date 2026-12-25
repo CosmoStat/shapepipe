@@ -33,6 +33,13 @@ def test_rule_set_matches_input_mode(campaign, dag):
     assert dag.rule_names == expected
 
 
+def test_a_simulated_tile_keeps_its_r_image_for_the_photometry(campaign, dag):
+    """Tractor and the apertures find a simulated tile's r image and weight only
+    where tile_get_images put them; data's are in inputs.tiles too."""
+    for job in dag.jobs_for("tile_detect"):
+        assert ("run_sp_tile_Git" in job.shellcmd) is (campaign.input_type == "data")
+
+
 def test_clean_exposure_waits_on_persist_iff_psf(campaign, dag):
     """An exposure is deleted after what is kept of it is written, and after the
     tiles made of it have read it, which they do: they read the exposures until their final catalogue exists."""
