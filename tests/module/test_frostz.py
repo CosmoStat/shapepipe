@@ -518,3 +518,83 @@ def test_numba_underflow_falls_back_to_numpy_leaving_normal_rows_exact(
     res_norm = bundle.fit(flux[1:], err[1:], ok[1:], mag[1:], seed=7, backend="numba")
     for col in ("Z_PHOT", "Z_SIGMA", "ODDS", "CHI2_MIN", "B_LN", "V_DCR"):
         np.testing.assert_array_equal(res_nb[col][1:], res_norm[col])
+
+
+def test_fit_catalogue_uses_2d_table_for_ur_only_and_keeps_other_bands_exact(
+    bundle_path, galaxies
+):
+    """u,r-only rows in fit_catalogue take (B_LN, V_DCR) from the 2D (r_0, u - r)
+    table while keeping frostz Z_PHOT; 5-band, r+i, NaN-flux, and min_bands=3
+    rows behave untouched."""
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        galaxy_ur_spectral_moments,
+    )
+
+    n = 9
+    oids = np.array([10**12 + 144300 * 10**6 + i for i in range(1, n + 1)], dtype=np.int64)
+    cols = {"OBJECT_ID": oids}
+    base_f = galaxies["flux"][:n].copy()
+    base_e = galaxies["err"][:n].copy()
+    ok = np.zeros((n, len(BANDS)), dtype=bool)
+    ok[0, :5] = True  # 5-band
+    ok[1, [0, 2]] = True  # u,r valid
+    ok[2, [0, 2]] = True  # u,r with negative u flux
+    base_f[2, 0] = -0.04
+    ok[3, [2, 3]] = True  # r,i valid
+    ok[4, [0, 2]] = True  # u,r with NaN u flux -> unusable
+    base_f[4, 0] = np.nan
+    ok[5, [0, 2]] = True  # u,r with non-positive r flux -> invalid in frostz, must stay invalid
+    base_f[5, 2] = -0.05
+    ok[6, [0, 2, 5]] = True  # u,r,z2 -> 3-band, must stay untouched
+    ok[7, [0, 2]] = True  # u,r with err <= 0 in u -> unusable
+    base_e[7, 0] = 0.0
+    ok[8, [0, 2]] = True  # u,r valid with sentinel MAG_AUTO=99.0 -> r luptitude fallback
+    for bi, b in enumerate(BANDS):
+        cols[f"FLUX_SW_{b}"] = base_f[:, bi].astype(np.float32)
+        cols[f"FLUXERR_SW_{b}"] = base_e[:, bi].astype(np.float32)
+        cols[f"FLUX_GAAP_{b}"] = base_f[:, bi].astype(np.float32)
+        cols[f"FLUXERR_GAAP_{b}"] = base_e[:, bi].astype(np.float32)
+        cols[f"OK_{b}"] = ok[:, bi]
+
+    mag_r_dered = np.array([22.0, 22.5, 24.0, 23.0, 23.0, 23.0, 22.0, 23.0, 99.0], dtype=np.float64)
+    bundle = load_bundle(bundle_path)
+    res_cat = bundle.fit_catalogue(cols, flux_mode="shape_weighted", mag_r_dered=mag_r_dered)
+    res_raw = bundle.fit(
+        base_f.astype(np.float32).astype(float),
+        base_e.astype(np.float32).astype(float),
+        ok,
+        prior_magnitude(cols),
+        seed=int(oids[0]),
+    )
+
+    for idx in (0, 3, 6):
+        for col in ("Z_PHOT", "B_LN", "V_DCR", "CHROM_VALID"):
+            assert res_cat[col][idx] == res_raw[col][idx], (idx, col)
+
+    ur_idx = [1, 2, 8]
+    exp_b, exp_v = galaxy_ur_spectral_moments(
+        mag_r_dered[ur_idx],
+        base_f[ur_idx, 0].astype(np.float32),
+        base_f[ur_idx, 2].astype(np.float32),
+    )
+    np.testing.assert_array_equal(res_cat["Z_PHOT"][ur_idx], res_raw["Z_PHOT"][ur_idx])
+    np.testing.assert_allclose(res_cat["B_LN"][ur_idx], exp_b.astype(np.float32), atol=0.0)
+    np.testing.assert_allclose(res_cat["V_DCR"][ur_idx], exp_v.astype(np.float32), atol=0.0)
+    assert np.all(res_cat["CHROM_VALID"][ur_idx])
+
+    for bad_idx in (4, 5, 7):
+        assert not res_cat["CHROM_VALID"][bad_idx]
+        assert np.isnan(res_cat["B_LN"][bad_idx]) and np.isnan(res_cat["V_DCR"][bad_idx])
+
+    # Omitting mag_r_dered or using non-shape_weighted flux_mode leaves frostz untouched
+    res_nomag = bundle.fit_catalogue(cols, flux_mode="shape_weighted", mag_r_dered=None)
+    np.testing.assert_array_equal(res_nomag["B_LN"], res_raw["B_LN"])
+    np.testing.assert_array_equal(res_nomag["V_DCR"], res_raw["V_DCR"])
+    res_gaap = bundle.fit_catalogue(cols, flux_mode="gaap", mag_r_dered=mag_r_dered)
+    np.testing.assert_array_equal(res_gaap["B_LN"], res_raw["B_LN"])
+
+    res_m3 = bundle.fit_catalogue(
+        cols, flux_mode="shape_weighted", min_bands=3, mag_r_dered=mag_r_dered
+    )
+    assert res_m3["CHROM_VALID"][0] and res_m3["CHROM_VALID"][6]
+    assert not res_m3["CHROM_VALID"][1] and not res_m3["CHROM_VALID"][2]

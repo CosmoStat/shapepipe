@@ -278,11 +278,11 @@ def test_galaxy_mag_fallback_and_r_alone_chromatic_psf(tmp_path):
     """r-magnitude fallback clamps at the table ends, falls back to the overall
     mean on sentinel/NaN magnitudes, leaves own-colour rows bit-exact, and works
     for chromatic r-alone runs without frostz_sed."""
-    mags = np.array([15.0, 22.2669, 24.7199, 28.0, 99.0, np.nan])
+    mags = np.array([15.0, GALAXY_MAG_KNOTS[3], GALAXY_MAG_KNOTS[8], 28.0, 99.0, np.nan])
     b, v, g = galaxy_fallback_spectral_moments(mags).values()
     assert b[0] == GALAXY_MAG_BLN[0] and b[3] == GALAXY_MAG_BLN[-1]
     assert b[1] == pytest.approx(GALAXY_MAG_BLN[3], rel=1e-6)
-    assert b[2] > b[1] + 0.005  # faint galaxies are much bluer than r ~ 22.3
+    assert b[2] > b[1] + 0.004  # faint galaxies are much bluer than r ~ 21.5
     assert b[4] == MEAN_GALAXY_BLN_644 and b[5] == MEAN_GALAXY_BLN_644
     assert v[4] == MEAN_GALAXY_VDCR and v[5] == MEAN_GALAXY_VDCR
     assert g[1] == pytest.approx(GALAXY_MAG_BLN_HSC_G[3]) and g[4] == MEAN_GALAXY_BLN_HSC_G
@@ -292,7 +292,7 @@ def test_galaxy_mag_fallback_and_r_alone_chromatic_psf(tmp_path):
 
     # load_tile_sed: None when non-chromatic without frostz_sed; mag fallback when chromatic
     cat = np.array(
-        [(1, 22.2669), (2, 24.7199), (3, 99.0)],
+        [(1, float(GALAXY_MAG_KNOTS[3])), (2, float(GALAXY_MAG_KNOTS[8])), (3, 99.0)],
         dtype=[("NUMBER", "i8"), ("MAG_AUTO", "f4")],
     )
     log = logging.getLogger("test_colour_term")
@@ -631,3 +631,143 @@ def test_load_tile_sed_applies_milky_way_dust_and_dereddens_fallback_mag(tmp_pat
     )
     np.testing.assert_allclose(r_alone["b_ln"][1:], expected_b[1:], atol=1e-6)
     np.testing.assert_allclose(r_alone["v_dcr_45"][1:], expected_v[1:], atol=1e-7)
+
+
+def test_galaxy_ur_2d_table_and_fitter_roundtrip(tmp_path):
+    """2D (r_0, u - r) bilinear lookup handles negative u fluxes via luptitudes,
+    falls back cleanly on non-finite inputs, and fit_colour_relation recovers
+    synthetic 1D and 2D (B_LN, V_DCR) tables with per-galaxy 5-band filtering."""
+    from shapepipe.modules.frostz_package.fit_colour_relation import (
+        DEFAULT_UR_KNOTS,
+        SHEAR_MASKS,
+        discover_final_cats,
+        fit_from_catalogues,
+        main as fit_colour_main,
+    )
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        GALAXY_UR_BLN,
+        GALAXY_UR_BSOFT_R,
+        GALAXY_UR_BSOFT_U,
+        GALAXY_UR_COLOUR_KNOTS,
+        GALAXY_UR_VDCR,
+        asinh_magnitude,
+        galaxy_ur_spectral_moments,
+    )
+
+    fr_knot = 10.0 ** ((23.9 - 22.5) / 2.5)
+    mu_r = float(asinh_magnitude(np.array([fr_knot]), GALAXY_UR_BSOFT_R)[0])
+    target_mu_u = mu_r + float(GALAXY_UR_COLOUR_KNOTS[4])
+    fu_knot = 2.0 * GALAXY_UR_BSOFT_U * math.sinh(
+        (23.9 - target_mu_u) * math.log(10.0) / 2.5 - math.log(GALAXY_UR_BSOFT_U)
+    )
+    mags = np.array([float(GALAXY_MAG_KNOTS[5]), 23.5, 99.0, 23.0])
+    fu = np.array([fu_knot, -0.05, fu_knot, np.nan])
+    fr = np.array([fr_knot, 0.5, fr_knot, fr_knot])
+    b_ur, v_ur = galaxy_ur_spectral_moments(mags, fu, fr)
+    assert np.all(np.isfinite(b_ur)) and np.all(np.isfinite(v_ur))
+    assert b_ur[0] == pytest.approx(GALAXY_UR_BLN[5, 4], abs=1e-7)
+    assert v_ur[0] == pytest.approx(GALAXY_UR_VDCR[5, 4], abs=1e-8)
+
+    fb_23 = galaxy_fallback_spectral_moments(np.array([23.0]))
+    assert b_ur[3] == pytest.approx(fb_23["b_ln"][0], abs=1e-12)
+    assert v_ur[3] == pytest.approx(fb_23["v_dcr_45"][0], abs=1e-12)
+
+    b_blue, _ = galaxy_ur_spectral_moments(
+        np.array([22.5]), np.array([fr_knot]), np.array([fr_knot])
+    )
+    b_red, _ = galaxy_ur_spectral_moments(
+        np.array([22.5]), np.array([0.05 * fr_knot]), np.array([fr_knot])
+    )
+    assert b_blue[0] > b_red[0] + 0.002
+
+    rng = np.random.default_rng(123)
+    run_dir = tmp_path / "run"
+    run_dir.mkdir()
+    # 6 five-band tiles (each also containing 200 poisoned u,r-only rows to verify
+    # per-galaxy 5-band filtering), 1 pure u,r tile, and 1 r-alone tile without B_LN.
+    for ti in range(8):
+        n_five = 600 if ti < 6 else 0
+        n_ur_only = 200 if ti < 7 else 0
+        n_obj = n_five + n_ur_only if ti < 7 else 300
+        ext_r = np.full(n_obj, 2.285 * 0.05, dtype=np.float32)
+        r0 = rng.uniform(19.2, 24.7, n_obj)
+        mag_auto = r0 + ext_r
+        fr_sim = 10.0 ** ((23.9 - r0) / 2.5)
+        ur_true = rng.uniform(0.0, 3.5, n_obj)
+        fu_sim = fr_sim * 10.0 ** (-0.4 * ur_true)
+        col_sim = asinh_magnitude(fu_sim, 0.15) - asinh_magnitude(fr_sim, 0.075)
+        b_true = 0.001 + 0.0008 * (r0 - 22.0) - 0.002 * (col_sim - 1.2)
+        v_true = 0.0047 + 0.00002 * (r0 - 22.0) - 0.00005 * (col_sim - 1.2)
+        is_five = np.zeros(n_obj, dtype=bool)
+        is_five[:n_five] = True
+        b_true = np.where(is_five, b_true, -0.5)
+        v_true = np.where(is_five, v_true, 0.5)
+        p = run_dir / f"final_cat-10{ti}-250.hdf5"
+        with h5py.File(p, "w") as f:
+            f["MAG_AUTO"] = mag_auto.astype(np.float32)
+            f["EXTINCTION_r"] = ext_r
+            if ti < 7:
+                f["B_LN"] = b_true.astype(np.float32)
+                f["V_DCR"] = v_true.astype(np.float32)
+                f["PSF_COLOUR_OWN"] = np.ones(n_obj, dtype=np.int8)
+                f["FLUX_SW_u"] = fu_sim.astype(np.float32)
+                f["FLUX_SW_r"] = fr_sim.astype(np.float32)
+                f["FLUXERR_SW_u"] = np.full(n_obj, 0.15, dtype=np.float32)
+                f["FLUXERR_SW_r"] = np.full(n_obj, 0.075, dtype=np.float32)
+                f["OK_u"] = np.ones(n_obj, dtype=bool)
+                f["OK_r"] = np.ones(n_obj, dtype=bool)
+                if ti < 6:
+                    for b in ("g", "i", "z"):
+                        f[f"OK_{b}"] = is_five
+            f["NGMIX_FLAGS_NOSHEAR"] = np.zeros(n_obj, dtype=np.int32)
+            f["NGMIX_G1_NOSHEAR"] = np.zeros(n_obj, dtype=np.float32)
+            f["NGMIX_G2_NOSHEAR"] = np.zeros(n_obj, dtype=np.float32)
+            f["NGMIX_G1_ERR_NOSHEAR"] = np.full(n_obj, 0.05, dtype=np.float32)
+            f["NGMIX_G2_ERR_NOSHEAR"] = np.full(n_obj, 0.05, dtype=np.float32)
+            # Mix NGMIX_SNR_R_NOSHEAR and NGMIX_SNR_NOSHEAR fallback across tiles
+            snr_name = "NGMIX_SNR_R_NOSHEAR" if ti % 2 == 0 else "NGMIX_SNR_NOSHEAR"
+            f[snr_name] = np.full(n_obj, 30.0, dtype=np.float32)
+            f["NGMIX_T_NOSHEAR"] = np.full(n_obj, 0.3, dtype=np.float32)
+            f["NGMIX_T_PSF_ORIG_NOSHEAR"] = np.full(n_obj, 0.2, dtype=np.float32)
+            for mcol in SHEAR_MASKS:
+                f[mcol] = np.zeros(n_obj, dtype=bool)
+
+    cats = discover_final_cats([run_dir])
+    assert len(cats) == 8
+    out_json = tmp_path / "fit.json"
+    out_mod = tmp_path / "tables_out.py"
+    fit_colour_main([
+        "--run-dir", str(run_dir),
+        "--out", str(out_json),
+        "--write-tables", str(out_mod),
+        "--workers", "1",
+    ])
+    fit = fit_from_catalogues(cats, b_soft_u=0.15, b_soft_r=0.075, n_workers=1)
+    assert fit["n_tiles"] == 6
+    assert fit["n_galaxies"] == 3600
+    assert abs(fit["cv"]["2d_r0_ur"]["dB_mean_e3"]) < 0.05
+    assert fit["cv"]["2d_r0_ur"]["R2_B"] > 0.99
+
+    # Verify interior knots recover both B_LN and V_DCR linear ground truth accurately
+    ns: dict = {}
+    exec(compile(out_mod.read_text(), str(out_mod), "exec"), ns)
+    assert ns["GALAXY_UR_BLN"].shape == (len(GALAXY_MAG_KNOTS), len(DEFAULT_UR_KNOTS))
+    assert ns["GALAXY_UR_VDCR"].shape == (len(GALAXY_MAG_KNOTS), len(DEFAULT_UR_KNOTS))
+    assert ns["GALAXY_MAG_BLN"].shape == (len(GALAXY_MAG_KNOTS),)
+    assert ns["GALAXY_MAG_BLN_HSC_G"].shape == (len(GALAXY_MAG_KNOTS),)
+    # Check interior (r0=22.5, col=1.5) -> indices (5, 5)
+    exp_b_55 = 0.001 + 0.0008 * (22.5 - 22.0) - 0.002 * (1.5 - 1.2)
+    exp_v_55 = 0.0047 + 0.00002 * (22.5 - 22.0) - 0.00005 * (1.5 - 1.2)
+    assert ns["GALAXY_UR_BLN"][5, 5] == pytest.approx(exp_b_55, abs=1e-4)
+    assert ns["GALAXY_UR_VDCR"][5, 5] == pytest.approx(exp_v_55, abs=1e-5)
+
+    # Missing required shear-selection column must raise KeyError rather than silently skipping cuts
+    bad_cat = tmp_path / "final_cat-999-999.hdf5"
+    with h5py.File(bad_cat, "w") as f:
+        f["MAG_AUTO"] = np.array([22.0], dtype=np.float32)
+        f["B_LN"] = np.array([0.003], dtype=np.float32)
+        f["V_DCR"] = np.array([0.0047], dtype=np.float32)
+        for b in ("u", "g", "r", "i", "z"):
+            f[f"OK_{b}"] = np.array([True])
+    with pytest.raises(KeyError, match="missing required columns"):
+        fit_from_catalogues([bad_cat], no_dust=True, n_workers=1)

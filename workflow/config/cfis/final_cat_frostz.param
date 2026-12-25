@@ -11,7 +11,9 @@ ODDS
 CHI2_MIN
 
 # Intrinsic (above-Milky-Way, dereddened) spectral moments, in r and (B_LN_HSC_G)
-# in Subaru g, from the photo-z posterior, and whether they were measured. The chromatic PSF
+# in Subaru g, and whether they were measured. B_LN and V_DCR come from the photo-z
+# posterior for >=3 bands (or r,i) and from the calibrated 2D (r_0, u - r) table for
+# u,r-only detections; B_LN_HSC_G comes from the photo-z posterior. The chromatic PSF
 # reddens them by the line-of-sight Milky Way E(B-V) at evaluation time.
 B_LN
 V_DCR

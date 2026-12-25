@@ -103,30 +103,27 @@ _FAINT_VDCR_MAG_KNOTS = np.array([19.75, 20.25, 20.75, 21.25, 21.75, 22.25], dty
 _FAINT_VDCR_VALUES = np.array([0.004761, 0.004753, 0.004748, 0.004741, 0.004737, 0.004735], dtype=np.float64)
 FAINT_STAR_MAG_VDCR = np.interp(FAINT_STAR_MAG_KNOTS, _FAINT_VDCR_MAG_KNOTS, _FAINT_VDCR_VALUES)
 
-# Mean UNIONS shear-sample r-band spectral moments on LAM_REF_NM=644.20 nm,
-# measured on 240 five-band tiles (4.87M shear galaxies, inverse-variance
-# weighted) as a function of dereddened r magnitude. Used for galaxies without
-# their own frostz colour, including r-alone tiles.
-MEAN_GALAXY_BLN_644: float = 0.004386
-MEAN_GALAXY_VDCR: float = 0.0047894
+from shapepipe.modules.jax_psf_package._galaxy_colour_tables import (
+    GALAXY_MAG_BLN,
+    GALAXY_MAG_BLN_HSC_G,
+    GALAXY_MAG_KNOTS,
+    GALAXY_MAG_VDCR,
+    GALAXY_UR_BLN,
+    GALAXY_UR_BSOFT_R,
+    GALAXY_UR_BSOFT_U,
+    GALAXY_UR_COLOUR_KNOTS,
+    GALAXY_UR_VDCR,
+    MEAN_GALAXY_BLN_644,
+    MEAN_GALAXY_BLN_HSC_G,
+    MEAN_GALAXY_VDCR,
+)
+
 # Milky Way dust reddening shift of r-band spectral moments per unit SFD E(B-V)
 # (Fitzpatrick 1999 R_V=3.1 with the 0.86 Schlafly & Finkbeiner 2011 factor
 # across the MegaCam r transmission): dust reddens the observed spectrum,
 # lowering b_ln and V_DCR relative to the dereddened galaxy moments.
 MW_DUST_DBLN_PER_EBV: float = -0.01299
 MW_DUST_DVDCR_PER_EBV: float = -1.15e-4
-GALAXY_MAG_KNOTS = np.array(
-    [19.2632, 20.5745, 21.5671, 22.2669, 22.7677, 23.2667, 23.7618, 24.2508, 24.7199, 25.1690],
-    dtype=np.float64,
-)
-GALAXY_MAG_BLN = np.array(
-    [0.003524, 0.002369, 0.000999, 0.000867, 0.001678, 0.003129, 0.004685, 0.005903, 0.006691, 0.007187],
-    dtype=np.float64,
-)
-GALAXY_MAG_VDCR = np.array(
-    [0.0047626, 0.0046939, 0.0046592, 0.0046875, 0.0047295, 0.0047734, 0.0048078, 0.0048304, 0.0048452, 0.0048552],
-    dtype=np.float64,
-)
 
 # The colour term of Subaru g. The PSF model that comes with the coadds is one for
 # every object; T of an object's PSF is the model's times exp(hsc_g_dlnT). Fitted on
@@ -138,13 +135,6 @@ HSC_G_P_SEE: float = 0.514
 HSC_G_DT_OPT_ARCSEC2: float = -0.0173
 HSC_G_BLN_REF: float = -0.02445
 HSC_G_OFFSET: float = 0.00135
-# Mean b_ln_hsc_g of the shear sample, overall and at GALAXY_MAG_KNOTS, and its shift
-# per unit SFD E(B-V), by the dust law of MW_DUST_DBLN_PER_EBV.
-MEAN_GALAXY_BLN_HSC_G: float = -0.00794
-GALAXY_MAG_BLN_HSC_G = np.array(
-    [-0.02485, -0.02169, -0.01668, -0.01271, -0.00947, -0.00649, -0.00414, -0.00199, -0.00022, 0.00075],
-    dtype=np.float64,
-)
 MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
 
 
@@ -282,6 +272,69 @@ def redden_moments(moments, ebv):
             ("b_ln_hsc_g", MW_DUST_DBLN_HSC_G_PER_EBV),
         )
     }
+
+
+def asinh_magnitude(flux: np.ndarray, b_soft: float) -> np.ndarray:
+    """Return AB asinh magnitude (luptitude) for flux in microJy."""
+    f = np.asarray(flux, dtype=np.float64)
+    b = float(b_soft)
+    return 23.9 - (2.5 / math.log(10.0)) * (np.arcsinh(f / (2.0 * b)) + math.log(b))
+
+
+def galaxy_ur_spectral_moments(
+    mag_r: Optional[np.ndarray],
+    flux_u: np.ndarray,
+    flux_r: np.ndarray,
+) -> tuple[np.ndarray, np.ndarray]:
+    """Mean five-band shear-sample ``(b_ln, v_dcr_45)`` from dereddened ``(r_0, u - r)``.
+
+    Evaluates bilinear interpolation on ``(GALAXY_MAG_KNOTS, GALAXY_UR_COLOUR_KNOTS)``
+    using the difference of ``u`` and ``r`` asinh magnitudes so low-S/N and
+    negative ``u`` fluxes remain finite without selection bias. Rows lacking
+    valid ``mag_r`` use ``asinh_magnitude(flux_r, GALAXY_UR_BSOFT_R)``; rows
+    with non-finite ``flux_u`` or ``flux_r`` fall back to
+    :func:`galaxy_fallback_spectral_moments`.
+    """
+    fu = np.asarray(flux_u, dtype=np.float64)
+    fr = np.asarray(flux_r, dtype=np.float64)
+    n = len(fu)
+    fb = galaxy_fallback_spectral_moments(mag_r, n=n)
+    fb_b, fb_v = fb["b_ln"], fb["v_dcr_45"]
+
+    ok_f = np.isfinite(fu) & np.isfinite(fr)
+    if not np.any(ok_f):
+        return fb_b, fb_v
+
+    mu_u = asinh_magnitude(np.where(ok_f, fu, 0.0), GALAXY_UR_BSOFT_U)
+    mu_r = asinh_magnitude(np.where(ok_f, fr, 0.0), GALAXY_UR_BSOFT_R)
+    col = mu_u - mu_r
+
+    if mag_r is None:
+        r0 = mu_r
+    else:
+        mr = np.asarray(mag_r, dtype=np.float64)
+        ok_m = np.isfinite(mr) & (mr > 0.0) & (mr < 50.0)
+        r0 = np.where(ok_m, mr, mu_r)
+
+    k1 = GALAXY_MAG_KNOTS
+    k2 = GALAXY_UR_COLOUR_KNOTS
+    n1, n2 = len(k1), len(k2)
+    c1 = np.clip(r0, k1[0], k1[-1])
+    c2 = np.clip(col, k2[0], k2[-1])
+    i1 = np.clip(np.searchsorted(k1, c1, side="right") - 1, 0, n1 - 2)
+    i2 = np.clip(np.searchsorted(k2, c2, side="right") - 1, 0, n2 - 2)
+    t1 = (c1 - k1[i1]) / (k1[i1 + 1] - k1[i1])
+    t2 = (c2 - k2[i2]) / (k2[i2 + 1] - k2[i2])
+
+    b0 = (1.0 - t2) * GALAXY_UR_BLN[i1, i2] + t2 * GALAXY_UR_BLN[i1, i2 + 1]
+    b1 = (1.0 - t2) * GALAXY_UR_BLN[i1 + 1, i2] + t2 * GALAXY_UR_BLN[i1 + 1, i2 + 1]
+    b_ur = (1.0 - t1) * b0 + t1 * b1
+
+    v0 = (1.0 - t2) * GALAXY_UR_VDCR[i1, i2] + t2 * GALAXY_UR_VDCR[i1, i2 + 1]
+    v1 = (1.0 - t2) * GALAXY_UR_VDCR[i1 + 1, i2] + t2 * GALAXY_UR_VDCR[i1 + 1, i2 + 1]
+    v_ur = (1.0 - t1) * v0 + t1 * v1
+
+    return np.where(ok_f, b_ur, fb_b), np.where(ok_f, v_ur, fb_v)
 
 
 def _read_gaia_table(

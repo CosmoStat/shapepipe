@@ -6,7 +6,10 @@ galaxy's PSF, from the Tractor's six-band fluxes.
 Each template has one free amplitude, marginalised analytically. The prior
 depends on the r magnitude. All outputs are summaries of the joint posterior
 in redshift and template; ``B_LN``, ``V_DCR`` and ``B_LN_HSC_G`` are its means
-for the dereddened galaxy above the Milky Way.
+for the dereddened galaxy above the Milky Way, except that
+:meth:`FrostzBundle.fit_catalogue` replaces ``B_LN`` and ``V_DCR`` on
+``{u, r}``-only ``shape_weighted`` objects with the calibrated 2D
+``(r_0, u - r)`` lookup table.
 
 Supports adaptive execution across ``backend`` in
 ``{'auto', 'gpu', 'cpu', 'jax', 'numba', 'numpy'}``:
@@ -834,11 +837,17 @@ class FrostzBundle:
         backend: str = "auto",
         flux_mode: str = "shape_weighted",
         min_bands: int = MIN_BANDS,
+        mag_r_dered: np.ndarray | None = None,
     ) -> dict[str, np.ndarray]:
         """Fit an in-memory Tractor photometry dict and optionally write Parquet.
 
         :class:`~shapepipe.modules.tractor_package.TractorPhotometry` calls it with the
-        photometry it has just made.
+        photometry it has just made. When ``flux_mode="shape_weighted"`` and
+        ``mag_r_dered`` is provided, valid objects with only ``u`` and ``r``
+        usable receive ``B_LN`` and ``V_DCR`` from the calibrated 2D
+        ``(r_0, u - r)`` lookup table in
+        :mod:`~shapepipe.modules.jax_psf_package.colour_term`, while retaining
+        ``frostz`` redshift columns and ``B_LN_HSC_G``.
         """
         mode = str(flux_mode).strip().lower()
         if mode not in FLUX_MODES:
@@ -860,16 +869,45 @@ class FrostzBundle:
         def stack(prefix):
             return np.stack([cat[f"{prefix}_{b}"] for b in BANDS], axis=1)
 
+        f_mat = stack(f_pref).astype(float)
+        e_mat = stack(e_pref).astype(float)
+        ok_mat = stack("OK").astype(bool)
+
         res = self.fit(
-            stack(f_pref).astype(float),
-            stack(e_pref).astype(float),
-            stack("OK").astype(bool),
+            f_mat,
+            e_mat,
+            ok_mat,
             prior_magnitude(cat),
             seed=int(object_id[0]) if len(object_id) else 0,
             n_workers=n_workers,
             backend=backend,
             min_bands=int(min_bands),
         )
+
+        # Valid shape-weighted objects observed only in u and r use the
+        # calibrated 2D (r_0, u - r) table for r-band PSF spectral moments
+        # instead of 2-band template fitting, preserving CHROM_VALID parity.
+        if int(min_bands) <= 2 and mode == "shape_weighted" and mag_r_dered is not None:
+            usable = ok_mat & np.isfinite(f_mat) & np.isfinite(e_mat) & (e_mat > 0.0)
+            ur_only = (
+                usable[:, 0]
+                & usable[:, 2]
+                & (~np.any(usable[:, (1, 3, 4, 5)], axis=1))
+                & np.isfinite(res["B_LN"])
+                & np.isfinite(res["V_DCR"])
+            )
+            if np.any(ur_only):
+                from shapepipe.modules.jax_psf_package.colour_term import (
+                    galaxy_ur_spectral_moments,
+                )
+
+                mr = np.asarray(mag_r_dered, dtype=np.float64)[ur_only]
+                b_ur, v_ur = galaxy_ur_spectral_moments(
+                    mr, f_mat[ur_only, 0], f_mat[ur_only, 2]
+                )
+                res["B_LN"][ur_only] = b_ur.astype(res["B_LN"].dtype)
+                res["V_DCR"][ur_only] = v_ur.astype(res["V_DCR"].dtype)
+
         if output_path is not None:
             import pyarrow as pa
             import pyarrow.parquet as pq

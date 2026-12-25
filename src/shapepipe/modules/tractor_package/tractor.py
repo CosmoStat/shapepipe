@@ -1170,6 +1170,13 @@ class TractorPhotometry:
             fz_be = self.frostz_backend
             if not fz_be:
                 fz_be = "gpu" if eng_name == "jax_gpu" else "cpu"
+            mr_raw = np.asarray(cat["MAG_AUTO"], dtype=np.float64)
+            ok_mr = np.isfinite(mr_raw) & (mr_raw > 0.0) & (mr_raw < 50.0)
+            mag_r_dered = np.where(
+                ok_mr,
+                mr_raw - np.asarray(ext_dict["r"], dtype=np.float64),
+                mr_raw,
+            )
             fz_res = load_bundle(self.frostz_bundle_path).fit_catalogue(
                 columns,
                 output_path=fz_out,
@@ -1177,6 +1184,7 @@ class TractorPhotometry:
                 backend=fz_be,
                 flux_mode=self.frostz_flux_mode,
                 min_bands=self.frostz_min_bands,
+                mag_r_dered=mag_r_dered,
             )
             fz_sec = time.perf_counter() - t_fz
             metadata["frostz_sec"] = float(fz_sec)

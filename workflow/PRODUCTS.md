@@ -26,7 +26,7 @@ meanings are fixed:**
 | `FLUXERR_SW_<band>` | its 1σ error, in the same units and with the same correction: pixel noise, and the scatter that the tile's PSF leaves in its own stars' fluxes |
 | `OK_<band>` | whether the band was measured for the object: at most half of the galaxy's light, by its model profile, falls on pixels without data |
 | `Z_PHOT` | frostz's photo-z, the posterior median; NaN with fewer than two bands |
-| `B_LN`, `V_DCR` | intrinsic r-band spectral moments of the galaxy above the Milky Way (dereddened), from frostz's posterior; the chromatic PSF reddens them by line-of-sight `E(B-V)` when evaluating the galaxy's PSF |
+| `B_LN`, `V_DCR` | intrinsic r-band spectral moments of the galaxy above the Milky Way (dereddened), from frostz's posterior for three or more bands (or `{r, i}`) and from the calibrated 2D `(r_0, u - r)` lookup table for `{u, r}`-only detections; the chromatic PSF reddens them by line-of-sight `E(B-V)` when evaluating the galaxy's PSF |
 | `N_POINT` | number of contributing exposures whose main-array pointing hull (CCDs 0–35, gaps filled, `exp_maps.py`) covers the row's sky position |
 
 Each tile's `final_cat-<ID>.hdf5` also has the attributes `PHOTOMETRY_BANDS`,
