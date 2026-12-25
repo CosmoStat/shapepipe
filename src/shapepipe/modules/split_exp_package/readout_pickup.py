@@ -97,9 +97,15 @@ def _mean_half(chips):
     halves, owner = _halves(chips)
     sky, noise = np.transpose([_sky(chip) for chip in chips])
     mean = np.zeros(halves[0].shape, dtype=np.float32)
+    buf = np.empty_like(mean)
     for image, chip in zip(halves, owner):
-        pixels = (image - sky[chip]) / noise[chip]
-        mean += np.where(np.abs(pixels) < 5, pixels, 0)
+        n = float(noise[chip])
+        if not (n > 0.0 and np.isfinite(n)):
+            continue
+        np.subtract(image, np.float32(sky[chip]), out=buf, casting="unsafe")
+        buf /= np.float32(n)
+        buf[np.abs(buf) >= np.float32(5.0)] = np.float32(0.0)
+        mean += buf
     mean = gaussian_filter1d(mean, SMOOTH, axis=0)
     mean = np.abs(mean - median_filter(mean, (1, 9)))
     mean /= 1.4826 * np.median(mean[::3, MARGIN:-MARGIN:3])

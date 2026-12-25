@@ -10,6 +10,9 @@ single exposure into separate files.
 
 """
 
+import io
+from pathlib import Path
+
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
@@ -103,56 +106,60 @@ class SplitExposures(object):
         """
         header_file = np.zeros(self._n_hdu, dtype="O")
 
-        hdu_list = fits.open(exp_path)
-        if len(hdu_list) != self._n_hdu + 1:
-            raise ValueError(
-                f"Image {exp_path} has {len(hdu_list)} + 1 HDUs,"
-                + f" expected were {self._n_hdu} + 1"
-            )
-
-        # Only a whole MegaCam exposure shows the pattern its chips share.
-        if save_header and self._n_hdu == 40:
-            peaks = subtract_pickup([hdu.data for hdu in hdu_list[1:]])
-            print(
-                f"{exp_path}: readout pickup peaks at"
-                + f" {peaks[0]:.1f} and {peaks[1]:.1f} sigma"
-            )
-
-        for idx in range(1, self._n_hdu + 1):
-
-            h = hdu_list[idx].header
-
-            # d = fits.getdata(exp_path, idx)
-            try:
-                d = hdu_list[idx].data
-            except TypeError as e:
-                msg = (
-                    f"Error retrieving data of HDU #{idx} of image {exp_path}."
-                    + f" Check if image file is complete."
+        # Read the MEF sequentially into memory rather than memory-mapping it
+        # over a network filesystem, which stalls under concurrent splitting.
+        raw = Path(exp_path).read_bytes()
+        with fits.open(io.BytesIO(raw), memmap=False) as hdu_list:
+            if len(hdu_list) != self._n_hdu + 1:
+                raise ValueError(
+                    f"Image {exp_path} has {len(hdu_list)} + 1 HDUs,"
+                    + f" expected were {self._n_hdu} + 1"
                 )
-                print(msg, e)
-                raise
 
-            if transf_int:
-                d = d.astype(np.int16)
+            # Only a whole MegaCam exposure shows the pattern its chips share.
+            chips = None
+            if save_header and self._n_hdu == 40:
+                chips = [hdu.data for hdu in hdu_list[1:]]
+                peaks = subtract_pickup(chips)
+                print(
+                    f"{exp_path}: readout pickup peaks at"
+                    + f" {peaks[0]:.1f} and {peaks[1]:.1f} sigma"
+                )
 
-            file_name = (
-                f"{self._output_dir}/{output_suffix}"
-                + f"{self._file_number_string}-{str(idx-1)}.fits"
-            )
+            for idx in range(1, self._n_hdu + 1):
 
-            new_file = file_io.FITSCatalogue(
-                file_name, open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite
-            )
-            new_file.save_as_fits(data=d, image=True, image_header=h)
+                h = hdu_list[idx].header
 
-            if save_header:
                 try:
-                    w = WCS(h)
-                except Exception:
-                    print(f"WCS error for file {exp_path}")
+                    d = chips[idx - 1] if chips is not None else hdu_list[idx].data
+                except TypeError as e:
+                    msg = (
+                        f"Error retrieving data of HDU #{idx} of image {exp_path}."
+                        + f" Check if image file is complete."
+                    )
+                    print(msg, e)
                     raise
-                header_file[idx - 1] = {"WCS": w, "header": h.tostring()}
+
+                if transf_int:
+                    d = d.astype(np.int16)
+
+                file_name = (
+                    f"{self._output_dir}/{output_suffix}"
+                    + f"{self._file_number_string}-{str(idx-1)}.fits"
+                )
+
+                new_file = file_io.FITSCatalogue(
+                    file_name, open_mode=file_io.BaseCatalogue.OpenMode.ReadWrite
+                )
+                new_file.save_as_fits(data=d, image=True, image_header=h)
+
+                if save_header:
+                    try:
+                        w = WCS(h)
+                    except Exception:
+                        print(f"WCS error for file {exp_path}")
+                        raise
+                    header_file[idx - 1] = {"WCS": w, "header": h.tostring()}
 
         if save_header:
             file_name = (

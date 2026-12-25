@@ -105,3 +105,25 @@ def test_without_pickup_bit_for_bit(tmp_path):
     """Chips that share nothing are written as they were delivered."""
     chips = _counts(_sky_and_stars(np.random.default_rng(4)))
     npt.assert_array_equal(_split(tmp_path, chips), chips)
+
+
+def test_mean_half_matches_numpy_reference():
+    """In-place float32 _mean_half matches the float64 NumPy reference."""
+    from scipy.ndimage import gaussian_filter1d, median_filter
+    from shapepipe.modules.split_exp_package import readout_pickup as rp
+
+    rng = np.random.default_rng(11)
+    chips = [rng.integers(250, 350, size=(120, 200), dtype=np.int16) for _ in range(4)]
+    got = rp._mean_half(chips)
+
+    halves, owner = rp._halves(chips)
+    sky, noise = np.transpose([rp._sky(c) for c in chips])
+    ref = np.zeros(halves[0].shape, dtype=np.float32)
+    for image, chip in zip(halves, owner):
+        pixels = (image - sky[chip]) / noise[chip]
+        ref += np.where(np.abs(pixels) < 5, pixels, 0)
+    ref = gaussian_filter1d(ref, rp.SMOOTH, axis=0)
+    ref = np.abs(ref - median_filter(ref, (1, 9)))
+    ref /= 1.4826 * np.median(ref[::3, rp.MARGIN : -rp.MARGIN : 3])
+    ref[:, : rp.MARGIN] = ref[:, -rp.MARGIN :] = 0
+    npt.assert_allclose(got, ref, rtol=1e-5, atol=1e-5)
