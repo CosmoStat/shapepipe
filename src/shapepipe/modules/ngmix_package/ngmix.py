@@ -2337,8 +2337,24 @@ class Ngmix(object):
             groups = _group_detections(pts, DOUBLE)
             xy = np.array([pts[g].mean(axis=0) for g in groups])
             ra_s, dec_s = grid.sky(xy)
-            _, nearest = objects.query(xy)
-            sed = self._sed and {k: v[nearest] for k, v in self._sed.items()}
+            dist, nearest = objects.query(xy)
+            if self._sed is not None:
+                from shapepipe.modules.jax_psf_package.colour_term import (
+                    MEAN_GALAXY_BLN_644,
+                    MEAN_GALAXY_VDCR,
+                )
+                matched = dist <= 1.0
+                sed = {
+                    "b_ln": np.where(
+                        matched, self._sed["b_ln"][nearest], MEAN_GALAXY_BLN_644
+                    ),
+                    "v_dcr_45": np.where(
+                        matched, self._sed["v_dcr_45"][nearest], MEAN_GALAXY_VDCR
+                    ),
+                    "valid": np.where(matched, self._sed["valid"][nearest], True),
+                }
+            else:
+                sed = None
             fitted = self._exposures.stamps(ra_s, dec_s, STAMP_SIZE, sed=sed)
             z_stamps = repeat(None) if hsc_z is None else hsc_z.stamps(
                 ra_s, dec_s,

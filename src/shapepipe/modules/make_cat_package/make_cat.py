@@ -157,11 +157,14 @@ def expand_slots(final_cat, ngmix_cat_path):
       fitted on, within 0.4 arcsec of each image's own ``NGMIX_RA_<TYPE>``,
       ``NGMIX_DEC_<TYPE>``; the tile object's where nothing was fitted. Sky
       masks and tile overlaps are decided there;
-    - ``TILE_OBJECT_DIST`` [arcsec]: from there to the tile object. A
-      diagnostic, not a cut: the rows far from a tile object are the galaxies
-      the tile's one detection missed, and dropping them selects on that
-      detection, which does not respond to shear. They keep the photo-z they
-      have, and the n(z) describes them with it.
+    - ``TILE_OBJECT_DIST`` [arcsec]: distance from ``(RA, DEC)`` to the tile
+      object whose ``NUMBER`` the row carries. Beyond 1 arcsec the repeated
+      tile-object columns (``Z_PHOT``, ``FLUX_*``, ``MAG_AUTO``, ``B_LN``,
+      ``V_DCR``) belong to another galaxy, ``PSF_COLOUR_OWN`` is 0, and the
+      PSF uses the sample mean colour. A diagnostic, not a cut: the rows far
+      from a tile object are the galaxies the tile's one detection missed, and
+      dropping them selects on that detection, which does not respond to shear.
+      They keep the photo-z they have, and the n(z) describes them with it.
 
     A catalogue made from the tile's own detections has no ``detected``
     column, and ``final_cat`` is left as it is.

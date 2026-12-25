@@ -534,3 +534,59 @@ def test_exposure_wcs_log_names_are_sorted(tmp_path):
     finally:
         log_a.close()
         log_b.close()
+
+
+def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path):
+    """A detection farther than 1 arcsec from its nearest tile object does not
+    inherit that neighbour's PSF colour; it receives the sample mean colour."""
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        MEAN_GALAXY_BLN_644,
+        MEAN_GALAXY_VDCR,
+    )
+
+    exp = exposures(field)
+    seen_sed = []
+    orig_stamps = exp.stamps
+
+    def record_stamps(ra, dec, size, sed=None, **kwargs):
+        if sed is not None:
+            seen_sed.append((np.asarray(ra), np.asarray(dec), sed))
+        return orig_stamps(ra, dec, size, sed=sed, **kwargs)
+
+    exp.stamps = record_stamps
+    # Only the first galaxy of FIELD is in the tile catalogue; the others sit > 1" away.
+    ra_tile, dec_tile = GRID.sky(np.array([FIELD[0][:2]], dtype=float))
+    out = tmp_path / "run"
+    out.mkdir()
+    cat = out / "cat.fits"
+    table = fits.BinTableHDU.from_columns([
+        fits.Column("NUMBER", "K", array=np.array([1])),
+        fits.Column("XWIN_WORLD", "D", array=ra_tile),
+        fits.Column("YWIN_WORLD", "D", array=dec_tile),
+        fits.Column("VIGNET", "2601E", dim="(51,51)", array=np.zeros((1, 51, 51))),
+        fits.Column("SEG_VIGNET", "2601J", dim="(51,51)", array=np.ones((1, 51, 51))),
+        fits.Column("FLUX_AUTO", "D", array=np.ones(1)),
+    ])
+    fits.HDUList([fits.PrimaryHDU(), fits.BinTableHDU.from_columns([]), table]).writeto(cat)
+    module = sp.Ngmix(
+        [str(cat)], str(out), TILE, 30.0, str(field / "wcs.sqlite"), LOG,
+        bkg_sub=False, id_obj_min=MID + 1, id_obj_max=MID + 1, backend="numba",
+        metacal_noise="fusion", exposures=exp,
+        sed={
+            "b_ln": np.array([0.045]),
+            "v_dcr_45": np.array([0.009]),
+            "valid": np.array([True]),
+        },
+    )
+    module.process()
+    assert seen_sed
+    ra, dec, sed = seen_sed[0]
+    xy = GRID.plane(ra, dec)
+    d = np.hypot(*(xy - FIELD[0][:2]).T)
+    near_mask = d <= 1.0
+    far_mask = d > 1.0
+    assert near_mask.any() and far_mask.any()
+    np.testing.assert_allclose(sed["b_ln"][near_mask], 0.045)
+    np.testing.assert_allclose(sed["b_ln"][far_mask], MEAN_GALAXY_BLN_644)
+    np.testing.assert_allclose(sed["v_dcr_45"][far_mask], MEAN_GALAXY_VDCR)
+    assert np.all(sed["valid"])

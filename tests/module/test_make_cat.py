@@ -112,7 +112,7 @@ def _ngmix_row(obj_id):
     }
 
 
-def _write_ngmix_cat(path, obj_ids):
+def _write_ngmix_cat(path, obj_ids, extra_cols=None):
     """Write a synthetic ngmix FITS with the five shear-type extensions.
 
     Each extension carries the exact ``compile_results`` key set, with the
@@ -134,6 +134,11 @@ def _write_ngmix_cat(path, obj_ids):
             )
             for key in NGMIX_KEYS
         ]
+        if extra_cols:
+            for name, arr in extra_cols.items():
+                arr = np.asarray(arr)
+                fmt = "K" if np.issubdtype(arr.dtype, np.integer) else "D"
+                cols.append(fits.Column(name=name, format=fmt, array=arr))
         hdus.append(fits.BinTableHDU.from_columns(cols, name=ext))
     fits.HDUList(hdus).writeto(path, overwrite=True)
 
@@ -751,6 +756,69 @@ def test_a_galaxy_found_from_two_patches_is_one_row_per_image():
     npt.assert_array_equal(cat["NGMIX_DETECTED_2P"], [1, 0, 0, 1])
     npt.assert_array_equal(cat["NGMIX_MCAL_FLAGS"], [4096.0, 4096.0, 4096.0, 0.0])
     npt.assert_array_equal(cat["NGMIX_MCAL_TYPES_FAIL"], [1.0, 4.0, 1.0, 0.0])
+
+
+def test_psf_colour_own_is_zero_beyond_one_arcsec(tmp_path):
+    """Per-image detections farther than 1 arcsec from their tile object get
+    PSF_COLOUR_OWN = 0 even when the tile object's CHROM_VALID is True."""
+    import pyarrow as pa
+    import pyarrow.parquet as pq
+    import h5py
+
+    sexcat = np.array(
+        [(1, 1, 10.0, 20.0)],
+        dtype=[("NUMBER", "i8"), ("N_EPOCH", "i8"), ("XWIN_WORLD", "f8"), ("YWIN_WORLD", "f8")],
+    )
+    tile_sexcat_path = tmp_path / "tile_sexcat-350-100.fits"
+    _write_sex_like_cat(tile_sexcat_path, sexcat)
+    galaxy_psf_path = tmp_path / "galaxy_psf-350-100.sqlite"
+    _write_galaxy_psf_cat(galaxy_psf_path, {1: {"2603241-12": _psf_epoch(0.01, 0.02, 0.5)}})
+    # Two per-image slots for tile object 1: slot 0 at 0.0", slot 1 at 3.6" away.
+    ngmix_path = tmp_path / "ngmix-350-100.fits"
+    _write_ngmix_cat(
+        ngmix_path,
+        [1, 1],
+        extra_cols={
+            "detected": np.array([1, 1], dtype="i4"),
+            "ra_stamp": np.array([10.0, 10.0], dtype="f8"),
+            "dec_stamp": np.array([20.0, 20.001], dtype="f8"),
+            "ra": np.array([10.0, 10.0], dtype="f8"),
+            "dec": np.array([20.0, 20.001], dtype="f8"),
+            "det_status": np.array([1, 1], dtype="i4"),
+            "det_nu": np.array([20.0, 20.0], dtype="f8"),
+            "det_area": np.array([10, 10], dtype="i4"),
+        },
+    )
+    sed_path = tmp_path / "frostz_sed-350-100.parquet"
+    pq.write_table(
+        pa.table({
+            "OBJECT_ID": [1_350_100_000_001],
+            "B_LN": [0.01],
+            "V_DCR": [0.004],
+            "CHROM_VALID": [True],
+        }),
+        sed_path,
+    )
+    config = CustomParser()
+    config.read_dict({
+        "MAKE_CAT_RUNNER": {
+            "SHAPE_MEASUREMENT_TYPE": "ngmix",
+            "FROSTZ_SED": str(sed_path),
+            "CHROMATIC_PSF": "True",
+        }
+    })
+    make_cat_runner(
+        [str(tile_sexcat_path), str(galaxy_psf_path), str(ngmix_path)],
+        {"output": str(tmp_path)},
+        "-350-100",
+        config,
+        "MAKE_CAT_RUNNER",
+        _NullLogger(),
+    )
+    with h5py.File(tmp_path / "final_cat-350-100.hdf5", "r") as f:
+        assert f["TILE_OBJECT_DIST"][0] < 0.1
+        assert f["TILE_OBJECT_DIST"][1] > 3.0
+        npt.assert_array_equal(f["PSF_COLOUR_OWN"][()], [1, 0])
 
 
 def test_make_cat_runner_n_epoch_excludes_unvalidated_psf_epochs(tmp_path):

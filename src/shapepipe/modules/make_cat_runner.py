@@ -125,10 +125,15 @@ def make_cat_runner(
         )
 
     # PSF_COLOUR_OWN: whether each object's chromatic PSF correction used its
-    # own colour (1), the table's B_LN and V_DCR, or the r-magnitude fallback (0).
+    # own colour (1), the table's B_LN and V_DCR, or a fallback (0). A per-image
+    # detection farther than 1 arcsec from its nearest tile object is another
+    # galaxy and uses the sample mean colour, so PSF_COLOUR_OWN is 0 there.
     if config.getexpandedboolean(module_config_sec, "CHROMATIC_PSF", fallback=False):
         if "CHROM_VALID" in final_cat:
-            final_cat["PSF_COLOUR_OWN"] = final_cat["CHROM_VALID"].astype("int8")
+            own = np.asarray(final_cat["CHROM_VALID"], dtype=bool)
+            if "TILE_OBJECT_DIST" in final_cat:
+                own = own & (np.asarray(final_cat["TILE_OBJECT_DIST"]) <= 1.0)
+            final_cat["PSF_COLOUR_OWN"] = own.astype("int8")
         else:
             final_cat["PSF_COLOUR_OWN"] = np.zeros(
                 len(final_cat["NUMBER"]), dtype="int8"
