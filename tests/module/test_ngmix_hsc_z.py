@@ -149,7 +149,8 @@ def test_the_g_psf_is_stretched_to_the_colour():
     for b_ln in (-0.06, ct.HSC_G_BLN_REF, 0.01):
         out = sp_ngmix.hsc_g_psf(psf, offset, scale, b_ln)
         after = moments(out)
-        dlnT = ct.HSC_G_OFFSET + (0.514 - 0.0173 / before[0]) * (b_ln - ct.HSC_G_BLN_REF)
+        slope = ct.HSC_G_P_SEE + ct.HSC_G_DT_OPT_ARCSEC2 / before[0]
+        dlnT = ct.HSC_G_OFFSET + slope * (b_ln - ct.HSC_G_BLN_REF)
         assert np.isclose(np.log(after[0] / before[0]), dlnT, atol=2e-5)
         assert np.allclose(after[1:], before[1:], atol=1e-4)
         assert np.isclose(out.sum(), psf.sum(), rtol=2e-3)
