@@ -2725,3 +2725,68 @@ def test_tractor_exposure_r_psf_seeing_jump_and_wing_scale(tmp_path):
     np.testing.assert_allclose(np.median(sw_mem[grp == 0]) / true_ujy, 1.0, atol=0.01)
     np.testing.assert_allclose(np.median(sw_mem[grp == 1]) / true_ujy, 1.0, atol=0.01)
     assert abs(np.median(sw_mem[grp == 0]) - np.median(sw_mem[grp == 1])) / true_ujy < 0.008
+
+
+def test_plan_scenes_caps_crowded_clumps_without_touching_uncrowded_targets():
+    """Targets with >= crowded_n100 neighbours inside 100 px drop to S<=32,
+    bin=1, K<=4 with fixed neighbour shapes; uncrowded targets stay identical."""
+    rng = np.random.default_rng(42)
+    n_clump = 65
+    ang = rng.uniform(0.0, 2.0 * np.pi, size=n_clump)
+    rad = np.sqrt(rng.uniform(0.0, 1.0, size=n_clump)) * 35.0
+    xc = 200.0 + rad * np.cos(ang)
+    yc = 200.0 + rad * np.sin(ang)
+    mc = rng.uniform(18.0, 22.0, size=n_clump)
+    rc = np.full(n_clump, 7.0)  # bright extended sources that would normally promote to S=96
+
+    # Two uncrowded sources far away: one bright extended (S=96, bin=2) and its neighbour.
+    xu = np.array([1200.0, 1218.0])
+    yu = np.array([1200.0, 1205.0])
+    mu = np.array([18.2, 23.0])
+    ru = np.array([8.0, 2.5])
+
+    x = np.concatenate([xc, xu])
+    y = np.concatenate([yc, yu])
+    rmag = np.concatenate([mc, mu])
+    re_pix = np.concatenate([rc, ru])
+    s_sizes = scenes.stamp_size(rmag, re_pix)
+    b_factors = scenes.bin_factor(rmag, re_pix, fr_star=2.0)
+
+    capped = scenes.plan_scenes(
+        x, y, rmag, s_sizes, re_pix=re_pix, bin_factors=b_factors
+    )
+    uncapped = scenes.plan_scenes(
+        x, y, rmag, s_sizes, re_pix=re_pix, bin_factors=b_factors, crowded_n100=0
+    )
+
+    by_idx_cap = {
+        int(idx): (bk, row)
+        for bk in capped
+        for row, idx in enumerate(bk.idx)
+    }
+    by_idx_unc = {
+        int(idx): (bk, row)
+        for bk in uncapped
+        for row, idx in enumerate(bk.idx)
+    }
+
+    # Every crowded target is capped to S=32, bin=1, K<=4 with fixed neighbour shapes.
+    for i in range(n_clump):
+        bk, row = by_idx_cap[i]
+        assert bk.S == 32
+        assert bk.bin == 1
+        assert bk.K <= 4
+        assert bk.dropped[row]
+        assert bk.free[row, 0]
+        assert not np.any(bk.free[row, 1:])
+
+    # Uncrowded targets match the uncapped plan bit-for-bit.
+    for i in (n_clump, n_clump + 1):
+        bk_c, r_c = by_idx_cap[i]
+        bk_u, r_u = by_idx_unc[i]
+        assert (bk_c.S, bk_c.K, bk_c.bin) == (bk_u.S, bk_u.K, bk_u.bin)
+        np.testing.assert_array_equal(bk_c.nbr[r_c], bk_u.nbr[r_u])
+        np.testing.assert_array_equal(bk_c.free[r_c], bk_u.free[r_u])
+        np.testing.assert_array_equal(bk_c.x0[r_c], bk_u.x0[r_u])
+        np.testing.assert_array_equal(bk_c.y0[r_c], bk_u.y0[r_u])
+        assert bk_c.dropped[r_c] == bk_u.dropped[r_u]

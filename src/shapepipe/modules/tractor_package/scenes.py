@@ -135,6 +135,9 @@ def plan_scenes(
     bright_re_min: float = 6.0,
     bright_margin: float = 20.0,
     kmax: int = K_BUCKETS[-1],
+    crowded_n100: int = 60,
+    crowded_stamp: int = 32,
+    crowded_kmax: int = 4,
 ) -> list[SceneBucket]:
     """Group targets into ``(S, K)`` buckets without copying tile images.
 
@@ -145,7 +148,11 @@ def plan_scenes(
     extended bright galaxy (``rmag < bright_mag`` and
     ``re_pix > bright_re_min``, such as a cluster BCG, excluding compact
     stars) are promoted to ``S = 96`` and include that neighbour in the joint
-    fit without FFT wrap-around.
+    fit without FFT wrap-around. Targets with at least ``crowded_n100``
+    catalogue detections within 100 pixels (globular clusters, resolved nearby
+    galaxies, and bright-star shred halos) are capped to ``S <= crowded_stamp``
+    at native binning with at most ``crowded_kmax`` joint sources and fixed
+    neighbour shapes, leaving uncrowded targets unchanged.
 
     Parameters
     ----------
@@ -180,6 +187,14 @@ def plan_scenes(
         guard). Set ``<= margin`` to disable bright-neighbour promotion.
     kmax : int, optional
         Maximum sources per scene including target, default ``16``.
+    crowded_n100 : int, optional
+        Minimum source count within 100 pixels (including the target) to cap
+        a scene to ``crowded_stamp`` and ``crowded_kmax`` with fixed neighbour
+        shapes, default ``60``. Set ``<= 0`` to disable.
+    crowded_stamp : int, optional
+        Maximum stamp side ``S`` for crowded targets, default ``32``.
+    crowded_kmax : int, optional
+        Maximum joint sources ``K`` for crowded targets, default ``4``.
 
     Returns
     -------
@@ -220,6 +235,20 @@ def plan_scenes(
         if use_bright
         else None
     )
+    tree = cKDTree(np.c_[x_arr, y_arr])
+    crowded_src = np.zeros(len(x_arr), dtype=bool)
+    if crowded_n100 > 0:
+        n100 = np.asarray(
+            tree.query_ball_point(
+                np.c_[x_arr[tgt], y_arr[tgt]], r=100.0, return_length=True
+            )
+        )
+        crowded_tgt = tgt[n100 >= crowded_n100]
+        if len(crowded_tgt) > 0:
+            crowded_src[crowded_tgt] = True
+            s_arr[crowded_tgt] = np.minimum(s_arr[crowded_tgt], crowded_stamp)
+            b_arr[crowded_tgt] = 1
+
     if use_bright and bright_tree is not None:
         # Promote targets near a bright extended galaxy to S = 96 so the outer
         # buffer stays within the non-wrapping FFT guard (fft_n - S = 48 px).
@@ -230,11 +259,12 @@ def plan_scenes(
             p=np.inf,
         )
         for t_idx, hits in zip(tgt, near_b):
-            if any(bright_idx[h] != t_idx for h in hits):
+            if not crowded_src[t_idx] and any(
+                bright_idx[h] != t_idx for h in hits
+            ):
                 if s_arr[t_idx] < 96:
                     s_arr[t_idx] = 96
 
-    tree = cKDTree(np.c_[x_arr, y_arr])
     buckets: list[SceneBucket] = []
 
     pairs = sorted({(int(s_arr[i]), int(b_arr[i])) for i in tgt})
@@ -272,11 +302,13 @@ def plan_scenes(
         for row_i, (t_idx, cand, b_hits) in enumerate(
             zip(tt, near, near_bright)
         ):
+            is_crowd = bool(crowded_src[t_idx])
             cand_set = {j for j in cand if j != t_idx}
-            for h in b_hits:
-                bj = int(bright_idx[h])
-                if bj != t_idx:
-                    cand_set.add(bj)
+            if not is_crowd:
+                for h in b_hits:
+                    bj = int(bright_idx[h])
+                    if bj != t_idx:
+                        cand_set.add(bj)
             nb = np.array(sorted(cand_set), dtype=np.int64)
             if len(nb) > 0 and bin_int > 1:
                 # On wide binned cutouts of bright galaxies, distant background
@@ -293,9 +325,14 @@ def plan_scenes(
                 else:
                     order = np.argsort(rm_arr[nb])
                 nb = nb[order]
-                if len(nb) > max_nb:
+                row_max_nb = (
+                    min(max_nb, max(crowded_kmax - 1, 0))
+                    if is_crowd
+                    else max_nb
+                )
+                if len(nb) > row_max_nb:
                     dropped[row_i] = True
-                    nb = nb[:max_nb]
+                    nb = nb[:row_max_nb]
             nbr[row_i, 0] = t_idx
             nbr[row_i, 1 : 1 + len(nb)] = nb
 
@@ -337,6 +374,10 @@ def plan_scenes(
                     & (rm_arr[safe_nb] > rm_arr[nb[:, :1]] + 1.5)
                 )
                 free &= ~shred
+            if k_int > 1:
+                crowd_sel = crowded_src[tt[sel]]
+                if np.any(crowd_sel):
+                    free[crowd_sel, 1:] = False
             buckets.append(
                 SceneBucket(
                     S=s_int,
