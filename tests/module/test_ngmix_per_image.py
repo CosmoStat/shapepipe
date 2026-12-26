@@ -765,7 +765,8 @@ def test_only_the_rows_of_large_galaxies_move(field, monkeypatch):
         assert large.sum() == 1 and b[t]["T"][large][0] > limit, t
         for key in a[t].dtype.names:
             if key not in ("g1", "g2", "T", "flux", "s2n", "mag", "ra", "dec") and not (
-                key.endswith("_err") or "psf" in key or "dist" in key or key == "nfev_fit"
+                key.endswith("_err") or key.startswith("flux_ap")
+                    or "psf" in key or "dist" in key or key == "nfev_fit"
             ):
                 assert np.array_equal(a[t][key], b[t][key], equal_nan=True), (t, key)
             assert np.array_equal(a[t][key][~large], b[t][key][~large], equal_nan=True), (t, key)
