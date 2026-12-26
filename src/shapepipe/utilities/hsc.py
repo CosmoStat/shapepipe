@@ -49,6 +49,12 @@ PSF_WRONG_REACH = 1.5
 # (2.016") circular aperture, so each visit enters the coadd weighted by 1/f_ap12.
 HSC_PHOTOCALIB_APERTURE_RADIUS = 12.0
 
+# A visit's PSFEx model holds where its total light is within this share of that
+# at the middle of the chip's stars. Against 28,672 stars on 130 coadds the size
+# of the coadd's PSF scatters by 1.7% where every visit holds, and is off by more
+# than 10% for two stars in three where one has run off by half.
+PSF_RUNOFF = 0.1
+
 # Hardware-dead HSC amplifiers verified per entry on the coadd's REJECTED mask:
 # single dead amplifiers (ccd_id, amp_index) and paired half-CCD dead amplifiers
 # (ccd_id -> (amp_a, amp_b) that fail together, separating live early epochs).
@@ -583,6 +589,23 @@ def _psfex_monomials(u, v, degree):
     return np.array(terms, dtype=np.float64)
 
 
+def held_monomials(u, v, degree, sums):
+    """PSFEx monomials at ``(u, v)``, or where the chip's model has run off
+    there, at the first place on the straight way to the middle of its stars,
+    ``(0, 0)``, where it holds.
+
+    A chip's stars span -0.5 to 0.5 in ``u`` and ``v``, and beyond them, or
+    between too few of them, its polynomial can take the PSF anywhere, through
+    a total light of zero too. A model counts as run off where its total light,
+    ``sums @ monomials``, is more than ``PSF_RUNOFF`` from that at the middle.
+    """
+    way = np.linspace(1.0, 0.0, 51)
+    monomials = _psfex_monomials(way * u, way * v, degree)
+    light = sums @ monomials
+    held = np.abs(light - light[-1]) <= PSF_RUNOFF * light[-1]
+    return monomials[:, np.argmax(held)]
+
+
 def ap12_mask_for(ny, nx, pixstep):
     """Boolean mask of PSFEx basis pixels within HSC's 12-native-pixel PhotoCalib aperture."""
     if min(ny, nx) // 2 * pixstep < HSC_PHOTOCALIB_APERTURE_RADIUS:
@@ -1005,7 +1028,7 @@ class HscCoaddPsf:
 
             u = (xc - entry.ctx_offset[0]) / entry.ctx_scale[0]
             v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
-            poly = _psfex_monomials(u, v, entry.degree)
+            poly = held_monomials(u, v, entry.degree, entry.basis.sum(axis=(1, 2)))
             model = np.tensordot(poly, entry.basis, axes=(0, 0))
             wt = self.entry_weight(entry)
 

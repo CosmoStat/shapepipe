@@ -538,10 +538,13 @@ class Postage_stamp:
 def hsc_g_psf(psf, offset, scale, b_ln):
     """A Subaru g coadd's PSF stamp, stretched to the size of an object's of
     colour ``b_ln`` (``b_ln_hsc_g``) about its centre, ``offset`` ``(row, col)``
-    from the middle pixel. ``scale`` is that of its pixels [arcsec]."""
+    from the middle pixel; ``None`` where the stamp has no size to stretch.
+    ``scale`` is that of its pixels [arcsec]."""
     from shapepipe.modules.jax_psf_package.colour_term import hsc_g_dlnT
 
-    shape = galsim.hsm.FindAdaptiveMom(galsim.ImageD(psf))
+    shape = galsim.hsm.FindAdaptiveMom(galsim.ImageD(psf), strict=False)
+    if shape.error_message:
+        return None
     e = shape.observed_shape.e
     T = 2 * (shape.moments_sigma * scale) ** 2 / np.sqrt(1 - e**2)
     stretch = np.exp(hsc_g_dlnT(b_ln, T) / 2)
@@ -572,8 +575,8 @@ class HscBand:
 
     def stamps(self, ra, dec, noise=None, b_ln=None, size=STAMP_SIZE):
         """Yield a stamp dict of ``size`` pixels per position, or ``None`` where
-        unusable: off the coadd, or with more than EPOCH_MASKED_FRACTION_CUT of
-        its central STAMP_SIZE pixels defects.
+        unusable: off the coadd, without a PSF, or with more than
+        EPOCH_MASKED_FRACTION_CUT of its central STAMP_SIZE pixels defects.
 
         ``b_ln``, in g alone, is each position's colour (``b_ln_hsc_g``), which
         the coadd's PSF is stretched to; without it the PSF is the coadd's.
@@ -592,6 +595,9 @@ class HscBand:
             psf = b.psf[k]
             if b_ln is not None:
                 psf = hsc_g_psf(psf, b.offsets[k], self._pixel_scale, b_ln[k])
+                if psf is None:
+                    yield None
+                    continue
             sky = ~defect & ~detected[k]
             w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
             yield dict(
