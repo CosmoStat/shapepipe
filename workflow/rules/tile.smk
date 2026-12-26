@@ -287,7 +287,9 @@ rule tile_make_cat:
                     if TRACTOR_PHOTOMETRY else {}),
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if FROSTZ_PHOTOZ else {}),
                  **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
-                 **(photometry_env(wc.tile) if APERTURE_PHOTOMETRY else {})},
+                 **(photometry_env(wc.tile) if APERTURE_PHOTOMETRY else {}),
+                 **({"SP_GAIA_STAR_CAT": GAIA_STAR_CAT}
+                    if APERTURE_PHOTOMETRY and GAIA_STAR_CAT else {})},
         ),
     priority: 80 * MAKE_CAT_THREADS
     threads: MAKE_CAT_THREADS

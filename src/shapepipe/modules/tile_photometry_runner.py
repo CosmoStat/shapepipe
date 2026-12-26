@@ -178,6 +178,7 @@ def tile_photometry_runner(
         "sp_run": os.environ.get("SP_RUN", "").strip() or None,
         "prepared": prepared,
         "unfitted_map": _opt("UNFITTED_MAP") or None,
+        "gaia_cat": _opt("GAIA_STAR_CAT") or None,
     }
 
     jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()

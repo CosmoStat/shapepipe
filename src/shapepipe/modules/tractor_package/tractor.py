@@ -764,6 +764,7 @@ class TractorPhotometry:
         unfitted_map: str | Path | None = None,
         r_psf: dict[str, Any] | None = None,
         r_psf_path: str | Path | None = None,
+        gaia_cat: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -787,6 +788,7 @@ class TractorPhotometry:
         self.unfitted_map = unfitted_map
         self.r_psf = r_psf
         self.r_psf_path = None if not r_psf_path else Path(r_psf_path)
+        self.gaia_cat = None if not gaia_cat else str(gaia_cat)
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -877,6 +879,23 @@ class TractorPhotometry:
         clear = tile.clear_of_objects(
             (height, width), x_pix, y_pix, cat["MAG_AUTO"], cat["FLUX_RADIUS"]
         )
+        star_sky = None
+        if self.gaia_cat and len(ra):
+            from shapepipe.modules.detection_package.native_detection import (
+                load_gaia_stars,
+            )
+
+            sra, sdec, sg = load_gaia_stars(self.gaia_cat, ra, dec)
+            keep_s = np.isfinite(sg) & (sg <= tile.STAR_SKY_GMAX)
+            sx, sy = tile.pixel_xy(hdr0, sra[keep_s], sdec[keep_s])
+            star_sky = (
+                tile.clear_of_galaxies(
+                    (height, width), x_pix, y_pix, cat["MAG_AUTO"], cat["FLUX_RADIUS"], sx, sy
+                ),
+                sx,
+                sy,
+                sg[keep_s],
+            )
 
         r_psf = (
             self.r_psf
@@ -963,6 +982,11 @@ class TractorPhotometry:
             ic, ivc, infb = tile.calibrate_band(
                 img_b, iv_b, good_b, inplace=True, clear=clear
             )
+            if star_sky is not None:
+                clear_gal, sx, sy, sg = star_sky
+                ic = tile.subtract_star_radial_sky(
+                    ic, good_b, clear_gal, sx, sy, sg, inplace=True
+                )
             del good_b
             img_stack[slot] = ic
             ivar_stack[slot] = ivc
@@ -979,7 +1003,7 @@ class TractorPhotometry:
                 bn, infb = _load_into_slot(slot)
                 band_info[bn] = infb
 
-        del clear
+        del clear, star_sky
         if "r" in bands_loaded:
             r = bands_loaded.index("r")
             lone_slots = [

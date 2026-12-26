@@ -170,7 +170,13 @@ def make_cat_runner(
         apertures = AperturePhotometry(
             file_number_string, band_dirs,
             config.getexpanded(module_config_sec, "APERTURE_DUST_MAP"),
-            bundle, bands=bands, n_workers=threads.claimed(), w_log=w_log,
+            bundle, bands=bands, n_workers=threads.claimed(),
+            gaia_cat=(
+                config.getexpanded(module_config_sec, "GAIA_STAR_CAT").strip() or None
+                if config.has_option(module_config_sec, "GAIA_STAR_CAT")
+                else None
+            ),
+            w_log=w_log,
         )
         final_cat |= apertures.measure(final_cat)
         w_log.info(
