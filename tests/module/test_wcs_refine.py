@@ -2,6 +2,9 @@
 
 from __future__ import annotations
 
+import json
+import logging
+
 import h5py
 import hpgeom
 import numpy as np
@@ -9,6 +12,8 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
+from shapepipe.modules.psfex_reg_runner import psfex_reg_runner
+from shapepipe.pipeline.config import CustomParser
 from shapepipe.utilities.wcs_refine import (
     refine_exposure_headers,
     update_tpv_header,
@@ -457,3 +462,23 @@ def test_wcs_repair_shift_aligns_hsc_offset_with_repaired_r_exposures(tmp_path):
     r_rel_dec = (dec_true[in_h] - dec_coadd[in_h]) * 3.6e6
     assert abs(float(np.median(hsc_rel_ra - r_rel_ra))) < 1.0
     assert abs(float(np.median(hsc_rel_dec - r_rel_dec))) < 1.0
+
+
+@pytest.mark.parametrize("given", [False, True])
+def test_positions_are_fitted_again_only_with_the_psf(tmp_path, monkeypatch, given):
+    """Galaxies drawn into an exposure with a given PSF lie at its delivered positions."""
+    module = "shapepipe.modules.psfex_reg_runner"
+    monkeypatch.setattr(f"{module}.fit_psf", lambda *a: {})
+    monkeypatch.setattr(f"{module}.use_given_models", lambda *a: 1)
+    monkeypatch.setattr("shapepipe.utilities.wcs_refine.refine_exposure_headers",
+                        lambda *a, **k: {"status": "refined"})
+    if given:
+        monkeypatch.setenv("SP_GIVEN_PSF_DIR", str(tmp_path))
+    config = CustomParser()
+    config.read_dict({"PSFEX_REG_RUNNER": {
+        "PRIOR_MODE": "stack5", "OUTPUT_PSF_DIR": str(tmp_path)}})
+    psfex_reg_runner([[f"star_split_ratio_{r}-2236653-5.fits" for r in (90, 10)]],
+                     {"output": str(tmp_path)}, "", config, "PSFEX_REG_RUNNER",
+                     logging.getLogger())
+    summary = json.loads((tmp_path / "psfex_reg_summary.json").read_text())
+    assert ("wcs_refine" in summary) is not given

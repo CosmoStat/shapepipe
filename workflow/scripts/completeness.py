@@ -303,6 +303,19 @@ def build_manifest(stage, run_dir, unit):
                 "warn": warn, "status": status,
                 "reasons": scrape_reasons(stage_dir, runner),
             })
+    # An exposure whose positions stay as delivered: it has too few stars, or a new
+    # fit to Gaia would not improve them. A simulation's star list has no proper
+    # motions, and its positions are exact.
+    if ok and stage == "exp_psf":
+        for path in stage_dir.glob("psfex_reg_runner/output/psfex_reg_summary.json"):
+            reason = json.loads(path.read_text()).get("wcs_refine", {}).get("reason")
+            if reason not in (None, "already_refined", "no_gaia_h5"):
+                short = True
+                manifest["failures"].append({
+                    "runner": "wcs_refine", "found": 0, "expect": 1,
+                    "warn": True, "status": "warn",
+                    "reasons": [f"positions not fitted to Gaia: {reason}"],
+                })
     # A tile without a PSF star keeps its shapes and has no photometry.
     if ok and stage == "tile_photometry" and os.environ.get("SP_BANDS"):
         from shapepipe.modules.tractor_package.calibration import (

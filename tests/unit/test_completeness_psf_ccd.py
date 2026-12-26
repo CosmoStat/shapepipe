@@ -4,6 +4,7 @@ without a PSF fit fails (astra: per_unit_completeness)."""
 from __future__ import annotations
 
 import importlib.util
+import json
 import sys
 from pathlib import Path
 
@@ -51,6 +52,23 @@ def test_exposure_without_regularised_psf_fails(tmp_path, monkeypatch):
     monkeypatch.setenv("SP_PSF", "fitted")
     ok, _ = _completeness().check_counts("exp_psf", _exposure(tmp_path, 0, reg=0))
     assert not ok
+
+
+@pytest.mark.parametrize("repair, warns", [
+    ({"status": "refined"}, False),
+    ({"status": "skipped", "reason": "no_gaia_h5"}, False),
+    ({"status": "skipped", "reason": "too_few_matches"}, True),
+])
+def test_an_exposure_that_keeps_its_delivered_positions_warns(
+        tmp_path, monkeypatch, repair, warns):
+    monkeypatch.setenv("SP_PSF", "fitted")
+    stage = _exposure(tmp_path / "output/run_sp_exp_SxSePsf", 40, reg=0)
+    (stage / "psfex_reg_runner/output/psfex_reg_summary.json").write_text(
+        json.dumps({"wcs_refine": repair}))
+    manifest, ok = _completeness().build_manifest("exp_psf", tmp_path, "2236653")
+    assert ok
+    assert [f["runner"] for f in manifest["failures"]] == ["wcs_refine"] * warns
+    assert manifest["status"] == ("warn" if warns else "complete")
 
 
 def test_make_cat_records_the_share_without_own_colour(tmp_path, monkeypatch):

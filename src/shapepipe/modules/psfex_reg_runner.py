@@ -98,6 +98,10 @@ def psfex_reg_runner(
     ``OUTPUT_PSF_DIR`` where its ``.psf`` files go. A model with a colour term reads the
     stars' colours in ``GAIA_COLOUR_CAT``.
 
+    Each CCD's WCS is then fitted again to Gaia's stars at the exposure's date
+    (``wcs_refine``), in the headers that the tiles read, where ``SP_GAIA_BINARY_CAT``
+    has proper motions.
+
     With ``SP_GIVEN_PSF_DIR`` set, no PSF is fitted: the exposure's models are
     taken from that directory, with the reserve-star verdicts they carry. An
     image into which galaxies were drawn with a known model is then measured
@@ -136,24 +140,17 @@ def psfex_reg_runner(
                 f"PSF stars' colours from {summary['star_colour_source']} "
                 f"({summary['n_chrom_valid']} stars with a colour)"
             )
-    gaia_binary_cat = os.environ.get("SP_GAIA_BINARY_CAT", "")
-    if (
-        all_paths
-        and os.environ.get("SP_REFINE_EXPOSURE_WCS", "1") != "0"
-        and gaia_binary_cat.endswith((".h5", ".hdf5"))
-    ):
-        exp_id = os.path.basename(all_paths[0]).split("-")[1]
-        sp_run = os.environ.get("SP_RUN", "")
-        headers_path = os.path.join(
-            sp_run, "output", "run_sp_exp_Sp", "split_exp_runner", "output",
-            f"headers-{exp_id}.npy",
-        ) if sp_run else ""
-        if headers_path and os.path.isfile(headers_path):
-            from shapepipe.utilities.wcs_refine import refine_exposure_headers
+        from shapepipe.utilities.wcs_refine import refine_exposure_headers
 
-            summary["wcs_refine"] = refine_exposure_headers(
-                headers_path, all_paths, gaia_binary_cat, w_log=w_log
-            )
+        # Positions as delivered stay where a PSF is given: the galaxies were drawn at them.
+        exp_id = os.path.basename(all_paths[0]).split("-")[1]
+        summary["wcs_refine"] = refine_exposure_headers(
+            os.path.join(
+                os.environ.get("SP_RUN", ""), "output", "run_sp_exp_Sp",
+                "split_exp_runner", "output", f"headers-{exp_id}.npy",
+            ),
+            all_paths, os.environ.get("SP_GAIA_BINARY_CAT", ""), w_log=w_log,
+        )
     with open(summary_path, "w") as out:
         out.write(json.dumps(summary, indent=2) + "\n")
     return None, None
