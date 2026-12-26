@@ -177,13 +177,31 @@ def test_refraction_sign_magnitude_and_seeing_dilution():
     of parallactic DCR ellipticity, and chromatic seeing dilution of achromatic g_psf."""
     assert CHROMATIC_CALIBRATED is MEGACAM_CALIBRATED
     # Calibrated refraction ellipticity amplitude
-    assert MEGACAM_CALIBRATED.c_dcr_ellip == pytest.approx(1.631, rel=1e-3)
+    assert MEGACAM_CALIBRATED.c_dcr_ellip == pytest.approx(1.906, rel=1e-3)
     # Atmospheric and optical size constants
     assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
     assert MEGACAM_CALIBRATED.c_dcr_size == pytest.approx(1.13)
 
+    # DESI stellar V_DCR(b_ln) locus: strictly monotonic, consistent with MEAN_STAR_VDCR,
+    # and flatter across early-M TiO bands than K dwarfs or late-M dwarfs.
+    from shapepipe.modules.jax_psf_package.colour_term import (
+        MEAN_STAR_BLN_644,
+        MEAN_STAR_VDCR,
+        STAR_BLN_VDCR,
+        STAR_BLN_VDCR_KNOTS,
+        _vdcr_from_bln,
+        gaia_star_spectral_moments,
+    )
+    assert np.all(np.diff(STAR_BLN_VDCR_KNOTS) > 0.0)
+    assert np.all(np.diff(STAR_BLN_VDCR) > 0.0)
+    assert float(_vdcr_from_bln(MEAN_STAR_BLN_644)) == pytest.approx(MEAN_STAR_VDCR, abs=1e-6)
+    slope_late_m = (float(_vdcr_from_bln(-0.008)) - float(_vdcr_from_bln(-0.014))) / 0.006
+    slope_early_m = (float(_vdcr_from_bln(0.002)) - float(_vdcr_from_bln(-0.004))) / 0.006
+    slope_k = (float(_vdcr_from_bln(0.008)) - float(_vdcr_from_bln(0.002))) / 0.006
+    assert slope_early_m < 0.75 * slope_k
+    assert slope_early_m < 0.60 * slope_late_m
+
     # V_DCR must track magnitude-corrected b_ln (fails if V ignores magnitude)
-    from shapepipe.modules.jax_psf_package.colour_term import gaia_star_spectral_moments
     b_br, v_br, _ = gaia_star_spectral_moments(np.array([1.2, 1.8]), mag_r=np.array([19.0, 19.0]))
     b_fn, v_fn, _ = gaia_star_spectral_moments(np.array([1.2, 1.8]), mag_r=np.array([21.5, 21.5]))
     assert np.all(b_fn < b_br - 0.005)

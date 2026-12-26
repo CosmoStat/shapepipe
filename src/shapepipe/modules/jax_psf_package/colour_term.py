@@ -32,7 +32,7 @@ MAUNAKEA_LAT_DEG: float = 19.825252
 # Mean North UNIONS PSF-star spectral moments on the LAM_REF_NM=644.20 nm scale
 # (DESI-spectra-calibrated zero-flux PSF star mean).
 MEAN_STAR_BLN_644: float = 0.001000
-MEAN_STAR_VDCR: float = 47.52e-4
+MEAN_STAR_VDCR: float = 47.33e-4
 
 # The star colour table recorded in .psf headers (JPSF_SCT).
 GAIA_STAR_COLOUR_TABLE: str = "gaia2d_desi"
@@ -72,19 +72,21 @@ GAIA_BPRP_MAG_BLN = np.array(
 # Reference 1D slice at bright magnitudes (r = 19.26) where Gaia BP-RP is unbiased.
 GAIA_BPRP_BLN = GAIA_BPRP_MAG_BLN[:, 2]
 
-# Gaia DR3 BP-RP -> V_DCR running-median locus (716 UNIONS exposures).
-GAIA_VDCR_BPRP_KNOTS = np.array(
+# DESI DR1 stellar b_ln -> V_DCR locus evaluated on MEGACAM_R_TRANS and
+# maunakea_refraction_arcsec (5,437 high-S/N DESI stars across 87 healpix coadds),
+# capturing the F/G/K continuum, early-M TiO flattening, and late-M steepening on
+# the same physical scale as frostz galaxy spectral moments.
+STAR_BLN_VDCR_KNOTS = np.array(
     [
-        -0.2, 0.0, 0.2, 0.4, 0.6, 0.7, 0.8, 0.9, 1.0, 1.2, 1.4,
-        1.6, 1.8, 2.0, 2.2, 2.4, 2.6, 2.8, 3.0, 3.3, 3.6, 4.0,
+        -0.024, -0.018, -0.014, -0.011, -0.008, -0.006, -0.004, -0.002,
+        0.000, 0.002, 0.004, 0.006, 0.008, 0.010, 0.012, 0.015, 0.018,
     ],
     dtype=np.float64,
 )
-GAIA_BPRP_VDCR = np.array(
+STAR_BLN_VDCR = np.array(
     [
-        0.005019, 0.005019, 0.005015, 0.004990, 0.004959, 0.004945, 0.004940, 0.004932,
-        0.004910, 0.004862, 0.004852, 0.004798, 0.004744, 0.004741, 0.004709, 0.004581,
-        0.004549, 0.004549, 0.004527, 0.004463, 0.004409, 0.004324,
+        0.004102, 0.004300, 0.004424, 0.004524, 0.004605, 0.004645, 0.004674, 0.004695,
+        0.004718, 0.004747, 0.004789, 0.004835, 0.004876, 0.004910, 0.004938, 0.004978, 0.005008,
     ],
     dtype=np.float64,
 )
@@ -102,9 +104,8 @@ FAINT_STAR_MAG_BLN = np.array(
 
 
 def _vdcr_from_bln(b_ln: np.ndarray) -> np.ndarray:
-    """Map corrected ``b_ln`` onto ``V_DCR`` along the bright-star Gaia locus."""
-    bp_eff = np.interp(b_ln, GAIA_BPRP_BLN[::-1], GAIA_BPRP_KNOTS[::-1])
-    return np.interp(bp_eff, GAIA_VDCR_BPRP_KNOTS, GAIA_BPRP_VDCR)
+    """Map stellar ``b_ln`` directly onto ``V_DCR`` along the DESI DR1 stellar locus."""
+    return np.interp(b_ln, STAR_BLN_VDCR_KNOTS, STAR_BLN_VDCR)
 
 
 FAINT_STAR_MAG_VDCR = _vdcr_from_bln(FAINT_STAR_MAG_BLN)
@@ -161,13 +162,13 @@ class MegacamChromaticTensor:
     dT_opt_x_arcsec2: float = +0.04149
     dT_opt_y_arcsec2: float = +0.03618
     c_dcr_size: float = 1.13
-    c_dcr_ellip: float = 1.631
-    M1_opt_arcsec2: float = -0.00403
+    c_dcr_ellip: float = 1.906
+    M1_opt_arcsec2: float = -0.00407
     M1_opt_x_arcsec2: float = +0.01010
-    M1_opt_y_arcsec2: float = +0.00308
-    M2_opt_arcsec2: float = -0.00140
-    M2_opt_x_arcsec2: float = -0.00740
-    M2_opt_y_arcsec2: float = +0.00229
+    M1_opt_y_arcsec2: float = +0.00309
+    M2_opt_arcsec2: float = -0.00151
+    M2_opt_x_arcsec2: float = -0.00739
+    M2_opt_y_arcsec2: float = +0.00230
 
 
 MEGACAM_CALIBRATED = MegacamChromaticTensor()
@@ -190,8 +191,8 @@ def gaia_star_spectral_moments(
 
     Uses the DESI-calibrated 2D ``(BP - RP, r)`` table with bilinear interpolation
     across magnitude so faint-star Gaia ``BP - RP`` Eddington bias is removed, and
-    maps ``V_DCR`` from the magnitude-corrected ``b_ln`` along the bright-star Gaia
-    locus for both Gaia-matched and unmatched faint stars. Stars without a Gaia
+    maps ``V_DCR`` directly from ``b_ln`` along the DESI DR1 stellar locus for both
+    Gaia-matched and unmatched faint stars. Stars without a Gaia
     ``BP - RP`` match that are fainter than ``faint_mag_cut`` receive the smooth
     magnitude-dependent mean for unmatched stars.
     """
