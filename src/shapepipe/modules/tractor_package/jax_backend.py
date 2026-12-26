@@ -551,7 +551,7 @@ def _slopes(state, scene, psf_k, tables, sky, one_by_one=False) -> State:
         return jax.lax.cond(
             u,
             work,
-            lambda: jnp.zeros((n_bands, NPAR, n_pix), dtype=jnp.float32),
+            lambda: jnp.zeros((n_bands, NPAR, n_pix), dtype=sw.dtype),
         )
 
     each = jax.lax.map if one_by_one else lambda f, xs: jax.vmap(f)(xs)
@@ -579,7 +579,7 @@ def _slopes(state, scene, psf_k, tables, sky, one_by_one=False) -> State:
 
     hess_raw, (cross_f32, grad_b) = jax.lax.scan(
         one_band,
-        jnp.zeros((n_shape, n_shape), dtype=jnp.float32),
+        jnp.zeros((n_shape, n_shape), dtype=sw.dtype),
         jnp.arange(n_bands),
     )
     cross = cross_f32.astype(jnp.float64)

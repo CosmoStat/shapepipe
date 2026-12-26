@@ -121,7 +121,9 @@ def test_r_z_and_g_are_fitted_together(backend):
     for t in sp_ngmix.METACAL_TYPES:
         a, b, c = (r.resdict[t] for r in (three, as_z, as_g))
         assert [(x["hsc_z"], x["hsc_g"]) for x in (a, b, c)] == [(1, 1), (1, 0), (0, 1)]
-        assert (b["flux_z"], b["s2n_z"], b["s2n_r"]) == (c["flux_g"], c["s2n_g"], c["s2n_r"])
+        # two fits of the same pixels: equal but for a GPU's last digits
+        assert np.allclose(
+            (b["flux_z"], b["s2n_z"], b["s2n_r"]), (c["flux_g"], c["s2n_g"], c["s2n_r"]), rtol=1e-5)
         assert "flux_g" not in b and "flux_z" not in c
         assert np.isclose(a["flux_z"] / a["flux_g"], 2 * b["flux_z"] / a["flux_z"], rtol=0.15)
         assert a["s2n"] > b["s2n"] > b["s2n_r"]
