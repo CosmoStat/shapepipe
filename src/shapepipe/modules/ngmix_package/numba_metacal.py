@@ -1184,7 +1184,7 @@ _FIT_NRINGS = 32
 _FIT_INV_DR = 4.0
 
 
-@njit(cache=True)
+@njit(cache=True, fastmath=True)
 def _pack_active(images, weights, vs, us):
     """Each epoch's pixels of positive weight, ring by ring, where the rings
     start, and the chi2 of an empty model over each ring and those outside it.
@@ -1221,8 +1221,7 @@ def _pack_active(images, weights, vs, us):
             cur += rcounts[e, b]
             ring_off[e, b + 1] = cur
 
-    p_im_ie = np.empty(total, dtype=np.float64)
-    p_im_ie2 = np.empty(total, dtype=np.float64)
+    p_im = np.empty(total, dtype=np.float64)
     p_ie = np.empty(total, dtype=np.float64)
     p_v = np.empty(total, dtype=np.float64)
     p_u = np.empty(total, dtype=np.float64)
@@ -1240,14 +1239,12 @@ def _pack_active(images, weights, vs, us):
                         prev_ie = math.sqrt(w)
                     idx = ring_pos[e, b]
                     ring_pos[e, b] = idx + 1
-                    im_ie = images[e, r, c] * prev_ie
-                    im_ie2 = im_ie * im_ie
-                    p_im_ie[idx] = im_ie
-                    p_im_ie2[idx] = im_ie2
+                    im = images[e, r, c]
+                    p_im[idx] = im
                     p_ie[idx] = prev_ie
                     p_v[idx] = vs[e, r, c]
                     p_u[idx] = us[e, r, c]
-                    ring_chi2[e, b] += im_ie2
+                    ring_chi2[e, b] += im * im * w
 
     ring_tail = np.zeros((E, nrings + 1), dtype=np.float64)
     for e in range(E):
@@ -1255,11 +1252,11 @@ def _pack_active(images, weights, vs, us):
         for b in range(nrings - 1, -1, -1):
             acc += ring_chi2[e, b]
             ring_tail[e, b] = acc
-    return p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail
+    return p_im, p_ie, p_v, p_u, ring_off, ring_tail
 
 
-@njit(cache=True)
-def _data_cost(pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
+@njit(cache=True, fastmath=True)
+def _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min):
     """Chi2 of the data over radial-bucketed active pixels."""
     cv, cu = pars[0], pars[1]
     cen_r = math.hypot(cv, cu)
@@ -1274,7 +1271,7 @@ def _data_cost(pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail, are
         idet = 1.0 / det
         drr, drc, dcc = irr * idet, irc * idet, icc * idet
         drc2 = 2.0 * drc
-        anorm = areas[e] / (2.0 * math.pi * math.sqrt(det))
+        anorm_F = F * areas[e] / (2.0 * math.pi * math.sqrt(det))
         lam_max = 0.5 * (irr + icc + math.hypot(irr - icc, 2.0 * irc))
         r_cut = cen_r + math.sqrt(80.0 * max(lam_max, det_min))
         b_cut = int(r_cut * inv_dr) + 1
@@ -1286,20 +1283,21 @@ def _data_cost(pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail, are
             dv = p_v[i] - cv
             du = p_u[i] - cu
             q = dcc * dv * dv + drr * du * du - drc2 * dv * du
+            im = p_im[i]
+            ie = p_ie[i]
             if q > 80.0:
-                chi2 += p_im_ie2[i]
+                res = -im * ie
             else:
                 if q < 0.0:
                     q = 0.0
-                j5 = anorm * math.exp(-0.5 * q) * p_ie[i]
-                res = F * j5 - p_im_ie[i]
-                chi2 += res * res
+                res = (anorm_F * math.exp(-0.5 * q) - im) * ie
+            chi2 += res * res
     return chi2
 
 
-@njit(cache=True)
+@njit(cache=True, fastmath=True)
 def _data_normal_into(
-    pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail,
+    pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail,
     areas, psf_T, band, det_min, H_band, grad_band, H, grad, s2n_num, s2n_den,
 ):
     """Fill ``H``, ``grad``, ``s2n_num``, ``s2n_den`` in place and return data chi2."""
@@ -1364,18 +1362,20 @@ def _data_normal_into(
             dv = p_v[i] - cv
             du = p_u[i] - cu
             q = dcc * dv * dv + drr * du * du - drc2 * dv * du
+            im = p_im[i]
+            ie = p_ie[i]
             if q > 80.0:
-                chi2 += p_im_ie2[i]
+                res = -im * ie
+                chi2 += res * res
                 continue
             if q < 0.0:
                 q = 0.0
-            ie = p_ie[i]
-            im_ie = p_im_ie[i]
-            j5 = anorm * math.exp(-0.5 * q) * ie
-            mi = F * j5
-            res = mi - im_ie
+            phi = anorm * math.exp(-0.5 * q)
+            m = F * phi
+            res = (m - im) * ie
             chi2 += res * res
-            sn += im_ie * mi
+            mi = m * ie
+            sn += im * ie * mi
             sd += mi * mi
 
             qv = dcc * dv - drc * du
@@ -1390,6 +1390,7 @@ def _data_normal_into(
             j2 = j_e1 * de1_dg1 + j_e2 * de1_dg2
             j3 = j_e1 * de1_dg2 + j_e2 * de2_dg2
             j4 = c_irr * j_irr + c_irc * j_irc + c_icc * j_icc
+            j5 = phi * ie
 
             gr0 += j0 * res
             gr1 += j1 * res
@@ -1547,7 +1548,7 @@ def _lm(
     if not _det_ok(pars, psf_T, det_min):
         none = np.zeros(n_band)
         return pars, False, 0, 0.0, np.zeros((n_par, n_par)), none, none
-    p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail = _pack_active(
+    p_im, p_ie, p_v, p_u, ring_off, ring_tail = _pack_active(
         images, weights, vs, us
     )
     H_band = np.empty((n_band, 6, 6), dtype=np.float64)
@@ -1557,10 +1558,16 @@ def _lm(
     s2n_num = np.empty(n_band, dtype=np.float64)
     s2n_den = np.empty(n_band, dtype=np.float64)
     chi2 = _data_normal_into(
-        pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail,
+        pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail,
         areas, psf_T, band, det_min, H_band, grad_band, H, grad, s2n_num, s2n_den,
     )
-    cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
+    _prior_normal(pars, cen_sigma, g_sigma, H, grad)
+    # Track cost from _data_cost + _prior_cost so step acceptance compares
+    # identical fastmath codegen at high weights (e.g. PSF fits).
+    cost = 0.5 * (
+        _data_cost(pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min)
+        + _prior_cost(pars, cen_sigma, g_sigma)
+    )
     if not math.isfinite(cost):
         return pars, False, 0, chi2, H, s2n_num, s2n_den
     lam = init_lam
@@ -1579,7 +1586,7 @@ def _lm(
         tcost = np.inf
         if _in_bounds(trial, g_max, T_min, T_max, F_min, F_max) and _det_ok(trial, psf_T, det_min):
             tcost = 0.5 * (
-                _data_cost(trial, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min)
+                _data_cost(trial, p_im, p_ie, p_v, p_u, ring_off, ring_tail, areas, psf_T, band, det_min)
                 + _prior_cost(trial, cen_sigma, g_sigma)
             )
         if tcost < cost:
@@ -1592,10 +1599,11 @@ def _lm(
                 pars[a] = trial[a]
             rel_dx = math.sqrt(dp2) / max(math.sqrt(p2), 1.0e-6)
             chi2 = _data_normal_into(
-                pars, p_im_ie, p_im_ie2, p_ie, p_v, p_u, ring_off, ring_tail,
+                pars, p_im, p_ie, p_v, p_u, ring_off, ring_tail,
                 areas, psf_T, band, det_min, H_band, grad_band, H, grad, s2n_num, s2n_den,
             )
-            cost = 0.5 * (chi2 + _prior_normal(pars, cen_sigma, g_sigma, H, grad))
+            _prior_normal(pars, cen_sigma, g_sigma, H, grad)
+            cost = tcost
             lam = max(lam * lam_down, lam_min)
             loose = rel_df < accept_tol or rel_dx < accept_tol
             if rel_df < ftol or rel_dx < xtol:
