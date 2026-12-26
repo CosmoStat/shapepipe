@@ -362,7 +362,7 @@ class Exposures:
                 )
         return out
 
-    def stamps(self, ra, dec, size, margin=0, sed=None):
+    def stamps(self, ra, dec, size, margin=0, sed=None, keep=False):
         """Every position's epochs, as a :class:`.ngmix.Postage_stamp`.
 
         Parameters
@@ -379,6 +379,9 @@ class Exposures:
         sed : dict of numpy.ndarray, optional
             ``b_ln``, ``v_dcr_45`` and ``valid`` per position: the colour at
             which a colour-dependent PSF is evaluated.
+        keep : bool, optional
+            Keep the CCDs already open. By default those that no position
+            needs are closed: the positions move across the tile.
 
         Returns
         -------
@@ -482,6 +485,6 @@ class Exposures:
                 if stamp.ccd is None:
                     stamp.ccd = int(name.rsplit("-", 1)[1])
         # A range of patches moves across the tile: drop the CCDs behind it.
-        for name in set(self._pixels) - used:
+        for name in set() if keep else set(self._pixels) - used:
             del self._pixels[name]
         return out

@@ -7,6 +7,7 @@ Per-image metadetection and multi-epoch Gaussian shape measurement.
 """
 
 import functools
+import itertools
 import os
 from collections import Counter
 from concurrent.futures import ThreadPoolExecutor
@@ -45,6 +46,7 @@ from shapepipe.modules.ngmix_package.exposures import (
 from shapepipe.modules.ngmix_package.per_image_detection import (
     INTERPOLATED,
     MISSING,
+    crop,
     place,
 )
 from shapepipe.pipeline import file_io
@@ -148,6 +150,18 @@ STAMP_SIZE = 51
 PATCH_MARGIN = 78
 PATCH_BATCH = 24
 
+# @sc [decision:postage_stamp_size] larger-stamp-for-large-galaxies
+# A galaxy's light reaches the edge of a STAMP_SIZE stamp from about T = 2
+# arcsec^2 on, and metacalibration of the cut stamp then reads its shear low:
+# a real shear carries light across the edge, the metacalibration shear
+# stretches the edge itself. A row whose fit on STAMP_SIZE finds its galaxy
+# larger than LARGE_T [arcsec^2] on its own image is metacalibrated again on
+# LARGE_STAMP_SIZE pixels and fitted on their central STAMP_SIZE, so that
+# both shears move light across the edge of the fit alike. Each image decides
+# for its own rows, so the response covers the choice.
+LARGE_T = 1.5
+LARGE_STAMP_SIZE = 95
+
 
 def hsc_columns(band):
     """Columns that a Subaru coadd adds to a table of the ngmix catalogue.
@@ -175,7 +189,12 @@ class MetacalResult(NamedTuple):
 
 
 class ObjectJob(NamedTuple):
-    """One object queued for a backend: its stamps, per-object prior, and rows."""
+    """One object queued for a backend: its stamps, per-object prior, and rows.
+
+    ``sed`` holds the object's colour for its PSF (or ``None``), ``first``
+    the stamp and result on STAMP_SIZE when ``stamp`` is the LARGE_STAMP_SIZE
+    one (:meth:`Ngmix._larger`), and ``seq`` its place in the catalogue.
+    """
 
     obj_id: int
     i_tile: int
@@ -183,6 +202,9 @@ class ObjectJob(NamedTuple):
     prior: object
     rng: np.random.RandomState
     rows: object = None
+    sed: dict = None
+    first: object = None
+    seq: int = 0
 
 
 class PerImageResult(NamedTuple):
@@ -222,6 +244,29 @@ def get_mcal_types_fail(res):
     return sum(
         get_type_flags(res.get(name, {})) != 0 for name in METACAL_TYPES
     )
+
+
+def takes_large_stamp(fit):
+    """Whether one image's row, fitted on STAMP_SIZE, is fitted again on
+    LARGE_STAMP_SIZE: its galaxy is larger than LARGE_T."""
+    return (
+        bool(fit.get("detected", 0)) and get_type_flags(fit) == 0
+        and fit["T"] > LARGE_T
+    )
+
+
+def with_large_rows(first, large):
+    """The slots of a stamp fitted on STAMP_SIZE (``first``) and on
+    LARGE_STAMP_SIZE (``large``), both :class:`PerImageResult`: each image's row
+    from ``large`` where :func:`takes_large_stamp` holds on ``first``, and from
+    ``first`` elsewhere. Yields ``(slot, any image from large)``."""
+    for slot_first, slot_large in zip(first.rows, large.rows):
+        large_types = [t for t, fit in slot_first.items() if takes_large_stamp(fit)]
+        yield (
+            {t: slot_large[t] if t in large_types else fit
+             for t, fit in slot_first.items()},
+            bool(large_types),
+        )
 
 
 def log_run_health(w_log, count, n_fitted, n_flagged):
@@ -519,21 +564,23 @@ class HscBand:
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
         self._pixel_scale = 3600 * np.sqrt(proj_plane_pixel_area(self._coadd.wcs))
 
-    def stamps(self, ra, dec, noise=None, b_ln=None):
-        """Yield a stamp dict per position, or ``None`` where unusable.
+    def stamps(self, ra, dec, noise=None, b_ln=None, size=STAMP_SIZE):
+        """Yield a stamp dict of ``size`` pixels per position, or ``None`` where
+        unusable: off the coadd, or with more than EPOCH_MASKED_FRACTION_CUT of
+        its central STAMP_SIZE pixels defects.
 
         ``b_ln``, in g alone, is each position's colour (``b_ln_hsc_g``), which
         the coadd's PSF is stretched to; without it the PSF is the coadd's.
         """
         b = self._coadd.extract_stamps(
-            ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
+            ra, dec, stamp_size=size, astrometric_offset=self.offset,
         )
         world = self._coadd.wcs.all_pix2world(b.pixel_pos, 0)
         detected = b.mask & self._coadd.bad_bitmask(("DETECTED",)) != 0
         for k in range(len(b.valid)):
             weight = b.weight[k]
             defect = (weight <= 0) | (b.flag[k] != 0)
-            if not b.valid[k] or defect.mean() > EPOCH_MASKED_FRACTION_CUT:
+            if not b.valid[k] or crop(defect, STAMP_SIZE).mean() > EPOCH_MASKED_FRACTION_CUT:
                 yield None
                 continue
             psf = b.psf[k]
@@ -788,73 +835,103 @@ class Ngmix:
         n_flagged = 0
         tally = Counter()
 
-        def fit_and_record(jobs):
+        def record(job, result):
+            """Add a fitted job's slots to ``final_res``.
+
+            A job on LARGE_STAMP_SIZE takes each image's row from there or from
+            its fit on STAMP_SIZE (:func:`with_large_rows`), and a slot its PSFs
+            and stamp diagnostics from the stamp of its rows.
+            """
             nonlocal n_ngmix_fail, n_fitted, n_flagged
-            results = backend.fit(jobs)
-            for job, result in zip(jobs, results):
-                obj_id, stamp = job.obj_id, job.stamp
-                tally["failed"] += len(stamp.epoch_failures)
-                for epoch_name, err in stamp.epoch_failures:
-                    self._w_log.warning(
-                        f"ngmix: tile {self._file_number_string} object"
-                        + f" {obj_id} epoch {epoch_name} dropped:"
-                        + f" {type(err).__name__}: {err}"
-                    )
-                if stamp.hsc_failure is not None:
-                    self._w_log.info(
-                        f"ngmix: joint fit failed for object ID={obj_id}"
-                        + f" ({type(stamp.hsc_failure).__name__}:"
-                        + f" {stamp.hsc_failure}); refitted on r"
-                    )
+            obj_id = job.obj_id
+            stamp = job.stamp if job.first is None else job.first[0]
+            tally["failed"] += len(stamp.epoch_failures)
+            for epoch_name, err in stamp.epoch_failures:
+                self._w_log.warning(
+                    f"ngmix: tile {self._file_number_string} object"
+                    + f" {obj_id} epoch {epoch_name} dropped:"
+                    + f" {type(err).__name__}: {err}"
+                )
+            if stamp.hsc_failure is not None:
+                self._w_log.info(
+                    f"ngmix: joint fit failed for object ID={obj_id}"
+                    + f" ({type(stamp.hsc_failure).__name__}:"
+                    + f" {stamp.hsc_failure}); refitted on r"
+                )
+            if job.first is None:
                 if isinstance(result, Exception):
                     self._w_log.info(
                         f"ngmix failed for object ID={obj_id}."
                         + f"\nMessage: {result}"
                     )
                     n_ngmix_fail += 1
-                    continue
-                psf_res, psf_orig_res = result.reconv, result.orig
-                rows = [
-                    dict(row, ra_stamp=stamp.ra[0], dec_stamp=stamp.dec[0])
-                    for row in result.rows
+                    return
+                slots = [(slot, stamp, result) for slot in result.rows]
+            elif isinstance(result, Exception):
+                self._w_log.info(
+                    f"ngmix: object ID={obj_id} not fitted on"
+                    + f" {LARGE_STAMP_SIZE} pixels ({type(result).__name__}:"
+                    + f" {result}); kept its fit on {STAMP_SIZE}"
+                )
+                slots = [(slot, stamp, job.first[1]) for slot in job.first[1].rows]
+            else:
+                slots = [
+                    (slot, job.stamp, result) if large
+                    else (slot, stamp, job.first[1])
+                    for slot, large in with_large_rows(job.first[1], result)
                 ]
-                n_fitted += 1
-                if rows and all(get_mcal_flags(r) != 0 for r in rows):
-                    n_flagged += 1
-                for res in rows:
-                    res["obj_id"] = obj_id
-                    res["n_epoch_model"] = psf_res["n_epoch"]
-                    res["n_epoch_failed"] = len(stamp.epoch_failures)
-                    res.update(stamp.defect_diagnostics())
-                    for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
-                        res[f"g1_psf_{family}"] = psf["g_psf"][0]
-                        res[f"g2_psf_{family}"] = psf["g_psf"][1]
-                        res[f"g1_err_psf_{family}"] = psf["g_psf_err"][0]
-                        res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
-                        res[f"T_psf_{family}"] = psf["T_psf"]
-                        res[f"T_err_psf_{family}"] = psf["T_psf_err"]
-                    for band in self._hsc_paths:
-                        n_hsc[band] += res.get("noshear", {}).get(f"hsc_{band}", 0)
-                        for family in ("reconv", "orig"):
-                            psf = stamp.hsc_psf.get(band, {}).get(family)
-                            g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
-                            res[f"g1_psf_{family}_{band}"] = g_psf[0]
-                            res[f"g2_psf_{family}_{band}"] = g_psf[1]
-                            res[f"T_psf_{family}_{band}"] = (
-                                psf["T_psf"] if psf else np.nan
-                            )
-                    final_res.append(res)
+            n_fitted += 1
+            if slots and all(get_mcal_flags(slot) != 0 for slot, _, _ in slots):
+                n_flagged += 1
+            for slot, on, fit in slots:
+                res = dict(slot, ra_stamp=on.ra[0], dec_stamp=on.dec[0])
+                res["obj_id"] = obj_id
+                res["n_epoch_model"] = fit.reconv["n_epoch"]
+                res["n_epoch_failed"] = len(on.epoch_failures)
+                res.update(on.defect_diagnostics())
+                for family, psf in (("reconv", fit.reconv), ("orig", fit.orig)):
+                    res[f"g1_psf_{family}"] = psf["g_psf"][0]
+                    res[f"g2_psf_{family}"] = psf["g_psf"][1]
+                    res[f"g1_err_psf_{family}"] = psf["g_psf_err"][0]
+                    res[f"g2_err_psf_{family}"] = psf["g_psf_err"][1]
+                    res[f"T_psf_{family}"] = psf["T_psf"]
+                    res[f"T_err_psf_{family}"] = psf["T_psf_err"]
+                for band in self._hsc_paths:
+                    n_hsc[band] += res.get("noshear", {}).get(f"hsc_{band}", 0)
+                    for family in ("reconv", "orig"):
+                        psf = on.hsc_psf.get(band, {}).get(family)
+                        g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
+                        res[f"g1_psf_{family}_{band}"] = g_psf[0]
+                        res[f"g2_psf_{family}_{band}"] = g_psf[1]
+                        res[f"T_psf_{family}_{band}"] = (
+                            psf["T_psf"] if psf else np.nan
+                        )
+                final_res.append((job.seq, res))
 
+        def fit_and_record(jobs):
+            """Fit and record ``jobs``; return ``(job, result)`` of each on
+            STAMP_SIZE a row of which :func:`takes_large_stamp`, unrecorded."""
+            again = []
+            for job, result in zip(jobs, backend.fit(jobs)):
+                if job.first is None and not isinstance(result, Exception) and any(
+                    takes_large_stamp(fit)
+                    for slot in result.rows for fit in slot.values()
+                ):
+                    again.append((job, result))
+                else:
+                    record(job, result)
+            return again
+
+        # Stamps are cut here, never in the worker: Exposures keeps one cache.
         inflight = None
 
         def finish(jobs):
             nonlocal inflight
             if backend.batch_size == 1:
-                fit_and_record(jobs)
+                fit_and_record(self._larger(fit_and_record(jobs)))
                 return
-            if inflight is not None:
-                inflight.result()
-            inflight = worker.submit(fit_and_record, jobs)
+            again = [] if inflight is None else inflight.result()
+            inflight = worker.submit(fit_and_record, jobs + self._larger(again))
 
         backend = make_backend(
             self._backend, per_image=True, weight_source=self._weight_source,
@@ -868,7 +945,7 @@ class Ngmix:
                 pending = []
         finish(pending)
         if inflight is not None:
-            inflight.result()
+            fit_and_record(self._larger(inflight.result()))
         worker.shutdown()
 
         self._w_log.info(
@@ -893,7 +970,9 @@ class Ngmix:
                 + f" of {n_fitted} fitted objects"
             )
 
-        self.save_results(self.compile_results(final_res))
+        self.save_results(self.compile_results(
+            [res for _, res in sorted(final_res, key=lambda item: item[0])]
+        ))
         self.log_mean_ellipticity()
 
     def _open_hsc(self):
@@ -927,7 +1006,8 @@ class Ngmix:
             return
         objects = cKDTree(grid.plane(tile_cat.ra, tile_cat.dec))
         patches = chunk_rows(N_PATCHES, self._id_obj_min, self._id_obj_max)
-        hsc = self._open_hsc()
+        self._hsc = self._open_hsc()
+        seq = itertools.count()
         for start in range(0, len(patches), PATCH_BATCH):
             batch = patches[start:start + PATCH_BATCH]
             ra, dec = grid.sky(grid.xy[batch])
@@ -983,46 +1063,81 @@ class Ngmix:
                     name: np.where(matched, self._sed[name][nearest], other)
                     for name, other in (*mean.items(), ("valid", True))
                 }
-            fitted = self._exposures.stamps(ra_s, dec_s, STAMP_SIZE, sed=sed)
-            hsc_stamps = {
-                band: coadd.stamps(
-                    ra_s, dec_s,
-                    noise=partial(self._exposures.noise_at, band, size=STAMP_SIZE),
-                    b_ln=(
-                        sed["b_ln_hsc_g"]
-                        if band == "g" and self._hsc_g_colour else None
-                    ),
-                )
-                for band, coadd in hsc.items()
-            }
-            for idx_group, stamp, i_tile, ra0, dec0, *on_hsc in zip(
-                groups, fitted, nearest, ra_s, dec_s, *hsc_stamps.values()
+            fitted = self._object_stamps(ra_s, dec_s, sed, STAMP_SIZE)
+            for k, (idx_group, stamp, i_tile, ra0, dec0) in enumerate(
+                zip(groups, fitted, nearest, ra_s, dec_s)
             ):
                 if not stamp.gals:
                     tally["no_epoch"] += 1
                     continue
                 tally["considered"] += len(stamp.gals) + len(stamp.epoch_failures)
-                stamp.hsc = {
-                    band: cut for band, cut in zip(hsc_stamps, on_hsc)
-                    if cut is not None
-                }
-                for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
-                    defect = defect_mask(*planes, weight_source=self._weight_source)
-                    stamp.record_defects(
-                        defect, interpolated_defects(defect, planes[1])
-                    )
                 rows = [items[i] for i in idx_group]
                 for row, sky in rows:
                     place(row, *sky_offset(ra0, dec0, *sky))
+                rows = [row for row, _ in rows]
                 prior, rng = object_prior(stamp)
-                stamp.keep_epochs(set().union(*(row["epochs"] for row, _ in rows)))
+                stamp.keep_epochs(set().union(*(row["epochs"] for row in rows)))
                 if not stamp.gals:
                     tally["no_epoch"] += 1
                     continue
                 yield ObjectJob(
-                    tile_cat.obj_id[i_tile], i_tile, stamp, prior, rng,
-                    [row for row, _ in rows],
+                    tile_cat.obj_id[i_tile], i_tile, stamp, prior, rng, rows,
+                    sed=None if sed is None else {n: v[k] for n, v in sed.items()},
+                    seq=next(seq),
                 )
+
+    def _object_stamps(self, ra, dec, sed, size, keep=False):
+        """Stamps of ``size`` pixels at each position, with their Subaru stamps
+        and defect diagnostics (``keep``: :meth:`.Exposures.stamps`)."""
+        stamps = self._exposures.stamps(ra, dec, size, sed=sed, keep=keep)
+        hsc_stamps = {
+            band: coadd.stamps(
+                ra, dec, size=size,
+                noise=partial(self._exposures.noise_at, band, size=size),
+                b_ln=(
+                    sed["b_ln_hsc_g"]
+                    if band == "g" and self._hsc_g_colour else None
+                ),
+            )
+            for band, coadd in self._hsc.items()
+        }
+        for stamp, *on_hsc in zip(stamps, *hsc_stamps.values()):
+            if not stamp.gals:
+                continue
+            stamp.hsc = {
+                band: cut for band, cut in zip(hsc_stamps, on_hsc)
+                if cut is not None
+            }
+            for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
+                defect = defect_mask(*planes, weight_source=self._weight_source)
+                stamp.record_defects(defect, interpolated_defects(defect, planes[1]))
+        return stamps
+
+    def _larger(self, fitted):
+        """The jobs of ``fitted``, ``(job, result)`` on STAMP_SIZE, again on
+        LARGE_STAMP_SIZE, with the same rows and epochs, each holding its
+        STAMP_SIZE stamp and result in ``first``.
+
+        @sc [decision:postage_stamp_size] larger-stamp-for-large-galaxies
+        """
+        if not fitted:
+            return []
+        jobs = [job for job, _ in fitted]
+        sed = None if jobs[0].sed is None else {
+            name: np.array([job.sed[name] for job in jobs]) for name in jobs[0].sed
+        }
+        stamps = self._object_stamps(
+            [job.stamp.ra[0] for job in jobs], [job.stamp.dec[0] for job in jobs],
+            sed, LARGE_STAMP_SIZE, keep=True,
+        )
+        out = []
+        for (job, result), stamp in zip(fitted, stamps):
+            prior, rng = object_prior(stamp)
+            stamp.keep_epochs(set().union(*(row["epochs"] for row in job.rows)))
+            out.append(job._replace(
+                stamp=stamp, prior=prior, rng=rng, first=(job.stamp, result),
+            ))
+        return out
 
 
 def _group_detections(pts, radius, max_offset=1.0):
@@ -1585,7 +1700,8 @@ class JaxBackend(NumbaBackend):
         return out
 
     def _fit_per_image(self, jobs, objs, cen_sigmas, hsc_obs_list):
-        """Metacalibrate every stamp, then fit every detected row on it.
+        """Metacalibrate every stamp, then fit every detected row on its
+        central STAMP_SIZE pixels.
 
         @sc [decision:detection.per_image_detection]
         """
@@ -1622,7 +1738,8 @@ class JaxBackend(NumbaBackend):
                     row, epochs, r_names, (n, n), hsc
                 )
                 rows.append(row_arrays(
-                    m["images"][row["type"], use], wts[use] * ~masks,
+                    pid.crop(m["images"][row["type"], use], STAMP_SIZE),
+                    pid.crop(wts[use] * ~masks, STAMP_SIZE),
                     o["jac"][use], origins - c, sigma[use] ** 2,
                     n_hsc=len(bands),
                 ))
@@ -1758,7 +1875,7 @@ def do_per_image_metacal(
     )
     hsc_obs = hsc_observations(stamp, rng, defect_weighting=defect_weighting)
     rows, reconv_fits, orig_fits = numba_metacal.metacal_fit_per_image(
-        gal_obs_list, fitted_epochs(stamp), prior, rows, hsc_obs
+        gal_obs_list, fitted_epochs(stamp), prior, rows, STAMP_SIZE, hsc_obs
     )
     reconv, orig = split_hsc_psf(stamp, reconv_fits, orig_fits)
     return PerImageResult(rows=rows, reconv=reconv, orig=orig)

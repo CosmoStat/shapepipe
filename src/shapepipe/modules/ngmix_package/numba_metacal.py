@@ -67,6 +67,7 @@ from .batches import (
 from . import aperture
 from .per_image_detection import (
     coadder_from_arrays,
+    crop,
     defect_masks,
     detection_columns,
     filtered_noise,
@@ -1949,7 +1950,7 @@ def detect_patch(gal_obs_list, owns):
     return patch_rows(coadder, ims, owns)
 
 
-def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
+def metacal_fit_per_image(gal_obs_list, names, prior, rows, size, hsc_obs=()):
     """Metacalibrate a stamp and fit, on each image, the rows found there.
 
     Parameters
@@ -1961,6 +1962,9 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
     prior : ngmix.joint_prior.PriorSimpleSep
     rows : list of per_image_detection.Row
         The detections this stamp fits.
+    size : int
+        Side [pixels] of the stamp the rows are fitted on, the centre of the
+        metacalibrated one (:func:`.per_image_detection.crop`).
     hsc_obs : list of (str, ngmix.observation.Observation)
         The Subaru stamps and their bands, each metacalibrated as an epoch. A
         row is fitted on the r epochs and every Subaru stamp that it takes
@@ -1992,21 +1996,27 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
     hsc = hsc_epochs(hsc_obs, sigma, arrays["psf_offset"])
     per_type = [[] for _ in METACAL_TYPES]
     jacs = np.ascontiguousarray(arrays["jac"], dtype=np.float64)
-    centre = (np.array(shape) - 1) / 2.0
+    lo = (shape[0] - size) // 2
+    ims_fit = np.ascontiguousarray(crop(ims, size))
+    wts_fit = np.ascontiguousarray(crop(wts, size))
+    centre = (size - 1) / 2.0
     for row in rows:
         bands, use, masks, origins = prepare_row_for_stamp(
             row, epochs, names, shape, hsc
         )
         vs, us = _sky_grids_nb(
-            shape[0], shape[1],
-            np.ascontiguousarray(origins, dtype=np.float64), jacs, use,
+            size, size,
+            np.ascontiguousarray(origins - lo, dtype=np.float64), jacs, use,
         )
-        images, weights = ims[row["type"], use], _masked_weights_nb(wts, use, masks)
+        images = ims_fit[row["type"], use]
+        weights = _masked_weights_nb(
+            wts_fit, use, np.ascontiguousarray(crop(masks, size))
+        )
         res = fit_bands(
             images, weights, vs, us, areas[use], psf_T[use], prior, bands,
         )
         res.update(aperture.columns(
-            images, weights, jacs[use], origins - centre, psf_T[use] / 2.0,
+            images, weights, jacs[use], origins - lo - centre, psf_T[use] / 2.0,
             epoch_bands(len(use), len(bands)), res, bands,
         ))
         res.update(detection_columns(row))

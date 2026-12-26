@@ -1414,6 +1414,13 @@ def stamp_epochs(jac, offset, shape):
     return [Epoch(j, (o[0] + c, o[1] + c)) for j, o in zip(jac, offset)]
 
 
+def crop(a, size):
+    """The central ``size`` by ``size`` pixels of the last two axes of ``a``, whose
+    side is odd like ``size``: a stamp of ``size`` about the same centre."""
+    lo = (a.shape[-1] - size) // 2
+    return a[..., lo:lo + size, lo:lo + size]
+
+
 def detection_columns(row):
     """A row's catalogue entries."""
     return {
