@@ -22,11 +22,12 @@ import numpy as np
 
 from shapepipe.modules.frostz_package.frostz import load_bundle
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
-from shapepipe.modules.tractor_package import tile
+from shapepipe.modules.tractor_package import gaia_zp, tile
 from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
 from shapepipe.modules.tractor_package.constants import (
     AB_UJY_ZP,
     BANDS,
+    EXT_COEFF,
     PIX_SCALE,
 )
 
@@ -74,7 +75,7 @@ def fitted_flux(cat, name, band="r"):
     return np.where(fitted, flux, np.nan), np.where(fitted, err**2, np.nan)
 
 
-def measure(cat, prepared, bundle_path, n_workers=1):
+def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
     """Photometry and photo-z of one tile's rows on their five images.
 
     Parameters
@@ -123,6 +124,50 @@ def measure(cat, prepared, bundle_path, n_workers=1):
         flux, err = (
             np.stack(a, axis=-1) for a in zip(*pool.map(one_band, BANDS))
         )
+
+    if gaia_cat and "STAR_FLAG" in cat and "XWIN_WORLD" in cat and "YWIN_WORLD" in cat:
+        star_sel = np.asarray(cat["STAR_FLAG"], dtype=bool).copy()
+        if "OBJECT_ID" in cat and "TILE_OBJECT_DIST" in cat:
+            oid = np.asarray(cat["OBJECT_ID"])
+            dist = np.asarray(cat["TILE_OBJECT_DIST"], dtype=np.float64)
+            order = np.lexsort((dist, oid))
+            oid_s = oid[order]
+            keep_dedup = np.zeros(n, dtype=bool)
+            if n > 0:
+                first = np.empty(n, dtype=bool)
+                first[0] = True
+                first[1:] = oid_s[1:] != oid_s[:-1]
+                keep_dedup[order[first]] = True
+            star_sel &= keep_dedup & (dist < 0.5)
+        if "FLAGS" in cat:
+            star_sel &= (np.asarray(cat["FLAGS"]) & 4) == 0
+        if "MASK_NATIVE" in cat:
+            star_sel &= (np.asarray(cat["MASK_NATIVE"]) & (1 | 2 | 8)) == 0
+        if "TRACTOR_FLAGS" in cat:
+            star_sel &= (np.asarray(cat["TRACTOR_FLAGS"]) & (1 | 8)) == 0
+
+        fl_by_b, er_by_b, ok_by_b = {}, {}, {}
+        for k, band in enumerate(BANDS):
+            fl_by_b[band] = flux[0, :, k]
+            er_by_b[band] = err[0, :, k]
+            ok_b = np.isfinite(flux[0, :, k]) & (flux[0, :, k] > 0.0)
+            if f"FRACMASKED_{band}" in cat:
+                ok_b &= np.asarray(cat[f"FRACMASKED_{band}"]) < 0.2
+            if f"FRACFLUX_{band}" in cat:
+                ok_b &= np.asarray(cat[f"FRACFLUX_{band}"]) < 0.2
+            ok_by_b[band] = ok_b
+
+        ebv = np.asarray(cat["EXTINCTION_r"], dtype=np.float64) / EXT_COEFF["r"]
+        gaia_fac, _ = gaia_zp.calibrate_gaia_zeropoints(
+            cat["XWIN_WORLD"], cat["YWIN_WORLD"],
+            fl_by_b, er_by_b, ok_by_b, star_sel, ebv,
+            gaia_cat=gaia_cat,
+        )
+        for k, band in enumerate(BANDS):
+            fac = gaia_fac[band]
+            if fac != 1.0:
+                flux[:, :, k] *= fac
+                err[:, :, k] *= fac
 
     bundle = load_bundle(bundle_path)
     out = {}

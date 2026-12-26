@@ -1,3 +1,4 @@
+import os
 """MAKE CATALOGUE RUNNER.
 
 Module runner for ``make_cat``.
@@ -167,6 +168,7 @@ def make_cat_runner(
         final_cat |= aperture_photometry_package.measure(
             final_cat, config.getexpanded(module_config_sec, "PREPARED_DIR"),
             bundle, n_workers=threads.claimed(),
+            gaia_cat=os.environ.get("SP_GAIA_BINARY_CAT", "").strip() or None,
         )
 
     make_cat.write_final_cat(

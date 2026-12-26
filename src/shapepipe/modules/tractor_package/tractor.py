@@ -27,10 +27,11 @@ from shapepipe.utilities import threads
 from shapepipe.utilities.mask_query import flag_positions
 from shapepipe.utilities.stellar_locus import local_star_size
 
-from . import calibration, scenes, tile
+from . import calibration, gaia_zp, scenes, tile
 from .constants import (
     BAND_ZP,
     BANDS,
+    EXT_COEFF,
     FLAG_BOUND_HIT,
     FLAG_NEIGHBOURS_DROPPED,
     FLAG_NOT_CONVERGED,
@@ -113,6 +114,8 @@ def catalogue_from_dict(
         out["STAR_FLAG"] = np.asarray(raw["STAR_FLAG"], dtype=bool)
     if "GAIA_STAR" in raw:
         out["GAIA_STAR"] = np.asarray(raw["GAIA_STAR"], dtype=bool)
+    if "MASK_NATIVE" in raw:
+        out["MASK_NATIVE"] = np.asarray(raw["MASK_NATIVE"], dtype=np.int32)
     if "SNR_WIN" in raw:
         out["SNR_WIN"] = np.asarray(raw["SNR_WIN"], dtype=np.float64)
     for b in BANDS:
@@ -787,6 +790,7 @@ class TractorPhotometry:
         r_psf: dict[str, Any] | None = None,
         r_psf_path: str | Path | None = None,
         gaia_cat: str | Path | None = None,
+        gaia_zp_cat: str | Path | None = None,
         w_log: logging.Logger | None = None,
     ):
         self.det_cat_path = Path(det_cat_path)
@@ -811,6 +815,7 @@ class TractorPhotometry:
         self.r_psf = r_psf
         self.r_psf_path = None if not r_psf_path else Path(r_psf_path)
         self.gaia_cat = None if not gaia_cat else str(gaia_cat)
+        self.gaia_zp_cat = None if not gaia_zp_cat else str(gaia_zp_cat)
         self.dust_map_path = (
             None if not dust_map_path else Path(dust_map_path)
         )
@@ -1247,6 +1252,45 @@ class TractorPhotometry:
             ):
                 raw_fit[key][:, ri] *= r_wing_scale
 
+        zpcorr = {
+            b: float(band_info[b].get("psf_wing_corr", 1.0))
+            if b in band_info
+            else 1.0
+            for b in BANDS
+        }
+        bands_measured = [] if no_psf else bands_loaded
+        gaia_zp_info: dict[str, dict[str, float | int]] = {}
+        if bands_measured and self.gaia_zp_cat and "sw" in raw_fit:
+            star_sel = (
+                np.asarray(cat.get("STAR_FLAG", np.zeros(n_cat, dtype=bool)), dtype=bool)
+                & ((cat["FLAGS"] & 4) == 0)
+                & ((raw_fit["flags"] & (1 | 8)) == 0)
+            )
+            if "MASK_NATIVE" in cat:
+                star_sel = star_sel & ((cat["MASK_NATIVE"] & (1 | 2 | 8)) == 0)
+            fl_by_b, er_by_b, ok_by_b = {}, {}, {}
+            for bi, bn in enumerate(bands_measured):
+                fac = calibration.counts_to_ujy_factor(bn, ext_dict[bn], zpcorr=zpcorr[bn])
+                fl_by_b[bn] = raw_fit["sw"][:, bi] * fac
+                er_by_b[bn] = raw_fit["sw_err"][:, bi] * fac
+                ok_by_b[bn] = (
+                    (raw_fit["fracmasked"][:, bi] < 0.2)
+                    & (raw_fit["fracflux"][:, bi] < 0.2)
+                )
+            ebv_arr = np.asarray(ext_dict["r"], dtype=np.float64) / EXT_COEFF["r"]
+            gaia_fac, gaia_zp_info = gaia_zp.calibrate_gaia_zeropoints(
+                ra, dec, fl_by_b, er_by_b, ok_by_b, star_sel, ebv_arr,
+                gaia_cat=self.gaia_zp_cat,
+            )
+            for bn, fac in gaia_fac.items():
+                zpcorr[bn] *= fac
+            if gaia_zp_info:
+                shifts_s = " ".join(
+                    f"{bn}={gaia_zp_info[bn]['d_mag']:+.4f}({gaia_zp_info[bn]['n_stars']})"
+                    for bn in BANDS if bn in gaia_zp_info and bn != "r"
+                )
+                self.w_log.info("Gaia DR4 tile zero points [mag]: %s", shifts_s)
+
         # The fit's errors are those of the pixels' noise. Add what the PSF
         # leaves in the tile's stars; the apertures behind the colours feel it
         # less the larger the galaxy, by the PSF's width over the image's.
@@ -1264,16 +1308,8 @@ class TractorPhotometry:
         ):
             raw_fit[err] = np.hypot(raw_fit[err], share * raw_fit[flux])
 
-        zpcorr = {
-            b: float(band_info[b].get("psf_wing_corr", 1.0))
-            if b in band_info
-            else 1.0
-            for b in BANDS
-        }
         if zpcorr_override:
             zpcorr.update({k: float(v) for k, v in zpcorr_override.items()})
-
-        bands_measured = [] if no_psf else bands_loaded
         columns = calibration.build_photometry_columns(
             object_id=cat["OBJECT_ID"],
             bands_present=bands_measured,
@@ -1302,6 +1338,7 @@ class TractorPhotometry:
             "fit_sec": float(fit_sec),
             "total_sec": float(time.perf_counter() - t_all),
             "band_info": band_info,
+            "gaia_zp": gaia_zp_info,
         }
         for b in BANDS:
             metadata[f"ZPCORR_{b}"] = float(zpcorr[b])

@@ -280,7 +280,9 @@ rule tile_make_cat:
                  **({"SP_FROSTZ_SED": frostz_sed(wc.tile)} if PHOTOZ else {}),
                  **({"SP_CHROMATIC_PSF": "True"} if CHROMATIC_PSF else {}),
                  **({"SP_PHOTOZ_WEIGHTS": PHOTOZ_WEIGHTS}
-                    if PHOTOZ else {})},
+                    if PHOTOZ else {}),
+                 **({"SP_GAIA_BINARY_CAT": GAIA_BINARY_CAT}
+                    if PHOTOZ and GAIA_BINARY_CAT else {})},
         ),
     priority: 80 * MAKE_CAT_THREADS
     threads: MAKE_CAT_THREADS
