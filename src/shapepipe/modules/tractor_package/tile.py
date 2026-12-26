@@ -742,7 +742,7 @@ def _block_masked_mean(
     return mean, ok
 
 
-def subtract_star_radial_sky(
+def star_radial_sky_model(
     img: np.ndarray,
     good: np.ndarray,
     clear_gal: np.ndarray,
@@ -750,9 +750,8 @@ def subtract_star_radial_sky(
     sy: np.ndarray,
     sg: np.ndarray,
     stride: int = 3,
-    inplace: bool = False,
 ) -> np.ndarray:
-    """Subtract azimuthal-median radial halos and sky moats around bright Gaia stars.
+    """Azimuthal-median radial halo and sky-moat model around bright Gaia stars.
 
     Measures each star's radial profile brightest-to-faintest on a ``stride x stride``
     masked block-averaged grid (0.56 arcsec/cell for ``stride=3``), anchored to its
@@ -771,7 +770,7 @@ def subtract_star_radial_sky(
     sg = np.asarray(sg, dtype=np.float64)
     bright = np.isfinite(sg) & (sg <= STAR_SKY_GMAX)
     if not np.any(bright):
-        return img if inplace else img.copy()
+        return np.zeros((height, width), dtype=np.float32)
     sx, sy, sg = sx[bright], sy[bright], sg[bright]
 
     r_body = np.asarray(gaia_star_body_radius(sg), dtype=np.float64)
@@ -797,7 +796,7 @@ def subtract_star_radial_sky(
     )
     idx = np.flatnonzero(on_tile)
     if len(idx) == 0:
-        return img if inplace else img.copy()
+        return np.zeros((height, width), dtype=np.float32)
     idx = idx[np.argsort(sg[idx])]
 
     gal_free = good & clear_gal
@@ -903,7 +902,26 @@ def subtract_star_radial_sky(
         sub_work[in_disk] -= pred
         model_c[y_lo:y_hi, x_lo:x_hi][in_disk] += pred
 
-    model_full = _upsample_cell_centers(model_c, (height, width), stride=stride)
+    return _upsample_cell_centers(model_c, (height, width), stride=stride)
+
+
+def subtract_star_radial_sky(
+    img: np.ndarray,
+    good: np.ndarray,
+    clear_gal: np.ndarray,
+    sx: np.ndarray,
+    sy: np.ndarray,
+    sg: np.ndarray,
+    stride: int = 3,
+    inplace: bool = False,
+) -> np.ndarray:
+    """Subtract azimuthal-median radial halos and sky moats around bright Gaia stars."""
+    sg_arr = np.asarray(sg, dtype=np.float64)
+    if not np.any(np.isfinite(sg_arr) & (sg_arr <= STAR_SKY_GMAX)):
+        return img if inplace else img.copy()
+    model_full = star_radial_sky_model(
+        img, good, clear_gal, sx, sy, sg, stride=stride
+    )
     if inplace and img.dtype == np.float32:
         img -= model_full
         img[~good] = 0.0

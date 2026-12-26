@@ -35,7 +35,13 @@ def detection_runner(
     numba.set_num_threads(1)
     image, header = fits.getdata(input_file_list[0], header=True)
     weight, flags = (fits.getdata(path) for path in input_file_list[1:])
-    columns, _, level, noise = detection.detect_image(
+    map_names = option("MAPS").replace(",", " ").split()
+    gaia_star_cat = (
+        option("GAIA_STAR_CAT")
+        if config.has_option(module_config_sec, "GAIA_STAR_CAT")
+        else ""
+    )
+    columns, _, level, noise, faint_xy = detection.detect_exposure(
         image,
         weight,
         header,
@@ -47,14 +53,28 @@ def detection_runner(
         flags=flags,
         stamp=option("STAMP_SIZE", int),
         zero_point=float(header[option("ZP_KEY")]),
+        faint_nsigma=3.0 if "BACKGROUND" in map_names else None,
     )
     out = f"{run_dirs['output']}/{{}}{file_number_string}.fits".format
     detection.ldac(columns, header).writeto(out("sexcat"))
-    maps = {"BACKGROUND": level, "BACKGROUND_RMS": noise}
-    for name in option("MAPS").replace(",", " ").split():
+    sky = (
+        detection.exposure_sky(
+            image,
+            weight,
+            flags,
+            header,
+            columns,
+            faint_xy=faint_xy,
+            gaia_star_cat=gaia_star_cat or None,
+        )
+        if "BACKGROUND" in map_names
+        else level
+    )
+    maps = {"BACKGROUND": sky, "BACKGROUND_RMS": noise}
+    for name in map_names:
         fits.writeto(out(name.lower()), maps[name], header)
     w_log.info(
-        f"{len(columns['NUMBER'])} objects; sky {np.median(level):.2f},"
+        f"{len(columns['NUMBER'])} objects; sky {np.median(sky):.2f},"
         f" noise {np.median(noise):.3f}"
     )
     return None, None

@@ -101,6 +101,8 @@ def _exp_psf_env():
         if GAIA_COLOUR_CAT:
             env["SP_GAIA_COLOUR_CAT"] = GAIA_COLOUR_CAT
         env["SP_GAIA_BINARY_CAT"] = GAIA_BINARY_CAT
+    if GAIA_STAR_CAT:
+        env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     if EXPOSURE_MASKING == "weightmask":
         env["SP_EXP_MASK_SUBDIR"] = "run_sp_exp_Wm/weightmask_runner"
     if NGMIX_WEIGHT_SOURCE == "exposure_weight":

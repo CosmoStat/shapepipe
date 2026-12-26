@@ -55,7 +55,9 @@ STAMP_SIZE : int
 ZP_KEY : str
     Header key of the magnitude zero point
 MAPS : list
-    Sky maps to write: ``BACKGROUND`` (level), ``BACKGROUND_RMS`` (noise)
+    Sky maps to write: ``BACKGROUND`` (shape-fit sky level), ``BACKGROUND_RMS`` (noise)
+GAIA_STAR_CAT : str
+    Gaia stars for bright-star radial sky subtraction; empty for none
 
 ``tile_detection``:
 

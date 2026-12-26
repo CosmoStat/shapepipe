@@ -8,9 +8,16 @@ and writes them as a FITS_LDAC catalogue, under SExtractor's column names.
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
-from numba import njit
+from numba import njit, prange
+from scipy.ndimage import binary_erosion
 
 from shapepipe.modules.detection_package import choice
+from shapepipe.modules.detection_package.native_detection import (
+    gaia_star_body_radius,
+    load_gaia_stars,
+)
+from shapepipe.modules.tractor_package import tile
+from shapepipe.modules.tractor_package.constants import PIX_SCALE
 from shapepipe.utilities import detection
 
 # VIGNET where a pixel has no data or belongs to another object.
@@ -71,9 +78,10 @@ def magnitudes(flux, error, zero_point):
     )
 
 
-def detect_image(
+def _detect_image(
     image, weight, header, kernel, *, nsigma, minarea, mesh, mesh_filter,
     filtered=None, filtered_nsigma=None, flags=None, stamp=0, zero_point=30.0,
+    faint_nsigma=None,
 ):
     """Objects of an image.
 
@@ -132,6 +140,14 @@ def detect_image(
             noise_f = noise_f / noise * np.sqrt(var)
         found, _, _ = detection.detect(filtered, noise_f, filtered_nsigma, minarea=minarea)
         labels, under, status = choice.choose(labels, under, found > 0, filtered)
+    faint_xy = None
+    if faint_nsigma is not None:
+        lab_faint, _, _ = detection.detect(
+            filt, filt_noise, faint_nsigma, minarea=3
+        )
+        n_faint = int(lab_faint.max())
+        if n_faint > 0:
+            faint_xy = _label_centroids(lab_faint, n_faint)
     del filt_noise
     # A new object's disc may hold no light above the sky: equal weights then.
     light = np.maximum(filt, 1e-6 * np.median(noise))
@@ -163,7 +179,255 @@ def detect_image(
         cat["VIGNET"] = stamps(
             image, var, labels, cat["X_IMAGE"], cat["Y_IMAGE"], stamp
         )
+    return cat, labels, level, noise, faint_xy
+
+
+def detect_image(
+    image, weight, header, kernel, *, nsigma, minarea, mesh, mesh_filter,
+    filtered=None, filtered_nsigma=None, flags=None, stamp=0, zero_point=30.0,
+):
+    """Objects of an image.
+
+    @sc [decision:detection.tile_detection]
+    @sc [decision:detection.saturation_level]
+    """
+    cat, labels, level, noise, _ = _detect_image(
+        image, weight, header, kernel, nsigma=nsigma, minarea=minarea,
+        mesh=mesh, mesh_filter=mesh_filter, filtered=filtered,
+        filtered_nsigma=filtered_nsigma, flags=flags, stamp=stamp,
+        zero_point=zero_point,
+    )
     return cat, labels, level, noise
+
+
+def detect_exposure(
+    image, weight, header, kernel, *, nsigma, minarea, mesh, mesh_filter,
+    flags=None, stamp=0, zero_point=30.0, faint_nsigma=3.0,
+):
+    """Objects of a single-exposure CCD, plus centroids of faint detections
+    used to mask undetected galaxies from the shape-fit sky map."""
+    return _detect_image(
+        image, weight, header, kernel, nsigma=nsigma, minarea=minarea,
+        mesh=mesh, mesh_filter=mesh_filter, flags=flags, stamp=stamp,
+        zero_point=zero_point, faint_nsigma=faint_nsigma,
+    )
+
+
+@njit(cache=True)
+def _label_centroids(labels, n):
+    """Unweighted pixel centroids ``(x, y)`` of positive label footprints."""
+    sx = np.zeros(n, np.float64)
+    sy = np.zeros(n, np.float64)
+    cnt = np.zeros(n, np.int64)
+    ny, nx = labels.shape
+    for y in range(ny):
+        for x in range(nx):
+            k = labels[y, x]
+            if k > 0:
+                sx[k - 1] += x
+                sy[k - 1] += y
+                cnt[k - 1] += 1
+    out_x = np.empty(n, np.float64)
+    out_y = np.empty(n, np.float64)
+    m = 0
+    for i in range(n):
+        if cnt[i] > 0:
+            out_x[m] = sx[i] / cnt[i]
+            out_y[m] = sy[i] / cnt[i]
+            m += 1
+    return out_x[:m], out_y[:m]
+
+
+@njit(cache=True)
+def _mask_disks(mask, xs, ys, radius):
+    """Set circular disks of ``radius`` pixels around ``(xs, ys)`` to False."""
+    ny, nx = mask.shape
+    r2 = radius * radius
+    ir = int(np.ceil(radius))
+    for k in range(xs.size):
+        x0 = xs[k]
+        y0 = ys[k]
+        r0 = max(int(y0) - ir, 0)
+        r1 = min(int(y0) + ir + 2, ny)
+        c0 = max(int(x0) - ir, 0)
+        c1 = min(int(x0) + ir + 2, nx)
+        for y in range(r0, r1):
+            dy2 = (y - y0) ** 2
+            for x in range(c0, c1):
+                if (x - x0) ** 2 + dy2 <= r2:
+                    mask[y, x] = False
+
+
+@njit(cache=True)
+def _clipped_mean_1d(vals, nsig, iters):
+    """Iterative sigma-clipped mean initialized from median and MAD."""
+    n = vals.size
+    if n < 20:
+        return np.nan
+    med = np.median(vals)
+    dev = np.empty(n, np.float64)
+    for i in range(n):
+        dev[i] = abs(vals[i] - med)
+    sig = 1.4826 * np.median(dev)
+    if sig <= 0.0:
+        return med
+    lo_b = med - nsig * sig
+    hi_b = med + nsig * sig
+    for _ in range(iters):
+        s = 0.0
+        s2 = 0.0
+        cnt = 0
+        for i in range(n):
+            v = vals[i]
+            if lo_b <= v <= hi_b:
+                s += v
+                s2 += v * v
+                cnt += 1
+        if cnt < 20:
+            return med
+        mean = s / cnt
+        var = s2 / cnt - mean * mean
+        sig = np.sqrt(var) if var > 0.0 else 0.0
+        if sig <= 0.0:
+            return mean
+        lo_b = mean - nsig * sig
+        hi_b = mean + nsig * sig
+    s = 0.0
+    cnt = 0
+    for i in range(n):
+        v = vals[i]
+        if lo_b <= v <= hi_b:
+            s += v
+            cnt += 1
+    return s / cnt if cnt >= 20 else med
+
+
+@njit(cache=True, parallel=True)
+def _clipped_mean_meshes(image, mask, size, nsig, iters):
+    """Clipped mean per ``size x size`` cell on ``mask`` pixels."""
+    ny, nx = image.shape
+    my, mx = (ny - 1) // size + 1, (nx - 1) // size + 1
+    level = np.full((my, mx), np.nan)
+    for k in prange(my * mx):
+        j, i = k // mx, k % mx
+        a = image[j * size:(j + 1) * size, i * size:(i + 1) * size]
+        m = mask[j * size:(j + 1) * size, i * size:(i + 1) * size]
+        buf = np.empty(a.size, np.float64)
+        n = 0
+        for r in range(a.shape[0]):
+            for c in range(a.shape[1]):
+                if m[r, c]:
+                    buf[n] = a[r, c]
+                    n += 1
+        if n >= max(50, (size * size) // 8):
+            level[j, i] = _clipped_mean_1d(buf[:n], nsig, iters)
+    return level
+
+
+def _load_ccd_gaia(gaia_star_cat, header, shape):
+    """Bright Gaia stars (``G <= STAR_SKY_GMAX``) projected onto a CCD,
+    including off-chip stars whose radial halos reach onto the CCD."""
+    h, w = shape
+    wcs = WCS(header)
+    cx = np.array([0.0, w - 1.0, 0.0, w - 1.0, 0.5 * w])
+    cy = np.array([0.0, 0.0, h - 1.0, h - 1.0, 0.5 * h])
+    ra_c, dec_c = wcs.all_pix2world(cx, cy, 0)
+    sra, sdec, sg = load_gaia_stars(gaia_star_cat, ra_c, dec_c)
+    keep = np.isfinite(sg) & (sg <= tile.STAR_SKY_GMAX)
+    sra, sdec, sg = sra[keep], sdec[keep], sg[keep]
+    if len(sg) == 0:
+        empty = np.empty(0, dtype=np.float64)
+        return empty, empty, empty
+    # Pre-filter to an angular box around the CCD so PV WCS polynomials never fold over.
+    ra0, dec0 = float(ra_c[4]), float(dec_c[4])
+    cosd = max(np.cos(np.deg2rad(dec0)), 0.05)
+    dra = ((sra - ra0 + 180.0) % 360.0 - 180.0) * cosd
+    ddec = sdec - dec0
+    half_diag = np.hypot(
+        ((ra_c[:4] - ra0 + 180.0) % 360.0 - 180.0) * cosd, dec_c[:4] - dec0
+    ).max()
+    near = np.hypot(dra, ddec) <= (half_diag + 0.08)
+    sra, sdec, sg = sra[near], sdec[near], sg[near]
+    if len(sg) == 0:
+        empty = np.empty(0, dtype=np.float64)
+        return empty, empty, empty
+    sx, sy = wcs.all_world2pix(sra, sdec, 0)
+    ok = np.isfinite(sx) & np.isfinite(sy)
+    return sx[ok], sy[ok], sg[ok]
+
+
+def exposure_sky(
+    image,
+    weight,
+    flags,
+    header,
+    columns,
+    *,
+    mesh=200,
+    mesh_filter=3,
+    clip_sigma=3.5,
+    faint_xy=None,
+    faint_radius=6.0,
+    gaia_star_cat=None,
+    star_stride=3,
+):
+    """Shape-fit sky map of a single-exposure CCD.
+
+    Combines a smooth object-masked clipped-mean field sky (free of Poisson
+    skewness bias and faint-galaxy bias) with per-star azimuthal-median radial
+    halo and moat models around bright Gaia stars (``G <= 18``). Every object
+    mask is strictly circular so no galaxy orientation is preferred.
+    """
+    image = image.astype(np.float32, copy=False)
+    good = (weight > 0) & (flags == 0) & np.isfinite(image)
+    # Exclude pixels adjacent to flagged pixels (cosmic rays bleed 1 pixel).
+    clean_flag = binary_erosion(
+        flags == 0, structure=np.ones((3, 3), dtype=bool), border_value=1
+    )
+    sky_good = (weight > 0) & clean_flag & np.isfinite(image)
+
+    x = np.asarray(columns["X_IMAGE"], dtype=np.float64) - 1.0
+    y = np.asarray(columns["Y_IMAGE"], dtype=np.float64) - 1.0
+    mag = np.asarray(columns["MAG_AUTO"], dtype=np.float64)
+    fr = np.asarray(columns["FLUX_RADIUS"], dtype=np.float64)
+    clear = tile.clear_of_objects(image.shape, x, y, mag, fr)
+    if faint_xy is not None:
+        fx, fy = faint_xy
+        if len(fx):
+            _mask_disks(clear, fx, fy, faint_radius)
+
+    sx = sy = sg = None
+    clear_field = clear
+    if gaia_star_cat:
+        sx, sy, sg = _load_ccd_gaia(gaia_star_cat, header, image.shape)
+        if len(sg):
+            clear_field = clear.copy()
+            r_px = np.maximum(gaia_star_body_radius(sg), 5.0) / PIX_SCALE
+            h, w = image.shape
+            for x0, y0, r in zip(sx, sy, r_px):
+                if x0 < -r or x0 > w + r or y0 < -r or y0 > h + r:
+                    continue
+                r0, r1 = max(int(y0 - r), 0), min(int(y0 + r) + 2, h)
+                c0, c1 = max(int(x0 - r), 0), min(int(x0 + r) + 2, w)
+                yy, xx = np.ogrid[r0:r1, c0:c1]
+                clear_field[r0:r1, c0:c1] &= (xx - x0) ** 2 + (yy - y0) ** 2 > r * r
+
+    m = _clipped_mean_meshes(image, sky_good & clear_field, mesh, clip_sigma, 3)
+    field_sky = detection._smooth_map(m, mesh, image.shape, mesh_filter)
+
+    if sg is not None and len(sg):
+        clear_gal = tile.clear_of_galaxies(image.shape, x, y, mag, fr, sx, sy)
+        star_model = tile.star_radial_sky_model(
+            (image - field_sky).astype(np.float32),
+            good,
+            clear_gal,
+            sx,
+            sy,
+            sg,
+            stride=star_stride,
+        )
+        return (field_sky + star_model).astype(np.float32)
+    return field_sky
 
 
 def ldac(columns, header):
