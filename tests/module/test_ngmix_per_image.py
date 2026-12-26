@@ -43,7 +43,7 @@ FIELD = PAIR + [
     (3.0, CELL - 2.0, 2500.0, 0.3, 0.0, 0.2),
 ]
 # a galaxy whose light reaches beyond the 51-pixel stamp
-LARGE = (-7.0, -7.0, 30000.0, 1.6, 0.1, -0.15)
+LARGE = (-7.0, -5.0, 10000.0, 1.6, 0.1, -0.15)
 FIELD.append(LARGE)
 
 
