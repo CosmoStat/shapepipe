@@ -281,6 +281,8 @@ def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
             and r not in ("tile_get_images", "tile_uncompress", "tile_find_exposures")}
     assert min(tile.values()) > max(exposure.values())
     assert exposure["exp_split"] > 0
+    for job in dag.jobs_for("exp_split"):
+        assert job.resources.get("io_split") == 1
     if "exp_weightmask" in exposure:
         assert exposure["exp_psf"] > exposure["exp_weightmask"] > exposure["exp_split"]
     assert density["tile_vignets"] > density["tile_ngmix"]

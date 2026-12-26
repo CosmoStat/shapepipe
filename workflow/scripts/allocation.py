@@ -187,6 +187,11 @@ def allocation_mem_mb():
     return min(limits)
 
 
+def io_split_limit(cores):
+    """Concurrent exp_split slots: bounds local /scratch writeback contention."""
+    return min(cores, max(2, cores // 12))
+
+
 def sha256(path):
     h = hashlib.sha256()
     with open(path, "rb") as f:
@@ -493,7 +498,8 @@ def main():
     snakemake = ["snakemake", "--snakefile", str(code / "workflow" / "Snakefile"),
                  "--directory", str(local / "state"), "--cores", str(cores),
                  "--profile", "none",   # not the user's own, SNAKEMAKE_PROFILE
-                 "--resources", f"mem_mb={mem_mb}", "--retries", "2", "--keep-going",
+                 "--resources", f"mem_mb={mem_mb}",
+                 f"io_split={io_split_limit(cores)}", "--retries", "2", "--keep-going",
                  "--rerun-triggers", "mtime", "--show-failed-logs", "--printshellcmds",
                  "--software-deployment-method", "apptainer",
                  "--apptainer-args", shlex.join(args)]

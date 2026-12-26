@@ -40,9 +40,12 @@ rule exp_split:
         pre = lambda wc: unit_pre("exp_split", wc.exp)
     priority: 1
     # One exposure is one input set, split by one process: 16 CPU-s, 1.4 GB.
+    # Bounded by io_split so concurrent writers stay below local /scratch
+    # writeback throttling and release exposures to exp_weightmask immediately.
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 2000 * attempt,
+        io_split = 1,
     shell:
         sp_shell("exp_split", "config_exp_Sp.ini", post=RELEASE_RESERVED)
 
