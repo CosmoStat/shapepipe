@@ -13,19 +13,17 @@ probability ``P_CAPTURE`` in proportion to the occupied electron-cloud volume
 amplifiers carries its own trap density ``RHO_BY_AMP[ccd][half]`` (ADU per
 transfer at ``S_REF``), calibrated from the even-numbered exposures of UNIONS.
 
-Inverse correction applies two iterations of Massey et al. (2010) fixed-point
-deconvolution using an ``O(N)`` single-pass forward transfer operator over
-log-spaced charge slices above the local sky floor. For integer ``int16``
-chips, fractional pixel updates use deterministic unbiased stochastic rounding
-so sub-ADU corrections on faint galaxies are preserved without quantization
-dead-zones while keeping peak memory and disk footprint unchanged. Dead
+The inverse is the fixed-point iteration of Massey et al. (2010) around a
+forward transfer that follows the traps through each row once, over log-spaced
+slices of charge above the local sky floor. Results are rounded up or down at
+random with the fraction as probability, from a seed fixed by the pixels, so
+that shifts below one ADU on faint galaxies survive in ``int16``. Dead
 (``<= 0``), saturated (``>= 32760``), and overscan pixels are untouched.
 
 """
 
-import os
-
 import numpy as np
+from numba import njit
 
 # @sc [decision:preparation.serial_cti]
 # Power-law charge-cloud volume exponent.
@@ -101,460 +99,141 @@ RHO_BY_AMP = (
 )
 
 
-# Module-level kernel definitions (zero closures so Numba disk cache keys stay
-# process-independent across concurrent workers sharing NUMBA_CACHE_DIR).
-def _make_slices(sky_lo, beta, s_max, s_ref, nk):
-    lo = sky_lo if sky_lo > 20.0 else 20.0
-    if lo >= s_max * 0.5:
-        lo = 20.0
-    s_edges = np.empty(nk + 1, dtype=np.float32)
-    w_slices = np.empty(nk, dtype=np.float32)
-    inv_span = np.empty(nk, dtype=np.float32)
-    log_lo = np.log(lo)
-    step = (np.log(s_max) - log_lo) / nk
-    for k in range(nk + 1):
-        s_edges[k] = np.float32(np.exp(log_lo + k * step))
-    for k in range(nk):
-        a = float(s_edges[k])
-        b = float(s_edges[k + 1])
-        w_slices[k] = np.float32((b / s_ref) ** beta - (a / s_ref) ** beta)
-        inv_span[k] = np.float32(1.0 / (b - a))
-    return s_edges, w_slices, inv_span
-
-
-def _forward_row(
-    row_in,
-    row_out,
-    sky_val,
-    rho,
-    p_cap,
-    r,
-    s_edges,
-    w_slices,
-    inv_span,
-    n_pre,
-):
-    nx = row_in.shape[0]
-    nk = w_slices.shape[0]
-    one_m_r = np.float32(1.0) - r
-    eq_fac = (p_cap * one_m_r) / (r + p_cap * one_m_r)
-    occ = np.empty(nk, dtype=np.float32)
-    k_active = 0
-    for k in range(nk):
-        fk = (sky_val - s_edges[k]) * inv_span[k]
-        if fk <= np.float32(0.0):
-            occ[k] = np.float32(0.0)
-        else:
-            if fk > np.float32(1.0):
-                fk = np.float32(1.0)
-            occ[k] = fk * eq_fac
-            k_active = k
-
-    for j in range(nx):
-        s = row_in[j]
-        if s < np.float32(0.0):
-            s = np.float32(0.0)
-        while k_active + 1 < nk and s > s_edges[k_active + 1]:
-            k_active += 1
-        dq = np.float32(0.0)
-        new_k = 0
-        for k in range(k_active + 1):
-            ok = occ[k]
-            lo = s_edges[k]
-            if s > lo:
-                fk = (s - lo) * inv_span[k]
-                if fk > np.float32(1.0):
-                    fk = np.float32(1.0)
-                if fk > ok:
-                    cap = p_cap * (fk - ok)
-                    o_mid = ok + cap
-                else:
-                    cap = np.float32(0.0)
-                    o_mid = ok
-            else:
-                cap = np.float32(0.0)
-                o_mid = ok
-            rel = o_mid * r
-            o_next = o_mid - rel
-            occ[k] = o_next
-            dq += w_slices[k] * (rel - cap)
-            if o_next > np.float32(1e-6):
-                new_k = k
-        k_active = new_k
-        val = s + (np.float32(j) + n_pre) * rho * dq
-        if val < np.float32(0.0):
-            val = np.float32(0.0)
-        row_out[j] = val
-
-
-def _half_sky_rms(half_view, dead_val, sat_val):
-    ny, nx = half_view.shape
-    step_y = 7 if ny > 35 else 1
-    step_x = 7 if nx > 35 else 1
-    sample = half_view[::step_y, ::step_x].ravel()
-    cnt = 0
-    for i in range(sample.shape[0]):
-        v = float(sample[i])
-        if np.isfinite(v) and v > dead_val and v < sat_val:
-            cnt += 1
-    if cnt < 10:
+@njit(cache=True)
+def _sky(half):
+    """Median and robust scatter of the unflagged pixels, on every 7th."""
+    sample = half[::7, ::7].ravel()
+    sample = sample[(sample > DEAD) & (sample < SATURATED)].astype(np.float32)
+    if sample.size < 10:
         return np.float32(300.0), np.float32(15.0)
-    buf = np.empty(cnt, dtype=np.float32)
-    idx = 0
-    for i in range(sample.shape[0]):
-        v = float(sample[i])
-        if np.isfinite(v) and v > dead_val and v < sat_val:
-            buf[idx] = np.float32(v)
-            idx += 1
-    med = np.float32(np.median(buf))
-    for i in range(cnt):
-        buf[i] = abs(buf[i] - med)
-    rms = np.float32(1.4826 * np.median(buf))
-    if rms < np.float32(1.0):
-        rms = np.float32(1.0)
-    return med, rms
+    sky = np.float32(np.median(sample))
+    rms = np.float32(1.4826 * np.median(np.abs(sample - sky)))
+    return sky, max(rms, np.float32(1.0))
 
 
-def _forward_half(
-    half_in,
-    rho_val,
-    beta,
-    tau,
-    p_cap_val,
-    s_max,
-    s_ref,
-    n_pre,
-    nk,
-    dead_val,
-    sat_val,
-):
-    ny, nx = half_in.shape
-    out = np.empty((ny, nx), dtype=np.float32)
-    if rho_val <= 1e-6:
-        for y in range(ny):
-            for x in range(nx):
-                out[y, x] = np.float32(half_in[y, x])
-        return out
-    sky_med, sky_rms = _half_sky_rms(half_in, dead_val, sat_val)
-    s_edges, w_slices, inv_span = _make_slices(
-        float(sky_med) - 4.0 * float(sky_rms), beta, s_max, s_ref, nk
-    )
-    r = np.float32(1.0 - np.exp(-1.0 / tau))
-    rho = np.float32(rho_val)
-    p_cap = np.float32(p_cap_val)
-    n_pre32 = np.float32(n_pre)
-    row_in = np.empty(nx, dtype=np.float32)
-    row_out = np.empty(nx, dtype=np.float32)
-    keep = np.empty(nx, dtype=np.uint8)
-    sat_f = np.float32(sat_val)
-    for y in range(ny):
-        for x in range(nx):
-            v = float(half_in[y, x])
-            if not np.isfinite(v) or v <= dead_val or v >= sat_val:
-                keep[x] = 1
-                row_in[x] = (
-                    sky_med
-                    if (not np.isfinite(v) or v <= dead_val)
-                    else sat_f
-                )
-            else:
-                keep[x] = 0
-                row_in[x] = np.float32(v)
-        _forward_row(
-            row_in,
-            row_out,
-            sky_med,
-            rho,
-            p_cap,
-            r,
-            s_edges,
-            w_slices,
-            inv_span,
-            n_pre32,
+@njit(cache=True)
+def _slices(floor):
+    """Log-spaced charge slices: edges, trap volume, and inverse width of each."""
+    if floor < 20.0 or floor >= S_MAX * 0.5:
+        floor = 20.0
+    step = (np.log(S_MAX) - np.log(floor)) / N_SLICES
+    edges = np.empty(N_SLICES + 1, dtype=np.float32)
+    volume = np.empty(N_SLICES, dtype=np.float32)
+    inv_width = np.empty(N_SLICES, dtype=np.float32)
+    for k in range(N_SLICES + 1):
+        edges[k] = np.float32(np.exp(np.log(floor) + k * step))
+    for k in range(N_SLICES):
+        lo, hi = float(edges[k]), float(edges[k + 1])
+        volume[k] = np.float32((hi / S_REF) ** BETA - (lo / S_REF) ** BETA)
+        inv_width[k] = np.float32(1.0 / (hi - lo))
+    return edges, volume, inv_width
+
+
+@njit(cache=True)
+def _transfer_row(row_in, row_out, sky, rho, edges, volume, inv_width):
+    """Read one row out through the traps; column 0 is next to the amplifier."""
+    release = np.float32(1.0 - np.exp(-1.0 / TAU))
+    capture = np.float32(P_CAPTURE)
+    # Traps start in equilibrium with the sky.
+    kept = capture * (np.float32(1.0) - release)
+    equilibrium = kept / (release + kept)
+    occ = np.empty(N_SLICES, dtype=np.float32)
+    top = 0
+    for k in range(N_SLICES):
+        fill = min((sky - edges[k]) * inv_width[k], np.float32(1.0))
+        occ[k] = max(fill, np.float32(0.0)) * equilibrium
+        if fill > np.float32(0.0):
+            top = k
+
+    for j in range(row_in.shape[0]):
+        s = max(row_in[j], np.float32(0.0))
+        while top + 1 < N_SLICES and s > edges[top + 1]:
+            top += 1
+        dq = np.float32(0.0)
+        # Slices above the last one holding charge need no visit.
+        last = 0
+        for k in range(top + 1):
+            captured = np.float32(0.0)
+            if s > edges[k]:
+                fill = min((s - edges[k]) * inv_width[k], np.float32(1.0))
+                if fill > occ[k]:
+                    captured = capture * (fill - occ[k])
+            held = occ[k] + captured
+            released = held * release
+            occ[k] = held - released
+            dq += volume[k] * (released - captured)
+            if occ[k] > np.float32(1e-6):
+                last = k
+        top = last
+        row_out[j] = max(
+            s + (np.float32(j) + np.float32(N_PRESCAN)) * rho * dq,
+            np.float32(0.0),
         )
-        for x in range(nx):
-            out[y, x] = (
-                np.float32(half_in[y, x]) if keep[x] == 1 else row_out[x]
-            )
-    return out
 
 
-def _correct_half_int16(
-    half_view,
-    rho_val,
-    beta,
-    tau,
-    p_cap_val,
-    s_max,
-    s_ref,
-    n_pre,
-    nk,
-    n_iter,
-    seed,
-    dead_val,
-    sat_val,
-):
-    if rho_val <= 1e-6:
-        return
-    ny, nx = half_view.shape
-    sky_med, sky_rms = _half_sky_rms(half_view, dead_val, sat_val)
-    s_edges, w_slices, inv_span = _make_slices(
-        float(sky_med) - 4.0 * float(sky_rms), beta, s_max, s_ref, nk
-    )
-    r = np.float32(1.0 - np.exp(-1.0 / tau))
-    rho = np.float32(rho_val)
-    p_cap = np.float32(p_cap_val)
-    n_pre32 = np.float32(n_pre)
+@njit(cache=True)
+def _correct_half(half, rho, seed):
+    """Invert serial CTI on one half chip in place, column 0 at the amplifier."""
+    ny, nx = half.shape
+    rho = np.float32(rho)
+    sky, rms = _sky(half)
+    edges, volume, inv_width = _slices(float(sky) - 4.0 * float(rms))
     obs = np.empty(nx, dtype=np.float32)
     est = np.empty(nx, dtype=np.float32)
     fwd = np.empty(nx, dtype=np.float32)
-    keep = np.empty(nx, dtype=np.uint8)
-    sat_f = np.float32(sat_val)
-    sat_m1 = np.float32(sat_val - 1.0)
-    sat_i = int(sat_val)
-    dead_i = int(dead_val)
-
+    # xorshift64*, for the rounding.
     state = np.uint64(seed) ^ np.uint64(0x9E3779B97F4A7C15)
-    if state == np.uint64(0):
-        state = np.uint64(1)
 
     for y in range(ny):
+        row = half[y]
         for x in range(nx):
-            iv = half_view[y, x]
-            if iv <= dead_i or iv >= sat_i:
-                keep[x] = 1
-                obs[x] = sky_med if iv <= dead_i else sat_f
-            else:
-                keep[x] = 0
-                obs[x] = np.float32(iv)
-            est[x] = obs[x]
-
-        for _ in range(n_iter):
-            _forward_row(
-                est,
-                fwd,
-                sky_med,
-                rho,
-                p_cap,
-                r,
-                s_edges,
-                w_slices,
-                inv_span,
-                n_pre32,
-            )
+            obs[x] = sky if row[x] <= DEAD else min(row[x], SATURATED)
+        est[:] = obs
+        for _ in range(N_ITER):
+            _transfer_row(est, fwd, sky, rho, edges, volume, inv_width)
             for x in range(nx):
-                if keep[x] == 0:
-                    val = est[x] + (obs[x] - fwd[x])
-                    if val < np.float32(1.0):
-                        val = np.float32(1.0)
-                    elif val > sat_m1:
-                        val = sat_m1
-                    est[x] = val
-
+                if DEAD < row[x] < SATURATED:
+                    est[x] = min(
+                        max(est[x] + (obs[x] - fwd[x]), np.float32(1.0)),
+                        np.float32(SATURATED - 1),
+                    )
         for x in range(nx):
-            if keep[x] == 0:
-                val = est[x]
-                fl = np.floor(val)
-                frac = val - fl
+            if DEAD < row[x] < SATURATED:
+                low = np.floor(est[x])
+                frac = est[x] - low
                 if frac > np.float32(0.0):
                     state ^= state >> np.uint64(12)
                     state ^= state << np.uint64(25)
                     state ^= state >> np.uint64(27)
-                    u = np.float32(
-                        (
-                            (state * np.uint64(2685821657736338717))
-                            >> np.uint64(40)
-                        )
-                        * (1.0 / 16777216.0)
-                    )
-                    if u < frac:
-                        fl += np.float32(1.0)
-                iv_out = int(fl)
-                if iv_out < 1:
-                    iv_out = 1
-                elif iv_out >= sat_i:
-                    iv_out = sat_i - 1
-                half_view[y, x] = np.int16(iv_out)
+                    draw = (
+                        state * np.uint64(2685821657736338717)
+                    ) >> np.uint64(40)
+                    if np.float32(draw * (1.0 / 16777216.0)) < frac:
+                        low += np.float32(1.0)
+                row[x] = np.int16(low)
 
 
-def _correct_half_float(
-    half_view,
-    rho_val,
-    beta,
-    tau,
-    p_cap_val,
-    s_max,
-    s_ref,
-    n_pre,
-    nk,
-    n_iter,
-    dead_val,
-    sat_val,
-):
-    if rho_val <= 1e-6:
-        return
-    ny, nx = half_view.shape
-    sky_med, sky_rms = _half_sky_rms(half_view, dead_val, sat_val)
-    s_edges, w_slices, inv_span = _make_slices(
-        float(sky_med) - 4.0 * float(sky_rms), beta, s_max, s_ref, nk
-    )
-    r = np.float32(1.0 - np.exp(-1.0 / tau))
-    rho = np.float32(rho_val)
-    p_cap = np.float32(p_cap_val)
-    n_pre32 = np.float32(n_pre)
-    obs = np.empty(nx, dtype=np.float32)
-    est = np.empty(nx, dtype=np.float32)
-    fwd = np.empty(nx, dtype=np.float32)
-    keep = np.empty(nx, dtype=np.uint8)
-    sat_f = np.float32(sat_val)
-    sat_m1 = np.float32(sat_val - 1.0)
-    min_pos = np.float32(1e-6)
-
-    for y in range(ny):
-        for x in range(nx):
-            v = float(half_view[y, x])
-            if not np.isfinite(v) or v <= dead_val or v >= sat_val:
-                keep[x] = 1
-                obs[x] = (
-                    sky_med
-                    if (not np.isfinite(v) or v <= dead_val)
-                    else sat_f
-                )
-            else:
-                keep[x] = 0
-                obs[x] = np.float32(v)
-            est[x] = obs[x]
-
-        for _ in range(n_iter):
-            _forward_row(
-                est,
-                fwd,
-                sky_med,
-                rho,
-                p_cap,
-                r,
-                s_edges,
-                w_slices,
-                inv_span,
-                n_pre32,
-            )
-            for x in range(nx):
-                if keep[x] == 0:
-                    val = est[x] + (obs[x] - fwd[x])
-                    if val < min_pos:
-                        val = min_pos
-                    elif val > sat_m1:
-                        val = sat_m1
-                    est[x] = val
-
-        for x in range(nx):
-            if keep[x] == 0:
-                half_view[y, x] = est[x]
-
-
-_KERNELS = None
-
-
-def _get_kernels():
-    """Compile and cache the module-level Numba serial-CTI kernels on first use."""
-    global _KERNELS
-    global _make_slices, _forward_row, _half_sky_rms
-    global _forward_half, _correct_half_int16, _correct_half_float
-    if _KERNELS is not None:
-        return _KERNELS
-
-    from numba import njit
-
-    use_cache = bool(os.environ.get("NUMBA_CACHE_DIR"))
-    _make_slices = njit(cache=use_cache)(_make_slices)
-    _forward_row = njit(cache=use_cache)(_forward_row)
-    _half_sky_rms = njit(cache=use_cache)(_half_sky_rms)
-    _forward_half = njit(cache=use_cache)(_forward_half)
-    _correct_half_int16 = njit(cache=use_cache)(_correct_half_int16)
-    _correct_half_float = njit(cache=use_cache)(_correct_half_float)
-    _KERNELS = (_forward_half, _correct_half_int16, _correct_half_float)
-    return _KERNELS
-
-
-def _half_seed(half_view, amp_idx):
-    """Deterministic positive int64 seed derived from pixel content and amp index."""
-    ny, nx = half_view.shape
-    sy = max(1, ny // 16)
-    sx = max(1, nx // 16)
-    sub = np.asarray(half_view[::sy, ::sx], dtype=np.int64).ravel()
-    acc = (amp_idx + 1) * 0x9E3779B97F4A7C15
+def _seed(half, amp):
+    """Reproducible seed of a half chip, from some of its pixels."""
+    ny, nx = half.shape
+    acc = (amp + 1) * 0x9E3779B97F4A7C15
     mask64 = 0xFFFFFFFFFFFFFFFF
-    for val in sub[:64]:
+    for val in half[:: ny // 16, :: nx // 16].ravel()[:64]:
         acc = (acc ^ ((int(val) & 0xFFFFFFFF) + 0x517CC1B727220A95)) & mask64
         acc = (acc * 0xBF58476D1CE4E5B9) & mask64
-    seed = acc & 0x7FFFFFFFFFFFFFFF
-    return seed if seed != 0 else 1
+    return acc & 0x7FFFFFFFFFFFFFFF
 
 
-def forward_serial_cti_half(
-    half_in,
-    rho,
-    *,
-    beta=BETA,
-    tau=TAU,
-    p_capture=P_CAPTURE,
-    n_prescan=N_PRESCAN,
-    n_slices=N_SLICES,
-):
-    """Apply the forward serial CTI operator to one half-chip in readout order.
-
-    Column index 0 is closest to the amplifier and charge trails toward larger
-    column indices. Returns a ``float32`` copy.
-
-    """
-    forward_half, _, _ = _get_kernels()
-    return forward_half(
-        np.ascontiguousarray(half_in, dtype=np.float32),
-        float(rho),
-        float(beta),
-        float(tau),
-        float(p_capture),
-        float(S_MAX),
-        float(S_REF),
-        float(n_prescan),
-        int(n_slices),
-        float(DEAD),
-        float(SATURATED),
-    )
-
-
-def correct_serial_cti(
-    chips,
-    *,
-    rho_by_amp=RHO_BY_AMP,
-    beta=BETA,
-    tau=TAU,
-    p_capture=P_CAPTURE,
-    n_prescan=N_PRESCAN,
-    n_slices=N_SLICES,
-    n_iter=N_ITER,
-    overscan_x=OVERSCAN_X,
-    active_rows=ACTIVE_ROWS,
-):
+def correct_serial_cti(chips):
     """Undo serial CTI on the chips of one MegaCam exposure, in place.
 
-    When called with the default ``RHO_BY_AMP`` table, only full 40-chip
-    untrimmed MegaCam exposures (shape ``(4644, 2112)``) are modified; trimmed
-    simulated exposures ``(4612, 2048)`` and non-MegaCam mosaics are left
-    untouched.
+    Exposures of another shape, such as simulated ones, which arrive trimmed,
+    are left untouched.
 
     Parameters
     ----------
     chips : list of numpy.ndarray
-        The images of the exposure's chips, in HDU order.
-    rho_by_amp : sequence of (float, float), optional
-        Per-chip ``(left_rho, right_rho)`` trap densities at ``S_REF``.
-    beta, tau, p_capture, n_prescan, n_slices, n_iter : numeric, optional
-        Serial CTI model and fixed-point inversion parameters.
-    overscan_x : int, optional
-        Number of overscan columns on each side of a chip.
-    active_rows : int or None, optional
-        Number of active science rows starting at row 0 (``None`` uses all).
+        The ``int16`` images of the exposure's 40 chips, in HDU order.
 
     Returns
     -------
@@ -562,117 +241,16 @@ def correct_serial_cti(
         Number of amplifiers corrected (0 if the exposure was skipped).
 
     """
-    if len(chips) != len(rho_by_amp):
+    if any(chip.shape != MEGACAM_SHAPE for chip in chips):
         return 0
-    if rho_by_amp is RHO_BY_AMP and any(
-        chip.shape != MEGACAM_SHAPE for chip in chips
-    ):
-        return 0
-
-    _, correct_int16, correct_float = _get_kernels()
     n_corrected = 0
-    for ccd, (chip, (rho_l, rho_r)) in enumerate(zip(chips, rho_by_amp)):
-        ny, nx = chip.shape
-        y_end = ny if active_rows is None else min(ny, active_rows)
-        half_x = nx // 2
-        if half_x <= overscan_x:
-            continue
-        views = (
-            (chip[:y_end, overscan_x:half_x], float(rho_l), 2 * ccd),
-            (
-                chip[:y_end, nx - overscan_x - 1 : half_x - 1 : -1],
-                float(rho_r),
-                2 * ccd + 1,
-            ),
-        )
-        for view, rho, amp_idx in views:
-            if rho <= 1e-6:
-                continue
-            dt = view.dtype
-            if dt == np.int16:
-                correct_int16(
-                    view,
-                    rho,
-                    float(beta),
-                    float(tau),
-                    float(p_capture),
-                    float(S_MAX),
-                    float(S_REF),
-                    float(n_prescan),
-                    int(n_slices),
-                    int(n_iter),
-                    _half_seed(view, amp_idx),
-                    float(DEAD),
-                    float(SATURATED),
-                )
-            elif dt.kind == "i" and dt.itemsize == 2:
-                # Non-native signed 16-bit (e.g. uncompressed big-endian FITS >i2).
-                buf = np.ascontiguousarray(view, dtype=np.int16)
-                correct_int16(
-                    buf,
-                    rho,
-                    float(beta),
-                    float(tau),
-                    float(p_capture),
-                    float(S_MAX),
-                    float(S_REF),
-                    float(n_prescan),
-                    int(n_slices),
-                    int(n_iter),
-                    _half_seed(buf, amp_idx),
-                    float(DEAD),
-                    float(SATURATED),
-                )
-                view[:] = buf
-            elif dt.kind == "f" and dt.isnative:
-                correct_float(
-                    view,
-                    rho,
-                    float(beta),
-                    float(tau),
-                    float(p_capture),
-                    float(S_MAX),
-                    float(S_REF),
-                    float(n_prescan),
-                    int(n_slices),
-                    int(n_iter),
-                    float(DEAD),
-                    float(SATURATED),
-                )
-            elif dt.kind == "f":
-                # Non-native float (e.g. uncompressed big-endian FITS >f4).
-                buf = np.ascontiguousarray(view, dtype=dt.newbyteorder("="))
-                correct_float(
-                    buf,
-                    rho,
-                    float(beta),
-                    float(tau),
-                    float(p_capture),
-                    float(S_MAX),
-                    float(S_REF),
-                    float(n_prescan),
-                    int(n_slices),
-                    int(n_iter),
-                    float(DEAD),
-                    float(SATURATED),
-                )
-                view[:] = buf
-            else:
-                buf = view.astype(np.float32, copy=True)
-                correct_float(
-                    buf,
-                    rho,
-                    float(beta),
-                    float(tau),
-                    float(p_capture),
-                    float(S_MAX),
-                    float(S_REF),
-                    float(n_prescan),
-                    int(n_slices),
-                    int(n_iter),
-                    float(DEAD),
-                    float(SATURATED),
-                )
-                view[:] = np.rint(buf).astype(dt)
-            n_corrected += 1
+    for ccd, (chip, rhos) in enumerate(zip(chips, RHO_BY_AMP)):
+        active = chip[:ACTIVE_ROWS, OVERSCAN_X:-OVERSCAN_X]
+        middle = active.shape[1] // 2
+        halves = active[:, :middle], active[:, :middle - 1:-1]
+        for side, (half, rho) in enumerate(zip(halves, rhos)):
+            if rho > 0:
+                amp = 2 * ccd + side
+                _correct_half(half, rho, _seed(half, amp))
+                n_corrected += 1
     return n_corrected
