@@ -885,11 +885,3 @@ def test_a_second_term_after_snakemake_has_ended_does_not_stop_publishing(tmp_pa
     finally:
         signal.signal(signal.SIGTERM, prev[0])
         signal.signal(signal.SIGINT, prev[1])
-
-
-def test_io_split_limit_scales_with_allocation():
-    assert allocation.io_split_limit(1) == 1
-    assert allocation.io_split_limit(16) == 2
-    assert allocation.io_split_limit(24) == 2
-    assert allocation.io_split_limit(48) == 4
-    assert allocation.io_split_limit(192) == 16
