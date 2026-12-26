@@ -402,7 +402,7 @@ def test_subaru_psf_is_blank_where_the_fit_did_not_take_the_band(tmp_path):
                 res[name].update(s2n_z=8.0, flux_z=3.0, flux_err_z=0.4)
     out = _serialise_then_merge(tmp_path, results, [5, 7], hsc_paths={"z": ""})
     npt.assert_array_equal(out["NGMIX_HSC_Z_NOSHEAR"], [1, 0])
-    for col in hsc_columns("z")[4:]:
+    for col in (c for c in hsc_columns("z") if "psf" in c):
         npt.assert_allclose(out[f"NGMIX_{col.upper()}"], [0.1, np.nan])
 
 
@@ -795,6 +795,8 @@ def test_psf_colour_own_is_zero_beyond_one_arcsec(tmp_path):
             "det_status": np.array([1, 1], dtype="i4"),
             "det_nu": np.array([20.0, 20.0], dtype="f8"),
             "det_area": np.array([10, 10], dtype="i4"),
+            "flux_ap": np.array([50.0, 40.0], dtype="f8"),
+            "flux_ap_err": np.array([5.0, 5.0], dtype="f8"),
         },
     )
     sed_path = tmp_path / "frostz_sed-350-100.parquet"

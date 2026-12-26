@@ -2,16 +2,17 @@
 
 Measures every row of a catalogue with per-image detection on each
 metacalibrated image's own terms: u, g, i and z on the tile's coadds, r from
-the shape fit.
+the shape fit's pixels.
 
 The r coadd holds the photons the shapes are made of. An aperture sheared the
 opposite way would shear its noise as well, which the real sky does not do, and
 the shapes carry the same noise: bins cut on such an r get a false response as
 large as the one of bins made once on the tile. Metacalibration cancels this in
-its own images with added noise, so r is the light that the Gaussian fitted to
-each of them has in the aperture, and so is z for the rows whose shape was
-fitted in r and z together. Noise in the other bands is independent of the
-shapes.
+its own images with added noise, so r is the light in the aperture summed on
+the metacalibrated epochs that the row's shape is fitted on
+(:mod:`shapepipe.modules.ngmix_package.aperture`), and so is z for the rows
+whose shape was fitted in r and z together. Noise in the other bands is
+independent of the shapes.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -21,6 +22,7 @@ import pickle
 import numpy as np
 
 from shapepipe.modules.frostz_package.frostz import load_bundle
+from shapepipe.modules.ngmix_package.aperture import SIGMA
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
 from shapepipe.modules.tractor_package import gaia_zp, tile
 from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
@@ -33,9 +35,6 @@ from shapepipe.modules.tractor_package.constants import (
 
 from . import apertures
 
-# Width [arcsec] of the aperture.
-SIGMA = 0.65
-
 # A band is measured where at most this share of a point source's light falls
 # on missing pixels. The flux is scaled up as a point source's; for an extended
 # galaxy with its core missing that is too much, by up to 0.1 mag at this share.
@@ -47,32 +46,15 @@ MAX_MISSING = 0.15
 NEIGHBOR_RADIUS = 3.5
 
 
-def fitted_flux(cat, name, band="r"):
-    """Flux and variance [counts] of each fitted Gaussian in the aperture, in r
-    or in a Subaru band of a joint fit; NaN for a source without a fit.
-
-    The error is that of the fit's matched filter in that band, or the fit's own
-    of the flux where the matched filter has no positive S/N.
-    """
-    if band == "r":
-        flux = cat[f"NGMIX_FLUX_{name}"]
-        snr = cat.get(f"NGMIX_SNR_R_{name}", cat[f"NGMIX_SNR_{name}"])
-    else:
-        flux, snr = (cat[f"NGMIX_{k}_{band.upper()}_{name}"] for k in ("FLUX", "SNR"))
-    size = np.maximum(cat[f"NGMIX_T_{name}"], 0)
-    g_sq = cat[f"NGMIX_G1_{name}"] ** 2 + cat[f"NGMIX_G2_{name}"] ** 2
-    round_part = (1 - g_sq) / (1 + g_sq)
-    with np.errstate(invalid="ignore", divide="ignore"):
-        # the determinant of the aperture's covariance plus the Gaussian's
-        det = SIGMA**4 + SIGMA**2 * size + (size / 2 * round_part) ** 2
-        scale = SIGMA**2 / np.sqrt(det)
-        flux = flux * scale
-        err = np.abs(flux) / snr
-        if band != "r":
-            fallback = cat[f"NGMIX_FLUX_ERR_{band.upper()}_{name}"] * scale
-            err = np.where((snr > 0) & np.isfinite(err) & (err > 0), err, fallback)
-    fitted = (cat[f"NGMIX_FLAGS_{name}"] == 0) & np.isfinite(err) & (err > 0)
-    return np.where(fitted, flux, np.nan), np.where(fitted, err**2, np.nan)
+def metacal_flux(cat, name, band="r"):
+    """Flux and variance [counts] in the aperture on the metacalibrated
+    epochs of each row's fit, in r or in a Subaru band of a joint fit; NaN for
+    a source without a fit."""
+    suffix = "" if band == "r" else f"_{band.upper()}"
+    return (
+        cat[f"NGMIX_FLUX_AP{suffix}_{name}"],
+        cat[f"NGMIX_FLUX_AP_ERR{suffix}_{name}"] ** 2,
+    )
 
 
 def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
@@ -103,7 +85,7 @@ def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
 
     def one_band(band):
         if band == "r":
-            measured = [fitted_flux(cat, name.upper()) for name in TYPES]
+            measured = [metacal_flux(cat, name.upper()) for name in TYPES]
         elif band in coadds["psf"]:
             measured = list(measure_band(band, cat, prepared, coadds))
         else:
@@ -112,7 +94,7 @@ def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
             measured = [
                 np.where(
                     cat[f"NGMIX_HSC_{band.upper()}_{name.upper()}"] == 1,
-                    fitted_flux(cat, name.upper(), band), coadd,
+                    metacal_flux(cat, name.upper(), band), coadd,
                 )
                 for name, coadd in zip(TYPES, measured)
             ]

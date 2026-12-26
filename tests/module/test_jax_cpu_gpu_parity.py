@@ -710,7 +710,7 @@ def _same_rows(a, b, with_z=False):
             _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 20 * EPS32)
         fit_bound = 5e-4
         rel_bound = 1e-4
-        for key in ("g1", "g2", "T", "flux"):
+        for key in ("g1", "g2", "T", "flux", "flux_ap"):
             err = one[f"{key}_err"]
             _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, fit_bound)
             _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, rel_bound)
@@ -736,8 +736,15 @@ def _same_rows(a, b, with_z=False):
                 other["s2n_r"] / one["s2n_r"] - 1,
                 rel_bound,
             )
+            _within(
+                f"{t} flux_ap_z, in its error",
+                (other["flux_ap_z"][joint] - one["flux_ap_z"][joint])
+                / one["flux_ap_err_z"][joint],
+                fit_bound,
+            )
             assert np.isnan(other["flux_z"][~joint]).all(), t
             assert np.isnan(other["flux_err_z"][~joint]).all(), t
+            assert np.isnan(other["flux_ap_z"][~joint]).all(), t
             for key in ("g1_psf_orig_z", "g2_psf_orig_z", "T_psf_orig_z", "T_psf_reconv_z"):
                 _within(f"{t} {key}", other[key][joint] - one[key][joint], 10 * EPS32)
                 assert np.isnan(other[key][~joint]).all(), (t, key)

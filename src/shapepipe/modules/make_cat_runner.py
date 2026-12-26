@@ -1,4 +1,3 @@
-import os
 """MAKE CATALOGUE RUNNER.
 
 Module runner for ``make_cat``.
@@ -6,6 +5,8 @@ Module runner for ``make_cat``.
 :Authors: Axel Guinot, Martin Kilbinger
 
 """
+
+import os
 
 import numpy as np
 

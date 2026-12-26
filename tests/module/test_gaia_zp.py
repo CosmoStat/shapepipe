@@ -136,7 +136,7 @@ def test_aperture_metacal_symmetry(tmp_path, monkeypatch):
     }
     monkeypatch.setattr(
         ap_mod,
-        "fitted_flux",
+        "metacal_flux",
         lambda cat, name, band="r": (
             flux_base[band][0] * (1.01 if name == "1P" else 1.0),
             flux_base[band][1],

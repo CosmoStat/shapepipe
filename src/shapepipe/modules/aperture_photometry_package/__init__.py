@@ -14,7 +14,9 @@ One Gaussian aperture, the same for every galaxy and band, is laid on the
 coadds where each image's own detection found the galaxy, sheared the opposite
 way to that image. This gives the flux a circular aperture has on the sheared
 sky, so that colors, redshifts and bins respond to shear as the sky does,
-while the coadds stay as they are.
+while the coadds stay as they are. r, and Subaru z where the shape was fitted
+with it, have the same aperture on the metacalibrated epochs of the shape fit
+(``ngmix_package.aperture``).
 """
 
 from .aperture_photometry import measure

@@ -64,6 +64,7 @@ from .batches import (
     start_pars as _start,
     tag_band_result,
 )
+from . import aperture
 from .per_image_detection import (
     coadder_from_arrays,
     defect_masks,
@@ -1971,7 +1972,8 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
     rows : list of dict
         One per slot (:func:`.per_image_detection.slot_rows`): ``{mtype:
         result}`` where a detected type's result is that of :func:`fit_bands` plus
-        :func:`.per_image_detection.detection_columns`, and an undetected
+        :func:`.per_image_detection.detection_columns` and
+        :func:`.aperture.columns`, and an undetected
         type's is ``{"detected": 0}``.
     reconv_fits, orig_fits : list of (dict, float)
         As :func:`metacal_fit`.
@@ -1990,6 +1992,7 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
     hsc = hsc_epochs(hsc_obs, sigma, arrays["psf_offset"])
     per_type = [[] for _ in METACAL_TYPES]
     jacs = np.ascontiguousarray(arrays["jac"], dtype=np.float64)
+    centre = (np.array(shape) - 1) / 2.0
     for row in rows:
         bands, use, masks, origins = prepare_row_for_stamp(
             row, epochs, names, shape, hsc
@@ -1998,10 +2001,14 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
             shape[0], shape[1],
             np.ascontiguousarray(origins, dtype=np.float64), jacs, use,
         )
+        images, weights = ims[row["type"], use], _masked_weights_nb(wts, use, masks)
         res = fit_bands(
-            ims[row["type"], use], _masked_weights_nb(wts, use, masks), vs, us,
-            areas[use], psf_T[use], prior, bands,
+            images, weights, vs, us, areas[use], psf_T[use], prior, bands,
         )
+        res.update(aperture.columns(
+            images, weights, jacs[use], origins - centre, psf_T[use] / 2.0,
+            epoch_bands(len(use), len(bands)), res, bands,
+        ))
         res.update(detection_columns(row))
         per_type[row["type"]].append(res)
     reconv_fits = [

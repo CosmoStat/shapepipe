@@ -123,9 +123,9 @@ def resolve_ngmix_backend(backend):
 
 # Columns per-image detection adds to every HDU (see per_image_detection):
 # whether the image detected something in the row's slot, how, its existence
-# significance, footprint area, and the sky position of the fitted centre.
-# Each with its value where the image detected nothing, and the final
-# catalogue's type.
+# significance, footprint area, the sky position of the fitted centre, and r's
+# flux in the aperture and its error (see aperture). Each with its value where
+# the image detected nothing, and the final catalogue's type.
 PER_IMAGE_COLUMNS = {
     "detected": (0, "int8"),
     "det_status": (-1, "int8"),
@@ -133,6 +133,8 @@ PER_IMAGE_COLUMNS = {
     "det_area": (-1, "int32"),
     "ra": (np.nan, "float64"),
     "dec": (np.nan, "float64"),
+    "flux_ap": (np.nan, "float32"),
+    "flux_ap_err": (np.nan, "float32"),
 }
 
 # The centre [deg] of the stamp a row's five images are fitted on.
@@ -150,13 +152,15 @@ PATCH_BATCH = 24
 def hsc_columns(band):
     """Columns that a Subaru coadd adds to a table of the ngmix catalogue.
 
-    Per metacal type whether the fit had the band, and the band's S/N and
-    flux; and the band's PSF shape and size, original and reconvolved, in the
-    names that contain ``psf``. All but the first are NaN where the fit did not
-    have the band. ``s2n_r``, the S/N of the r epochs alone, joins
-    them once (``s2n`` is that of all fitted bands).
+    Per metacal type whether the fit had the band, and the band's S/N, flux,
+    and flux in the aperture (:mod:`.aperture`); and the band's PSF shape and
+    size, original and reconvolved, in the names that contain ``psf``. All but
+    the first are NaN where the fit did not have the band. ``s2n_r``, the S/N
+    of the r epochs alone, joins them once (``s2n`` is that of all fitted
+    bands).
     """
-    return [f"{key}_{band}" for key in ("hsc", "s2n", "flux", "flux_err")] + [
+    keys = ("hsc", "s2n", "flux", "flux_err", "flux_ap", "flux_ap_err")
+    return [f"{key}_{band}" for key in keys] + [
         f"{key}_psf_{family}_{band}"
         for family in ("orig", "reconv") for key in ("g1", "g2", "T")
     ]
@@ -297,7 +301,8 @@ def per_image_entries(out, fit, row):
 
     ``ra`` and ``dec`` are the fitted centre, or the detection centre when the
     fit failed, on the unsheared sky (metacalibration shears positions about
-    the stamp centre; a cut on position must not respond to it).
+    the stamp centre; a cut on position must not respond to it). ``flux_ap``
+    and ``flux_ap_err`` are NaN where the fit failed.
     """
     for key in STAMP_COLUMNS:
         out[key].append(row[key])
@@ -315,6 +320,8 @@ def per_image_entries(out, fit, row):
         ra, dec = offset_sky(row["ra_stamp"], row["dec_stamp"], u, v)
     out["ra"].append(ra)
     out["dec"].append(dec)
+    for key in ("flux_ap", "flux_ap_err"):
+        out[key].append(fit.get(key, np.nan))
 
 
 def write_ngmix_fits(output_path, output_dict):
@@ -1582,6 +1589,7 @@ class JaxBackend(NumbaBackend):
 
         @sc [decision:detection.per_image_detection]
         """
+        from shapepipe.modules.ngmix_package import aperture
         from shapepipe.modules.ngmix_package import per_image_detection as pid
         from shapepipe.modules.ngmix_package.batches import (
             TYPES,
@@ -1622,10 +1630,15 @@ class JaxBackend(NumbaBackend):
                 owners.append((k, row, bands))
         per_type = [[[] for _ in TYPES] for _ in objs]
         if rows:
-            for (k, row, bands), fit in zip(
-                owners, self._run(rows, row_cs, "fit_rows")
+            for (k, row, bands), arrays, fit in zip(
+                owners, rows, self._run(rows, row_cs, "fit_rows")
             ):
-                tag_band_result(fit, bands).update(pid.detection_columns(row))
+                tag_band_result(fit, bands).update(aperture.columns(
+                    arrays["image"], arrays["weight"], arrays["jac"],
+                    arrays["offset"], arrays["psf_irr"], arrays["band"],
+                    fit, bands,
+                ))
+                fit.update(pid.detection_columns(row))
                 per_type[k][row["type"]].append(fit)
         for k in psfs:
             reconv, orig = psfs[k]

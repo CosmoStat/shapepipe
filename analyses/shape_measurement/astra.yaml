@@ -33,6 +33,7 @@ outputs:
     - footprint_defect_veto
     - defect_flagging
     - hsc_z_band
+    - metacal_aperture_flux
     recipe:
       command: shapepipe_run -c ../../workflow/config/cfis/config_tile_Ng.ini --out
         {output}
@@ -68,6 +69,30 @@ decisions:
           The 2026 pilots on real tiles gave about +20% shear information (n_eff) from r + z,
           1.4x the S/N in the highest-redshift bin, and an independent camera and PSF. Covers
           about 71% of the tomographic footprint. Stack stack-1z of the v2.1.0-edge campaign.
+  metacal_aperture_flux:
+    label: r and Subaru z in the aperture on the metacalibrated images
+    rationale: >-
+      The catalogue's photometry on each metacalibrated image takes u, g, i and Pan-STARRS z
+      from sums over the coadd pixels in a round Gaussian aperture of 0.65 arcsec before the
+      PSF. r, and Subaru z where it is fitted, come from the metacalibrated epochs the row's
+      shape is fitted on, so that they carry the shapes' own noise and the response answers
+      for it. They are summed over those epochs with the Gaussian weight of variance 0.65^2
+      less the metacalibration PSF's, at the fitted centre, with masked pixels filled by the
+      fitted Gaussian, and multiplied by 1 - tr(A C) for what the centre took from the summed
+      pixels' noise (ngmix_package/aperture.py, columns NGMIX_FLUX_AP and NGMIX_FLUX_AP_Z).
+    options:
+      summed_pixels:
+        label: Linear sum of the metacalibrated pixels at the fitted centre
+        description: >-
+          On sixteen real tiles the colors with r and z stay within 7 mmag of Tractor's from
+          r = 20 to 25 for half-light radii of 0.15 to 0.5 arcsec; shapes are unchanged.
+      fitted_gaussian:
+        label: Light of the fitted Gaussian in the aperture
+        description: >-
+          Too bright by about 2/(S/N)^2 in r and 2.3/(S/N)^2 in Subaru z, the noise bias of a
+          nonlinear fit.
+      not_measured:
+        label: No photometry on the metacalibrated images
   ngmix_seed_mode:
     label: Per-object RNG seeded from sky position
     rationale: >-

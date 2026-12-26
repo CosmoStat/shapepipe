@@ -371,6 +371,7 @@ universes:
       shape_measurement.defect_fill: interpolate
       shape_measurement.defect_flagging: stamp_wide_only
       shape_measurement.hsc_z_band: r_only
+      shape_measurement.metacal_aperture_flux: not_measured
       shape_measurement.blend_handling: uberseg
       shape_measurement.defect_weighting: fourfold_zero
       shape_measurement.epoch_masked_fraction_cut: ten_percent
@@ -406,6 +407,7 @@ universes:
       star_selection_psf.psf_brighter_fatter: flux_linear_x_bf
       shape_measurement.metacal_scheme: fusion_filter
       shape_measurement.metacal_engine: numba
+      shape_measurement.metacal_aperture_flux: summed_pixels
       detection.tile_detection: own
       detection.detection_kernel: psf_and_round
       detection.detection_threshold_policy: psf_matched_tiles

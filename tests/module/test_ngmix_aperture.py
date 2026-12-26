@@ -1,0 +1,159 @@
+"""The light of a row in the aperture, summed on its metacalibrated epochs.
+
+Each epoch is a stamp of the sheared sky after a round Gaussian PSF of its own
+size, on its own pixel grid. The sum must give the light that the aperture of
+0.65 arcsec holds on the sky before the PSF, for any profile and any epoch,
+fill what the mask hides with the fitted Gaussian, keep the noise it states,
+and take off what the fitted centre took from the noise.
+"""
+
+import galsim
+import numpy as np
+import pytest
+
+from shapepipe.modules.ngmix_package import aperture
+
+SCALE = 0.187
+N = 51
+# epochs: reconvolution PSF sigma [arcsec], rotation [rad], scale change,
+# columns flipped as MegaCam's (-1) or not, the row's centre on the stamp
+# [row, col] from its middle
+EPOCHS = [(0.30, 0.0, 1.0, 1, (0.0, 0.0)), (0.42, 0.7, 1.02, 1, (0.3, -0.4)),
+          (0.36, -1.9, 0.99, -1, (-0.45, 0.2))]
+CENTRE = (-0.05, 0.07)  # (v, u) [arcsec] of the galaxy from the row's centre
+
+
+def jacobian(rot, scale, flip):
+    c, s = np.cos(rot), np.sin(rot)
+    return SCALE * scale * np.array([[c, -s], [s, c]]) @ np.diag([flip, 1])
+
+
+def stamps(gal, epochs=EPOCHS):
+    """Each epoch's image of ``gal`` placed at ``CENTRE``, and its arrays."""
+    images, jacs, offsets, irr = [], [], [], []
+    for sigma, rot, scale, flip, offset in epochs:
+        jac = jacobian(rot, scale, flip)
+        wcs = galsim.JacobianWCS(*jac.ravel())
+        image = galsim.Convolve(gal.shift(CENTRE[1], CENTRE[0]), galsim.Gaussian(sigma=sigma))
+        images.append(image.drawImage(
+            nx=N, ny=N, wcs=wcs, offset=(offset[1], offset[0]), method="no_pixel"
+        ).array)
+        jacs.append(jac)
+        offsets.append(offset)
+        irr.append(sigma**2)
+    return np.array(images), np.array(jacs), np.array(offsets), np.array(irr)
+
+
+def light(gal):
+    """The light of ``gal`` in the aperture on the sky before the PSF:
+    SIGMA^2 / 2 pi times the integral of its transform times the aperture's."""
+    n, dk = 1024, 0.025
+    k = dk * (np.arange(n) - n // 2)
+    k_sq = k[:, None] ** 2 + k[None, :] ** 2
+    transform = gal.drawKImage(nx=n, ny=n, scale=dk).array.real
+    weight = np.exp(-0.5 * aperture.SIGMA**2 * k_sq)
+    return aperture.SIGMA**2 / (2 * np.pi) * np.sum(transform * weight) * dk**2
+
+
+def pars(gal_sigma, g1, g2, *flux):
+    """The fit's parameters of a Gaussian galaxy of ``gal_sigma`` sheared by g."""
+    g_sq = g1**2 + g2**2
+    T = 2 * gal_sigma**2 * (1 + g_sq) / (1 - g_sq)
+    return np.array([*CENTRE, g1, g2, T, *flux])
+
+
+def test_any_profile_gives_the_light_in_the_aperture():
+    """An exponential disc with a bulge, on three epochs of three PSFs, grids
+    and centres: no Gaussian fits it, and the sum still holds its light."""
+    disk = galsim.Exponential(half_light_radius=0.45, flux=700.0).shear(g1=0.3, g2=-0.1)
+    gal = disk + galsim.DeVaucouleurs(half_light_radius=0.2, flux=300.0)
+    images, jacs, offsets, irr = stamps(gal)
+    flux, err = aperture.fluxes(
+        images, np.ones_like(images), jacs, offsets, irr, np.zeros(3, int),
+        pars(0.3, 0.1, 0.0, 1000.0), np.zeros((6, 6)),
+    )
+    assert flux[0] == pytest.approx(light(gal), rel=1e-4)
+    for e in range(3):
+        one, _ = aperture.fluxes(
+            images[e:e + 1], np.ones((1, N, N)), jacs[e:e + 1], offsets[e:e + 1],
+            irr[e:e + 1], np.zeros(1, int), pars(0.3, 0.1, 0.0, 1000.0), np.zeros((6, 6)),
+        )
+        assert one[0] == pytest.approx(light(gal), rel=1e-4)
+
+
+def test_masked_pixels_take_the_fitted_gaussian():
+    """Where the fitted Gaussian is the galaxy, a mask over half an epoch and
+    another's centre changes nothing."""
+    gal = galsim.Gaussian(sigma=0.35, flux=500.0).shear(g1=0.2, g2=0.15)
+    images, jacs, offsets, irr = stamps(gal)
+    p = pars(0.35, 0.2, 0.15, 500.0)
+    weight = np.ones_like(images)
+    whole, _ = aperture.fluxes(images, weight, jacs, offsets, irr, np.zeros(3, int), p, np.zeros((6, 6)))
+    weight[0, :, N // 2:] = 0
+    weight[1, N // 2 - 3:N // 2 + 4, N // 2 - 3:N // 2 + 4] = 0
+    masked, _ = aperture.fluxes(images, weight, jacs, offsets, irr, np.zeros(3, int), p, np.zeros((6, 6)))
+    assert whole[0] == pytest.approx(light(gal), rel=1e-6)
+    assert masked[0] == pytest.approx(whole[0], rel=1e-6)
+
+
+def test_each_band_has_its_own_epochs():
+    """A Subaru epoch gives its band's flux, and r keeps its own."""
+    shape = galsim.Exponential(half_light_radius=0.4).shear(g1=-0.2, g2=0.1)
+    r_img, jacs, offsets, irr = stamps(shape.withFlux(800.0))
+    z_img = stamps(shape.withFlux(300.0), EPOCHS[1:2])[0]
+    images = np.concatenate([r_img[[0, 2]], z_img])
+    band = np.array([0, 0, 1])
+    flux, err = aperture.fluxes(
+        images, np.ones_like(images), jacs[[0, 2, 1]], offsets[[0, 2, 1]],
+        irr[[0, 2, 1]], band, pars(0.3, -0.2, 0.1, 800.0, 300.0), np.zeros((7, 7)),
+    )
+    np.testing.assert_allclose(flux, [light(shape.withFlux(800.0)), light(shape.withFlux(300.0))], rtol=1e-4)
+    columns = aperture.columns(
+        images, np.ones_like(images), jacs[[0, 2, 1]], offsets[[0, 2, 1]],
+        irr[[0, 2, 1]], band,
+        {"flags": 0, "pars": pars(0.3, -0.2, 0.1, 800.0, 300.0), "pars_cov": np.zeros((7, 7))},
+        ["z"],
+    )
+    assert columns == {"flux_ap": flux[0], "flux_ap_err": err[0],
+                       "flux_ap_z": flux[1], "flux_ap_err_z": err[1]}
+    assert aperture.columns(images, None, None, None, None, band, {"flags": 32}, ["z"]) == {}
+
+
+def test_the_error_is_the_scatter_and_a_mask_does_not_reweight_the_epochs():
+    """White noise of a different level on each epoch: the stated error is the
+    scatter, and masking most of one epoch leaves the mean where it was."""
+    gal = galsim.Gaussian(sigma=0.3, flux=200.0).shear(g1=0.1, g2=0.0)
+    images, jacs, offsets, irr = stamps(gal)
+    p = pars(0.3, 0.1, 0.0, 200.0)
+    noise = np.array([1.0, 2.0, 1.5])[:, None, None]
+    weight = np.broadcast_to(noise**-2, images.shape).copy()
+    masked = weight.copy()
+    masked[2, :, : N // 2 + 2] = 0
+    rng = np.random.default_rng(3)
+    draws = {"whole": [], "masked": []}
+    for _ in range(3000):
+        noisy = images + noise * rng.standard_normal(images.shape)
+        for key, w in (("whole", weight), ("masked", masked)):
+            f, e = aperture.fluxes(noisy, w, jacs, offsets, irr, np.zeros(3, int), p, np.zeros((6, 6)))
+            draws[key].append((f[0], e[0]))
+    truth = light(gal)
+    for key, d in draws.items():
+        f, e = np.array(d).T
+        assert np.std(f) / e[0] == pytest.approx(1, abs=0.04), key
+        assert abs(np.mean(f) - truth) < 4 * e[0] / np.sqrt(len(f)), key
+
+
+def test_the_centre_s_share_comes_off():
+    """A round Gaussian and a round centre covariance c: the share is
+    2 c / (SIGMA^2 + T / 2), and every band is scaled by one minus it."""
+    gal = galsim.Gaussian(sigma=0.3, flux=100.0)
+    images, jacs, offsets, irr = stamps(gal)
+    p = pars(0.3, 0.0, 0.0, 100.0)
+    cov = np.zeros((6, 6))
+    cov[0, 0] = cov[1, 1] = 0.004
+    share = 2 * 0.004 / (aperture.SIGMA**2 + p[4] / 2)
+    assert aperture.centre_share(p, cov) == pytest.approx(share)
+    plain, plain_err = aperture.fluxes(images, np.ones_like(images), jacs, offsets, irr, np.zeros(3, int), p, np.zeros((6, 6)))
+    taken, taken_err = aperture.fluxes(images, np.ones_like(images), jacs, offsets, irr, np.zeros(3, int), p, cov)
+    assert taken[0] == pytest.approx(plain[0] * (1 - share))
+    assert taken_err[0] == pytest.approx(plain_err[0] * (1 - share))

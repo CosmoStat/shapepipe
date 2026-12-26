@@ -185,6 +185,27 @@ def test_every_galaxy_is_one_row_on_each_image(field):
             assert near(found, x, y) == 1, (t, x, y, found)
 
 
+def test_r_in_the_aperture_is_the_light_of_the_drawn_galaxy(field):
+    """On the unsheared image the sum on the metacalibrated epochs gives each
+    isolated exponential galaxy the light that the aperture holds on the sky."""
+    rows = run(field, [(0.0, 3.0), (9.0, -8.0)])["noshear"]
+    rows = rows[rows["detected"] == 1]
+    rows = rows[~ex.doubles(rows["ra"], rows["dec"])]
+    found = GRID.plane(rows["ra"], rows["dec"])
+    sigma = 0.65
+    for x, y, flux, hlr, g1, g2 in FIELD[2:]:
+        row = rows[np.argmin(np.hypot(*(found - (x, y)).T))]
+        gal = galsim.Exponential(half_light_radius=hlr, flux=flux).shear(g1=g1, g2=g2)
+        n, dk = 1024, 0.025
+        k_sq = (dk * (np.arange(n) - n // 2)) ** 2
+        k_sq = k_sq[:, None] + k_sq[None, :]
+        light = sigma**2 / (2 * np.pi) * dk**2 * np.sum(
+            gal.drawKImage(nx=n, ny=n, scale=dk).array.real * np.exp(-0.5 * sigma**2 * k_sq)
+        )
+        assert abs(row["flux_ap"] - light) < 4 * row["flux_ap_err"], (x, y, row["flux_ap"], light)
+        assert row["flux_ap_err"] < 0.01 * light
+
+
 def test_a_tile_without_objects_gives_an_empty_catalogue(field):
     """Its columns are a per-image catalogue's, which make_cat tells by
     ``detected``."""

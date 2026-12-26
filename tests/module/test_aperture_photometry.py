@@ -6,9 +6,6 @@ import numpy as np
 import pytest
 
 from shapepipe.modules.aperture_photometry_package import apertures, measure
-from shapepipe.modules.aperture_photometry_package.aperture_photometry import (
-    fitted_flux,
-)
 from shapepipe.modules.frostz_package.frostz import BANDS as FROSTZ_BANDS
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
 from shapepipe.modules.tractor_package import BANDS
@@ -129,50 +126,6 @@ def test_stars_keep_their_flux_where_the_seeing_changes():
     assert np.std(ratio) < 0.02 and abs(np.mean(ratio) - 1) < 0.01
 
 
-def test_fitted_flux_is_each_bands_own():
-    """A Gaussian's light in the aperture, with each band's S/N in a joint fit."""
-    g, size = 0.4, 0.6
-    cat = {f"NGMIX_{k}_1P": np.array([v]) for k, v in dict(
-        FLUX=90.0, FLUX_Z=50.0, FLUX_ERR_Z=9.0, SNR=13.0, SNR_R=12.0, SNR_Z=5.0, T=size, G1=g, G2=0.0,
-        FLAGS=0).items()}
-    # drawn: the Gaussian times the aperture
-    x = np.arange(-6, 6, 0.02)
-    e = 2 * g / (1 + g**2)
-    a, b = size / 2 * (1 + e), size / 2 * (1 - e)
-    share = np.prod([
-        np.sum(np.exp(-x**2 / 2 * (1 / s + 1 / 0.65**2))) * 0.02
-        / np.sqrt(2 * np.pi * s) for s in (a, b)
-    ])
-    for band, flux, snr in (("r", 90.0, 12.0), ("z", 50.0, 5.0)):
-        f, v = fitted_flux(cat, "1P", band)
-        assert f[0] == pytest.approx(flux * share, rel=1e-6)
-        assert f[0] / np.sqrt(v[0]) == pytest.approx(snr)
-    del cat["NGMIX_SNR_R_1P"]
-    f, v = fitted_flux(cat, "1P")
-    assert f[0] / np.sqrt(v[0]) == pytest.approx(13.0)
-
-
-def test_fitted_flux_without_z_snr_takes_the_fits_own_error():
-    """Valid joint r+z fits whose z has no positive S/N or no flux use
-    NGMIX_FLUX_ERR_Z rather than turning FLUX_AP_z to NaN."""
-    cat = {
-        "NGMIX_FLUX_NOSHEAR": np.array([100.0, 5000.0, 50.0]),
-        "NGMIX_FLUX_Z_NOSHEAR": np.array([0.0066, 391.5, 0.0]),
-        "NGMIX_FLUX_ERR_Z_NOSHEAR": np.array([0.5, 1.2, 0.4]),
-        "NGMIX_SNR_Z_NOSHEAR": np.array([0.0, -0.3, 0.0]),
-        "NGMIX_T_NOSHEAR": np.array([0.13, 0.0, 0.25]),
-        "NGMIX_G1_NOSHEAR": np.array([0.0, 0.2, -0.1]),
-        "NGMIX_G2_NOSHEAR": np.array([0.0, -0.1, 0.1]),
-        "NGMIX_FLAGS_NOSHEAR": np.zeros(3, dtype=int),
-    }
-    f, v = fitted_flux(cat, "NOSHEAR", "z")
-    assert np.all(np.isfinite(f))
-    assert np.all(np.isfinite(v) & (v > 0))
-    # Row 1 has T = 0 so scale = 1.0 and aperture flux/err equal fitted z values.
-    assert f[1] == pytest.approx(391.5, rel=1e-6)
-    assert np.sqrt(v[1]) == pytest.approx(1.2, rel=1e-6)
-
-
 def test_rows_are_measured_on_the_prepared_bands(tmp_path):
     """A band that Tractor prepared gives each row its flux, with the PSF and
     the wings saved beside it; one it left out is empty but for the rows whose
@@ -206,6 +159,8 @@ def test_rows_are_measured_on_the_prepared_bands(tmp_path):
             SNR=[25.0] * 3, FLAGS=[0] * 3, DETECTED=[1, 1, 0], RA=ra, DEC=dec,
             HSC_Z=[0, 1, 0], SNR_R=[20.0] * 3, FLUX_Z=[0.0, 500.0, 0.0],
             SNR_Z=[0.0, 15.0, 0.0], FLUX_ERR_Z=[30.0] * 3,
+            FLUX_AP=true, FLUX_AP_ERR=true / 20, FLUX_AP_Z=[np.nan, 500.0, np.nan],
+            FLUX_AP_ERR_Z=[np.nan, 33.0, np.nan],
         ).items()}
 
     z_grid = np.linspace(0.05, 1.5, 30).astype("f4")
