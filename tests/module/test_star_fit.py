@@ -4,7 +4,6 @@ import logging
 from pathlib import Path
 
 import numpy as np
-import pytest
 from astropy.io import fits
 
 from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
@@ -116,11 +115,10 @@ def _write_star_ldac(
     return xwin, ywin
 
 
-@pytest.mark.parametrize("prior_mode", ["stack5", "stack5_shared_optics"])
-def test_star_fit_rebuilds_the_fit_and_its_residuals(tmp_path, prior_mode):
+def test_star_fit_rebuilds_the_fit_and_its_residuals(tmp_path):
     """From an exposure's STAR_FIT tables alone: the saved leave-one-out shifts, the
     residuals of pairs of stars left out, and the sizes in the star catalogue's units."""
-    rng = np.random.default_rng(101 if prior_mode == "stack5" else 202)
+    rng = np.random.default_rng(101)
     ccds = (4, 22)  # top-row (rotated) and bottom-row
     paths = {90: [], 10: []}
     for ccd in ccds:
@@ -129,14 +127,13 @@ def test_star_fit_rebuilds_the_fit_and_its_residuals(tmp_path, prior_mode):
             _write_star_ldac(paths[ratio][-1], ccd, rng, n_stars=n_stars)
     out_psf = tmp_path / "psf"
     summary = jax_pipe.run_standalone_rung2_exposure(
-        paths[90], paths[10], out_psf, prior_mode=prior_mode, backend="cpu")
+        paths[90], paths[10], out_psf, prior_mode="stack5", backend="cpu")
     assert summary["status"] == "ok"
 
     psf_paths = [out_psf / f"star_split_ratio_90-2236653-{ccd}.psf" for ccd in ccds]
     stars, meta = sf_fit.read_star_fit_exposure(psf_paths)
     assert meta["has_reserve"] is True
-    assert meta["shared_optics"] is (prior_mode == "stack5_shared_optics")
-    assert meta["kernel"] == ("aniso_vonkarman" if meta["shared_optics"] else "aniso_exp")
+    assert meta["kernel"] == "aniso_exp"
     assert len(stars) == meta["n_stars"] >= 60
     assert np.all(np.isfinite(stars["RA"])) and np.all(np.isfinite(stars["DEC"]))
 

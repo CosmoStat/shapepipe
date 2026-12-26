@@ -33,4 +33,4 @@ def test_the_workflow_offers_the_priors_the_module_has():
     pairs each model with the same one without its colour term."""
     assert run_config.PIXEL_PSF_PRIORS.keys() == PRIORS.keys()
     for prior, plain in run_config.PIXEL_PSF_PRIORS.items():
-        assert PRIORS[plain] == (PRIORS[prior][0], "none")
+        assert PRIORS[plain] == "none"

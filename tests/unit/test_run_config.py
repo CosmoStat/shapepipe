@@ -223,11 +223,9 @@ SIMS = {"input_type": "image_sims", "photometry": {"bands": "g,r", "photoz_weigh
     (R_ALONE, "stack5"),
     ({"photometry": {"bands": "r"}}, "stack5"),
     ({"photometry": {"bands": "g,r"}}, "stack5"),
-    ({**R_ALONE, "psfex_reg_prior": "stack5_shared_optics"}, "stack5_shared_optics"),
     (SIMS, "rung2_nonaffine"),
     ({**SIMS, "gaia_colour_cat": "/c.npz"}, "stack5"),
     ({**SIMS, "gaia_colour_cat": "/c.npz", "photometry": {"bands": None}}, "rung2_nonaffine"),
-    ({**SIMS, "psfex_reg_prior": "stack5_shared_optics"}, "jax_nonaffine_shared_optics"),
 ])
 def test_a_colour_term_is_fitted_on_data_and_coloured_sims(over, fitted):
     cfg = load(**over)

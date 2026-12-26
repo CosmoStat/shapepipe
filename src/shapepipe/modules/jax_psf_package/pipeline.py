@@ -46,10 +46,6 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     flux_linear_bf_coord,
     solve_stage2_fisher_gp,
 )
-from shapepipe.modules.jax_psf_package.optics_prior import (
-    load_optics_prior,
-    prepare_stage2_optics_context,
-)
 from shapepipe.modules.jax_psf_package.pixel_field import (
     Rung2NonAffineConfig,
     _basis_moments_chunked,
@@ -84,42 +80,13 @@ MEGACAM_POLSCAL1: float = R.LX
 MEGACAM_POLZERO2: float = R.YC
 MEGACAM_POLSCAL2: float = R.LY
 
-# psfex_reg_prior: (reduced-DOF shared optics, chromatic mode)
-PRIORS = {
-    "rung2_nonaffine": (False, "none"),
-    "stack5": (False, "phys_prior"),
-    "jax_nonaffine_shared_optics": (True, "none"),
-    "stack5_shared_optics": (True, "phys_prior"),
-}
+# psfex_reg_prior: chromatic mode
+PRIORS = {"rung2_nonaffine": "none", "stack5": "phys_prior"}
 
 
 def default_nonaffine_config(chromatic_mode: str = "none") -> Rung2NonAffineConfig:
     """The configuration of ``rung2_nonaffine`` and ``stack5``."""
     return Rung2NonAffineConfig(chromatic=ChromaticConfig(mode=chromatic_mode))
-
-
-def default_shared_optics_config(chromatic_mode: str = "none") -> Rung2NonAffineConfig:
-    """Return the reduced-DOF shared-optics + Von Karman standalone non-affine configuration.
-
-    Tightens Stage 1 to degree-4 focal-plane and linear-only per-CCD non-affine terms
-    (suppressing spin-2 4th-moment fit noise) and replaces Stage 2's per-exposure
-    degree-8 polynomial and full CCD jumps with a scalable 40-CCD static optical surface,
-    16 coupled dynamic optical eigenmodes, a degree-4 global polynomial, shrunk linear-only
-    per-CCD residuals, and a wind-anisotropic Von Karman turbulence GP.
-    """
-    return Rung2NonAffineConfig(
-        fp_poly_deg_s1=4,
-        prior_scale_shape=0.5,
-        prior_scale_size=0.7,
-        ccd_rms_shape=(0.0020, 0.0006, 0.0),
-        ccd_rms_size=(0.020, 0.0040, 0.0),
-        kernel="aniso_vonkarman",
-        use_shared_optics=True,
-        optics_k_dyn=16,
-        optics_poly_deg=4,
-        optics_ccd_res_scale=0.4,
-        chromatic=ChromaticConfig(mode=chromatic_mode),
-    )
 
 
 def _chrom_reference_for_stars(
@@ -264,7 +231,6 @@ def jax_nonaffine_star_fields(
         node_u_fp[sl], node_v_fp[sl] = uc, vc
         node_fx[sl], node_fy[sl] = cx + uc * R.LX, cy + vc * R.LY
         node_psi_fp[sl] = R.ortho_design(uc, vc)
-    optics_prior = load_optics_prior(cfg.optics_prior_path) if cfg.use_shared_optics else None
     g1_n, g2_n, T_n = _basis_moments_chunked(st2["L_nat_40"], node_ccd_arr, node_psi_fp)
     node_base_theta_all = np.column_stack([
         g1_n - g1_ref,
@@ -309,19 +275,6 @@ def jax_nonaffine_star_fields(
             continue
         fitted = True
         chrom_shift_tr = chrom_shift[tr_idx] if use_chrom else None
-        optics_ctx = (
-            prepare_stage2_optics_context(
-                optics_prior,
-                ccd_tr=exp.ccd[tr_idx], u_tr=exp.u_fp[tr_idx], v_tr=exp.v_fp[tr_idx],
-                fx_tr=exp.fx[tr_idx], fy_tr=exp.fy[tr_idx],
-                ccd_te=node_ccd_arr, u_te=node_u_fp, v_te=node_v_fp,
-                fx_te=node_fx, fy_te=node_fy,
-                k_dyn=cfg.optics_k_dyn, poly_deg=cfg.optics_poly_deg,
-                ccd_res_scale=cfg.optics_ccd_res_scale,
-            )
-            if optics_prior is not None
-            else None
-        )
         s2 = solve_stage2_fisher_gp(
             geom_tr_raw={k: v[tr_idx] for k, v in geom_all.items()},
             geom_te_raw=geom_nodes,
@@ -341,7 +294,6 @@ def jax_nonaffine_star_fields(
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
-            optics_ctx=optics_ctx,
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]
@@ -360,10 +312,6 @@ def jax_nonaffine_star_fields(
                 p_size=s2["hyper"]["p_size"],
                 has_reserve=has_reserve,
                 n_stars=len(tr_idx),
-                shared_optics=cfg.use_shared_optics,
-                k_dyn=cfg.optics_k_dyn,
-                poly_deg=cfg.optics_poly_deg,
-                optics_file=str(cfg.optics_prior_path or ""),
                 t_ref=float(T_ref * (0.187**2)),
             )
             for c in node_ccds:
@@ -395,7 +343,7 @@ def jax_nonaffine_star_fields(
                 n_c_tr = int(np.sum((exp.ccd == c) & tr_base_s1))
                 meta_by_ccd[c] = _build_ccd_meta(
                     s2, sig_c,
-                    model_name="rung2_nonaffine_shared_optics" if cfg.use_shared_optics else "rung2_nonaffine",
+                    model_name="rung2_nonaffine",
                     lanczos_a=a,
                     n_train_ccd=n_c_tr,
                     use_chrom=use_chrom,
@@ -675,8 +623,7 @@ def run_standalone_rung2_exposure(
     and return a JSON-ready summary."""
     t0 = time.time()
     resolved_backend, _ = resolve_jax_device(backend)
-    shared_optics, chromatic_mode = PRIORS[prior_mode]
-    config = default_shared_optics_config if shared_optics else default_nonaffine_config
+    chromatic_mode = PRIORS[prior_mode]
     out_psf_paths_by_ccd = {
         R._ccd_id_from_path(str(p)): Path(out_psf_dir) / f"{Path(p).stem}.psf"
         for p in train_paths
@@ -685,7 +632,7 @@ def run_standalone_rung2_exposure(
         train_paths=train_paths,
         reserve_paths=reserve_paths,
         out_psf_paths_by_ccd=out_psf_paths_by_ccd,
-        cfg=config(chromatic_mode),
+        cfg=default_nonaffine_config(chromatic_mode),
         gaia_cat=gaia_cat,
         prior_mode=prior_mode,
         backend=resolved_backend,

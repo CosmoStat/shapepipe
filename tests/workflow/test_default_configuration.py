@@ -77,31 +77,26 @@ def test_photometry_runs_eight_processes(plan, photometry, colours):
     assert "export SP_THREADS=8 " in photometry.shellcmd
 
 
-@pytest.mark.parametrize("prior, fitted", [
-    (None, "rung2_nonaffine"),
-    ("stack5_shared_optics", "jax_nonaffine_shared_optics"),
-])
 @pytest.mark.parametrize("use_phot, why", [
     (False, "galaxies have no colours"),
     (True, "the simulated stars have no colours"),
 ])
 def test_simulations_without_star_or_galaxy_colours_drop_the_psf_colour_term(
-        plan, photometry, colours, prior, fitted, use_phot, why):
+        plan, photometry, colours, use_phot, why):
     """Simulations that omit either star colours or galaxy photo-z fit the PSF
     without a colour term."""
     extra = photometry if use_phot else {}
     if use_phot:
         colours = "none"
     exports, jobs, log = plan(
-        "image_sims", gaia_colour_cat=colours, **extra,
-        **({"psfex_reg_prior": prior} if prior else {}))
+        "image_sims", gaia_colour_cat=colours, **extra)
     psf = exports["exp_psf"]
-    assert psf["SP_PSFEX_REG_PRIOR"] == fitted
+    assert psf["SP_PSFEX_REG_PRIOR"] == "rung2_nonaffine"
     for rule in ("exp_psf", "tile_vignets", "tile_ngmix", "tile_make_cat"):
         assert not {"SP_GAIA_COLOUR_CAT", "SP_CHROMATIC_PSF"} & exports[rule].keys()
     assert "SP_FROSTZ_SED" not in exports["tile_vignets"]
     assert "final_cat_colour.param" not in jobs["final_cat_merge"].shellcmd
-    assert f"as {fitted}: " in log and why in log
+    assert "as rung2_nonaffine: " in log and why in log
 
 
 @pytest.mark.parametrize("bands", [None, "r"])

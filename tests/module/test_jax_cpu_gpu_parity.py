@@ -97,9 +97,8 @@ def star_catalogues(tmp_path_factory):
     return paths
 
 
-@pytest.mark.parametrize("prior_mode", ["stack5", "stack5_shared_optics"])
 @pairs("cpu", "gpu")
-def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
+def test_pixel_psf_fit(pair, star_catalogues, monkeypatch):
     """The PSF model a CCD's ``.psf`` file is written from.
 
     The stars have a range of magnitudes and colors, so that the
@@ -147,12 +146,10 @@ def test_pixel_psf_fit(pair, prior_mode, star_catalogues, monkeypatch):
             return first[len(own) - 1]
 
         monkeypatch.setattr(gp_kernel, "fit_eb_gp", fit)
-        shared = prior_mode == "stack5_shared_optics"
         entries = pipeline.fit_and_write_nonaffine_exposure(
             star_catalogues[90], star_catalogues[10], {},
-            cfg=(pipeline.default_shared_optics_config if shared
-                 else pipeline.default_nonaffine_config)("phys_prior"),
-            prior_mode=prior_mode, backend=platform)
+            cfg=pipeline.default_nonaffine_config("phys_prior"),
+            prior_mode="stack5", backend=platform)
         return entries, np.concatenate([np.hstack(h) for h in own])
 
     (a, hyper_a), (b, hyper_b) = (stage(p) for p in pair)

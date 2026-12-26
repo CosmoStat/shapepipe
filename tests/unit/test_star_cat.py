@@ -158,7 +158,6 @@ def test_star_fit_in_psf_merges_and_rebuilds_precision(tmp_path):
         p_size=p_sz,
         has_reserve=False,
         n_stars=6,
-        shared_optics=False,
     )
     psf_paths = []
     for ccd in (4, 22):

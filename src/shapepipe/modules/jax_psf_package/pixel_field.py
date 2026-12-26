@@ -57,11 +57,6 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     schur_fisher_core3_padded,
     solve_stage2_fisher_gp,
 )
-from shapepipe.modules.jax_psf_package.optics_prior import (
-    fp_poly_design,
-    load_optics_prior,
-    prepare_stage2_optics_context,
-)
 from shapepipe.modules.jax_psf_package.render import (
     CCD_STAR_BUCKETS,
     N_CCDS_FULL,
@@ -113,15 +108,9 @@ class Rung2NonAffineConfig:
     ccd_rms_shape: tuple = (0.0027, 0.0015, 0.00088)
     ccd_rms_size: tuple = (0.023, 0.0080, 0.0047)
     fp_poly_rms: float = 0.10       # focal-plane polynomial prior rms
-    fp_poly_deg_s1: int = 8         # Stage-1 focal-plane polynomial degree (8 default; 4 reduced-DOF)
 
     # Stage 2: Unified Fisher-optimal cross-CCD GP + brighter-fatter + chromatic
-    kernel: str = "aniso_exp"       # "exp" | "aniso_exp" | "vonkarman" | "aniso_vonkarman"
-    use_shared_optics: bool = False # True replaces per-exposure poly8+CCD jumps with shared 40-CCD optics prior
-    optics_prior_path: Optional[str] = None
-    optics_k_dyn: int = 16
-    optics_poly_deg: int = 4
-    optics_ccd_res_scale: float = 0.4
+    kernel: str = "aniso_exp"       # "exp" | "aniso_exp"
     eb_max_stars: int = 1024        # CCD-stratified EB subsample size (0 uses all training stars)
     aperture_sigma_mult: float = 4.5
     n_irls: int = 2
@@ -292,10 +281,9 @@ def _get_spatial_prior_eig(
     ccd_rms_shape: tuple,
     ccd_rms_size: tuple,
     fp_poly_rms: float,
-    fp_poly_deg: int = 8,
 ):
     """Precompute and cache eigendecompositions and Woodbury factors of 240x240 spatial priors."""
-    key = (tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms), int(fp_poly_deg))
+    key = (tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms))
     if key in _SPATIAL_PRIOR_CACHE:
         return _SPATIAL_PRIOR_CACHE[key]
 
@@ -306,7 +294,7 @@ def _get_spatial_prior_eig(
     for c in range(N_CCDS_FULL):
         cx, cy = R.ccd_center_fp(c)
         fx_c, fy_c = cx + R.LX * u, cy + R.LY * v
-        poly_c = R.focal_plane_poly(fx_c, fy_c) if fp_poly_deg == 8 else fp_poly_design(fx_c, fy_c, fp_poly_deg)
+        poly_c = R.focal_plane_poly(fx_c, fy_c)
         modes.append(project.T @ poly_c)
     Phi = np.concatenate(modes, axis=0) * float(fp_poly_rms)
     K_fp = Phi @ Phi.T
@@ -658,7 +646,7 @@ def fit_rung2_stage1(
         P0_np[v_start:v_end, v_start:v_end], sigma_psf_nat, cfg
     )
     V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz = _get_spatial_prior_eig(
-        cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms, cfg.fp_poly_deg_s1
+        cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms
     )
 
     f_np = np.asarray(f_hat)[:N]
@@ -942,18 +930,6 @@ def fit_rung2_nonaffine_exposure(
     geom_tr_raw = {k: v[tr_idx] for k, v in geom_all.items()}
     use_chrom, chrom_ctx = st2["use_chrom"], st2["chrom_ctx"]
 
-    optics_ctx = None
-    if cfg.use_shared_optics:
-        optics_prior = load_optics_prior(cfg.optics_prior_path)
-        optics_ctx = prepare_stage2_optics_context(
-            optics_prior,
-            ccd_tr=exp.ccd[tr_idx], u_tr=exp.u_fp[tr_idx], v_tr=exp.v_fp[tr_idx],
-            fx_tr=exp.fx[tr_idx], fy_tr=exp.fy[tr_idx],
-            ccd_te=exp.ccd, u_te=exp.u_fp, v_te=exp.v_fp, fx_te=exp.fx, fy_te=exp.fy,
-            k_dyn=cfg.optics_k_dyn, poly_deg=cfg.optics_poly_deg,
-            ccd_res_scale=cfg.optics_ccd_res_scale,
-        )
-
     s2 = solve_stage2_fisher_gp(
         geom_tr_raw=geom_tr_raw,
         geom_te_raw=geom_all,
@@ -971,7 +947,6 @@ def fit_rung2_nonaffine_exposure(
         use_brighter_fatter=cfg.use_brighter_fatter,
         chrom_shift_tr=chrom_ctx["shift"][tr_idx] if use_chrom else None,
         eb_max_stars=cfg.eb_max_stars,
-        optics_ctx=optics_ctx,
     )
 
     pred_tot_3 = s2["pred_mean"]
@@ -1028,8 +1003,6 @@ def fit_rung2_nonaffine_exposure(
     star_meta = star_fit.make_kernel_meta(
         kernel=cfg.kernel, p_shape=s2["hyper"]["p_shape"], p_size=s2["hyper"]["p_size"],
         has_reserve=bool(np.any(exp.reserve)), n_stars=len(tr_idx),
-        shared_optics=cfg.use_shared_optics, k_dyn=cfg.optics_k_dyn,
-        poly_deg=cfg.optics_poly_deg, optics_file=str(cfg.optics_prior_path or ""),
     )
 
     t_tot = time.time() - t0

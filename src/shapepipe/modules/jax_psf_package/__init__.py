@@ -9,7 +9,6 @@ MegaCam CCDs, without PSFEx or HSM:
 - ``chromatic``, ``colour_term``: MegaCam WFC chromatic optics, Maunakea differential
   refraction, and seeing dilution of achromatic ellipticity (constants in
   ``colour_term.MEGACAM_CALIBRATED``),
-- ``optics_prior``: optional shared-optics prior across exposures,
 - ``render``: Lanczos rendering and adaptive moments in JAX, on CPU and GPU,
 - ``pipeline``: end-to-end exposure fit writing PSFEx-compatible ``.psf`` files.
 """

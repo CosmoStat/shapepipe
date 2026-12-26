@@ -310,8 +310,8 @@ def test_a_request_waits_for_the_ones_before_it(monkeypatch):
 
 def test_a_colour_term_without_colours_is_the_model_without_one(tmp_path):
     """What lets one default serve real photometry, a single band and simulated
-    images: without star colours, stack5 and stack5_shared_optics fit the models
-    the workflow runs in their place, to rounding."""
+    images: without star colours, stack5 fits the model the workflow runs in its
+    place, to rounding."""
     from shapepipe.modules.jax_psf_package.pipeline import (
         run_standalone_rung2_exposure,
     )
@@ -337,9 +337,8 @@ def test_a_colour_term_without_colours_is_the_model_without_one(tmp_path):
                 star_field_slot=slot)
             for p in paths["train"] for slot in range(4)])
 
-    for prior in ("stack5", "stack5_shared_optics"):
-        plain = stamps(run_config.PIXEL_PSF_PRIORS[prior])
-        np.testing.assert_allclose(stamps(prior), plain, rtol=0, atol=1e-8 * plain.max())
+    plain = stamps(run_config.PIXEL_PSF_PRIORS["stack5"])
+    np.testing.assert_allclose(stamps("stack5"), plain, rtol=0, atol=1e-8 * plain.max())
 
 
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):

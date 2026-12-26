@@ -213,9 +213,6 @@ gaia_binary_cat:
 #   colours or galaxy photo-z the term is left out, which is rung2_nonaffine,
 #   and the log says so.
 # - rung2_nonaffine: the same pixel PSF without a colour term.
-# - stack5_shared_optics, and jax_nonaffine_shared_optics without a colour term:
-#   the same with a prior on the optics learned from UNIONS exposures, a stiffer
-#   first stage (degree 4 across the focal plane) and a Von Karman atmosphere.
 # @sc [decision:star_selection_psf.psf_regularisation]
 psfex_reg_prior: stack5
 # Colours of the PSF stars, for a PSF model with a colour term: Gaia DR3's BP-RP, from

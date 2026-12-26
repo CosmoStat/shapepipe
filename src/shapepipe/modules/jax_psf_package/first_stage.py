@@ -33,10 +33,7 @@ from scipy.sparse.csgraph import connected_components
 from scipy.spatial import cKDTree
 
 from shapepipe.modules.jax_psf_package.data import load_exposure
-from shapepipe.modules.jax_psf_package.pipeline import (
-    default_nonaffine_config,
-    default_shared_optics_config,
-)
+from shapepipe.modules.jax_psf_package.pipeline import default_nonaffine_config
 from shapepipe.modules.jax_psf_package.render import (
     STAR_BUCKETS,
     jax_adaptive_moments,
@@ -49,7 +46,6 @@ from shapepipe.modules.psfex_reg_package import star_field, star_fit
 
 CONFIGS = {
     "stack5": default_nonaffine_config,
-    "stack5_shared_optics": default_shared_optics_config,
 }
 N_FOLDS = 10
 ARCMIN = np.pi / 180 / 60

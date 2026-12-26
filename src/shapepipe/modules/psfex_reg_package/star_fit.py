@@ -28,11 +28,6 @@ import numpy as np
 from astropy.io import fits
 from scipy.linalg import solve_triangular
 
-from shapepipe.modules.jax_psf_package.optics_prior import (
-    DEFAULT_OPTICS_PRIOR_PATH,
-    build_optics_basis,
-    load_optics_prior,
-)
 from shapepipe.modules.psfex_reg_package import psfex_reg as reg
 
 ARCMIN = 0.187 / 60.0  # arcmin per MegaCam pixel
@@ -61,8 +56,6 @@ STAR_FIT_DTYPE = np.dtype([(name, dt) for name, _, dt in STAR_FIT_COLUMNS])
 EXPOSURE_STAR_FIT_DTYPE = np.dtype(
     [(name, dt) for name, _, dt in STAR_FIT_COLUMNS] + [("CCD_NB", np.int32)]
 )
-
-_DEFAULT_OPTICS_NAME = DEFAULT_OPTICS_PRIOR_PATH.name
 
 
 def make_star_fit_table(
@@ -102,10 +95,6 @@ def make_kernel_meta(
     p_size: Sequence[float],
     has_reserve: bool,
     n_stars: int,
-    shared_optics: bool = False,
-    k_dyn: int = 16,
-    poly_deg: int = 4,
-    optics_file: str = "",
     eps: float = 1.0,
     t_ref: float = np.nan,
 ) -> dict:
@@ -116,20 +105,10 @@ def make_kernel_meta(
         raise ValueError(
             f"Expected 7-element p_shape and p_size, got {p_sh.shape} and {p_sz.shape}"
         )
-    opt_name = ""
-    if shared_optics:
-        if not optics_file or Path(optics_file).name == _DEFAULT_OPTICS_NAME:
-            opt_name = _DEFAULT_OPTICS_NAME
-        else:
-            opt_name = str(optics_file)
     return {
         "kernel": str(kernel),
         "p_shape": p_sh,
         "p_size": p_sz,
-        "shared_optics": bool(shared_optics),
-        "k_dyn": int(k_dyn),
-        "poly_deg": int(poly_deg),
-        "optics_file": opt_name,
         "has_reserve": bool(has_reserve),
         "n_stars": int(n_stars),
         "eps": float(eps),
@@ -160,13 +139,6 @@ def write_star_fit(
         hdr[f"SF_PS{i}"] = (float(p_sh[i]), f"Shape param {i}")
     for i in range(7):
         hdr[f"SF_PT{i}"] = (float(p_sz[i]), f"Size param {i}")
-    shared = bool(kernel_meta.get("shared_optics", False))
-    hdr["SF_OPT"] = (shared, "Shared 40-CCD optics prior")
-    if shared:
-        hdr["SF_KDYN"] = (int(kernel_meta.get("k_dyn", 16)), "Shared optics dyn modes")
-        hdr["SF_PDEG"] = (int(kernel_meta.get("poly_deg", 4)), "Shared optics poly deg")
-        opt_file = str(kernel_meta.get("optics_file") or _DEFAULT_OPTICS_NAME)
-        hdr["SF_OFILE"] = (opt_file, "Shared optics prior file")
     hdr["SF_RSV"] = (bool(kernel_meta.get("has_reserve", True)), "Reserve held out")
     hdr["SF_NSTAR"] = (int(kernel_meta.get("n_stars", len(table))), "Exposure fitted stars")
     if "eps" in kernel_meta:
@@ -181,15 +153,10 @@ def read_star_fit_header(header: fits.Header) -> dict:
     """Parse kernel metadata from a ``STAR_FIT`` FITS header."""
     p_shape = np.array([float(header[f"SF_PS{i}"]) for i in range(7)], dtype=np.float64)
     p_size = np.array([float(header[f"SF_PT{i}"]) for i in range(7)], dtype=np.float64)
-    shared = bool(header.get("SF_OPT", False))
     return {
         "kernel": str(header["SF_KERN"]).strip(),
         "p_shape": p_shape,
         "p_size": p_size,
-        "shared_optics": shared,
-        "k_dyn": int(header.get("SF_KDYN", 16)),
-        "poly_deg": int(header.get("SF_PDEG", 4)),
-        "optics_file": str(header.get("SF_OFILE", _DEFAULT_OPTICS_NAME if shared else "")).strip(),
         "has_reserve": bool(header.get("SF_RSV", True)),
         "n_stars": int(header.get("SF_NSTAR", 0)),
         "eps": float(header.get("SF_EPS", 1.0)),
@@ -202,18 +169,10 @@ def kernel_meta_from_hdf5_attrs(attrs: Mapping) -> dict:
     kernel = attrs["sf_kernel"]
     if isinstance(kernel, bytes):
         kernel = kernel.decode("utf-8")
-    shared = bool(attrs.get("sf_shared_optics", False))
-    opt_file = attrs.get("sf_optics_file", _DEFAULT_OPTICS_NAME if shared else "")
-    if isinstance(opt_file, bytes):
-        opt_file = opt_file.decode("utf-8")
     return {
         "kernel": str(kernel),
         "p_shape": np.asarray(attrs["sf_p_shape"], dtype=np.float64),
         "p_size": np.asarray(attrs["sf_p_size"], dtype=np.float64),
-        "shared_optics": shared,
-        "k_dyn": int(attrs.get("sf_k_dyn", 16)),
-        "poly_deg": int(attrs.get("sf_poly_deg", 4)),
-        "optics_file": str(opt_file),
         "has_reserve": bool(attrs.get("sf_has_reserve", True)),
         "n_stars": int(attrs.get("sf_n_stars", 0)),
         "eps": float(attrs.get("sf_eps", 1.0)),
@@ -303,27 +262,7 @@ def _atm_kernel_np(s: np.ndarray, amp: float, kernel: str) -> np.ndarray:
     k = kernel.replace("aniso_", "")
     if k == "exp":
         return a2 * np.exp(-s)
-    if k == "vonkarman":
-        u = np.maximum(s, 0.0)
-        return a2 * np.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * np.exp(-0.5 * u)
     raise ValueError(f"Unknown kernel {kernel!r}")
-
-
-def _resolve_optics_prior_path(
-    optics_file: str,
-    override: Optional[str | Path],
-) -> Optional[Path]:
-    if override is not None:
-        return Path(override)
-    if not optics_file or Path(optics_file).name == _DEFAULT_OPTICS_NAME:
-        return DEFAULT_OPTICS_PRIOR_PATH
-    cand = Path(optics_file)
-    if cand.is_file():
-        return cand
-    raise FileNotFoundError(
-        f"Custom optics prior file {optics_file!r} from STAR_FIT header not found; "
-        "pass optics_prior_path= explicitly."
-    )
 
 
 def _invert_covariance(C: np.ndarray) -> np.ndarray:
@@ -346,15 +285,12 @@ def rebuild_exposure_precision(
     *,
     size_units: str = "relative",
     t_scale: Optional[np.ndarray | float] = None,
-    optics_prior_path: Optional[str | Path] = None,
 ) -> tuple[np.ndarray, np.ndarray]:
     """Rebuild ``(P, u)`` of an exposure's galaxies' fit from ``STAR_FIT`` alone.
 
     For each component ``c in (0: g1, 1: g2, 2: size)``,
     ``P[c] = (K_c + diag(N_c))^{-1}`` and ``u[c] = P[c] @ y_c``, using the
-    diagonal of each star's noise matrix. Works for ``stack5`` (``aniso_exp``),
-    ``stack5_shared_optics`` (``aniso_vonkarman`` with shared 40-CCD optics prior),
-    and all other Stage-2 GP kernels.
+    diagonal of each star's noise matrix.
 
     MegaCam top-row CCDs are rotated 180 deg relative to bottom-row CCDs
     (``det(J) > 0`` on all 40 CCDs), so ``(g1, g2)`` in the focal-plane frame
@@ -380,9 +316,6 @@ def rebuild_exposure_precision(
     t_scale : float or numpy.ndarray, optional
         Per-star or scalar PSF size [arcsec^2] used when ``size_units="T"``.
         Defaults to ``kernel_meta["t_ref"]``.
-    optics_prior_path
-        Optional override path to the shared 40-CCD optics prior ``.npz``
-        (defaults to the bundled ``megacam_optics_prior.npz``).
 
     Returns
     -------
@@ -413,47 +346,28 @@ def rebuild_exposure_precision(
     xy = np.column_stack([fx, fy]) * ARCMIN
     modes = reg.ortho_design(u_fp, v_fp)
 
-    shared_optics = bool(kernel_meta.get("shared_optics", False))
-    if shared_optics:
-        opt_path = _resolve_optics_prior_path(
-            str(kernel_meta.get("optics_file", "")), optics_prior_path
-        )
-        prior = load_optics_prior(opt_path)
-        _, poly3 = build_optics_basis(
-            prior,
-            ccd,
-            u_fp,
-            v_fp,
-            fx,
-            fy,
-            k_dyn=int(kernel_meta.get("k_dyn", 16)),
-            poly_deg=int(kernel_meta.get("poly_deg", 4)),
-        )
-    else:
-        poly = reg.focal_plane_poly(fx, fy) * reg.JOINT_FP_RMS
-        poly3 = (poly, poly, poly)
+    poly = reg.focal_plane_poly(fx, fy) * reg.JOINT_FP_RMS
 
     kernel = str(kernel_meta["kernel"])
     p_shape = np.asarray(kernel_meta["p_shape"], dtype=np.float64)
     p_size = np.asarray(kernel_meta["p_size"], dtype=np.float64)
     same = (ccd[:, None] == ccd[None, :]).astype(np.float64)
 
-    def _build_k(poly_c: np.ndarray, params: np.ndarray) -> np.ndarray:
+    def _build_k(params: np.ndarray) -> np.ndarray:
         c, l, q, amp = np.exp(params[:4])
         rms2 = np.array([c * c, l * l, l * l, q * q, q * q, q * q], dtype=np.float64)
-        K = poly_c @ poly_c.T + same * ((modes * rms2[None, :]) @ modes.T)
+        K = poly @ poly.T + same * ((modes * rms2[None, :]) @ modes.T)
         s = _aniso_distance_np(xy, xy, float(params[4]), float(params[5]), float(params[6]))
         return K + _atm_kernel_np(s, float(amp), kernel)
 
-    K0 = _build_k(poly3[0], p_shape)
-    K1 = _build_k(poly3[1], p_shape) if shared_optics else K0
-    K2 = _build_k(poly3[2], p_size)
+    K_shape = _build_k(p_shape)
+    K_size = _build_k(p_size)
 
     y_cols = (stars["Y_G1"], stars["Y_G2"], stars["Y_T"])
     n_cols = (stars["N_G1"], stars["N_G2"], stars["N_T"])
     P = np.empty((3, n, n), dtype=np.float64)
     u = np.empty((3, n), dtype=np.float64)
-    for comp, (K_c, y_c, n_c) in enumerate(zip((K0, K1, K2), y_cols, n_cols)):
+    for comp, (K_c, y_c, n_c) in enumerate(zip((K_shape, K_shape, K_size), y_cols, n_cols)):
         y_vec = np.asarray(y_c, dtype=np.float64)
         n_vec = np.maximum(np.asarray(n_c, dtype=np.float64), 1e-12)
         C = K_c + np.diag(n_vec)
@@ -494,7 +408,6 @@ def load_exposure_fit(
     cat_t_star: Optional[np.ndarray] = None,
     cat_rows: Optional[np.ndarray] = None,
     match_tol_px: float = 0.5,
-    optics_prior_path: Optional[str | Path] = None,
 ) -> dict:
     """Assemble ``{ra, dec, row, P, u}`` for one exposure, ready for
     ``shear_psf_leakage.left_out.ExposureFit``.
@@ -546,7 +459,6 @@ def load_exposure_fit(
         kernel_meta,
         size_units="T",
         t_scale=t_scale,
-        optics_prior_path=optics_prior_path,
     )
     return dict(ra=ra, dec=dec, row=row, P=P, u=u)
 

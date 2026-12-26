@@ -179,9 +179,6 @@ def _atm_kernel(s: jnp.ndarray, amp: jnp.ndarray, kernel: str) -> jnp.ndarray:
     k = kernel.replace("aniso_", "")
     if k == "exp":
         return a2 * jnp.exp(-s)
-    if k == "vonkarman":
-        u = jnp.maximum(s, 0.0)
-        return a2 * jnp.power(1.0 + (u / 2.2) ** 2, -1.0 / 3.0) * jnp.exp(-0.5 * u)
     raise ValueError(f"Unknown kernel {kernel!r}")
 
 
@@ -640,7 +637,6 @@ def solve_stage2_fisher_gp(
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
-    optics_ctx: Optional[dict] = None,
 ) -> dict:
     """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
@@ -685,41 +681,21 @@ def solve_stage2_fisher_gp(
         c_noise_t = float(pre_hyper["c_noise_t"])
         floor_t = float(pre_hyper["floor_t"])
     else:
-        if optics_ctx is not None:
-            sc_c, sc_l, sc_q = optics_ctx["ccd_rms_shape"]
-            sz_c, sz_l, sz_q = optics_ctx["ccd_rms_size"]
-            p_shape = np.array(
-                [np.log(sc_c), np.log(sc_l), np.log(sc_q), np.log(0.0033), np.log(6.0), 0.0, 0.0],
-                dtype=np.float64,
-            )
-            p_size = np.array(
-                [np.log(sz_c), np.log(sz_l), np.log(sz_q), np.log(0.015), np.log(6.0), 0.0, 0.0],
-                dtype=np.float64,
-            )
-        else:
-            p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
-            p_size = STAR_FIELD_SIZE_PARAMS.copy()
+        p_shape = STAR_FIELD_SHAPE_PARAMS.copy()
+        p_size = STAR_FIELD_SIZE_PARAMS.copy()
 
         y3_nobf = theta3_mle + base_theta_tr
-        if optics_ctx is not None:
-            y3_nobf = y3_nobf - optics_ctx["static_tr"]
         if use_brighter_fatter:
             y3_nobf = y3_nobf - x_bf_tr[:, None] * bf_slopes_3[None, :]
         if use_chrom:
             y3_nobf = y3_nobf - chrom_shift_tr
-        if optics_ctx is not None:
-            geom_eb_sh = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][:2])
-            geom_eb_sz = dict(geom_tr_raw, poly=optics_ctx["phi_tr"][2])
-        else:
-            geom_eb_sh = geom_tr_raw
-            geom_eb_sz = geom_tr_raw
         p_shape, c_noise_g, floor_g = fit_eb_gp(
-            geom_eb_sh, y3_nobf[:, :2], fv_g_tr, p_shape,
+            geom_tr_raw, y3_nobf[:, :2], fv_g_tr, p_shape,
             init_c_noise=1.0, init_floor=shape_floor, kernel=kernel,
             eb_max_stars=eb_max_stars,
         )
         p_size, c_noise_t, floor_t = fit_eb_gp(
-            geom_eb_sz, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
+            geom_tr_raw, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
             init_c_noise=1.0, init_floor=size_floor, kernel=kernel,
             eb_max_stars=eb_max_stars,
         )
@@ -729,21 +705,13 @@ def solve_stage2_fisher_gp(
     n_te_pad = next_bucket(max(n_te, 1), STAR_BUCKETS)
     geom_tr_pad = pad_geometry(geom_tr_raw, n_tr_pad)
     geom_te_pad = pad_geometry(geom_te_raw, n_te_pad)
-    if optics_ctx is not None:
-        m_opt = optics_ctx["phi_tr"].shape[2]
-        p_tr_buf = np.zeros((3, n_tr_pad, m_opt), dtype=np.float64)
-        p_tr_buf[:, :n_tr, :] = optics_ctx["phi_tr"]
-        p_te_buf = np.zeros((3, n_te_pad, m_opt), dtype=np.float64)
-        p_te_buf[:, :n_te, :] = optics_ctx["phi_te"]
-        geom_tr_pad["poly"] = jnp.asarray(p_tr_buf)
-        geom_te_pad["poly"] = jnp.asarray(p_te_buf)
 
     F_tr_pad = np.broadcast_to(np.eye(3, dtype=np.float64), (n_tr_pad, 3, 3)).copy()
     h_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
     off_tr_pad = np.zeros((n_tr_pad, 3), dtype=np.float64)
     chi2_w_pad = np.ones(n_tr_pad, dtype=np.float64)
     F_tr_pad[:n_tr] = F3_tr
-    off_tr_pad[:n_tr] = base_theta_tr - optics_ctx["static_tr"] if optics_ctx is not None else base_theta_tr
+    off_tr_pad[:n_tr] = base_theta_tr
     chi2_w_tr = np.minimum(1.0, 3.0 / np.maximum(chi2_tr, 1.0))
     chi2_w_pad[:n_tr] = chi2_w_tr
     rob_w_pad = chi2_w_pad.copy()
@@ -822,8 +790,6 @@ def solve_stage2_fisher_gp(
                     bf_slopes_3[m_i] = huber_slope(x_bf_tr, res_for_bf[:, m_i], w_m)
 
     pred_mean_out = np.asarray(pred_mean_pad)[:n_te]
-    if optics_ctx is not None:
-        pred_mean_out = pred_mean_out + optics_ctx["static_te"]
 
     R_blk_tr = np.asarray(R_blk_pad)[:n_tr]
     loo_cov_tr = np.asarray(loo_cov_pad)[:n_tr]

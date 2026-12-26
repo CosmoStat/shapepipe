@@ -35,8 +35,6 @@ IMAGE_SIMS_CCD_SIZE = "0,2047,0,4611"
 PIXEL_PSF_PRIORS = {
     "rung2_nonaffine": "rung2_nonaffine",
     "stack5": "rung2_nonaffine",
-    "jax_nonaffine_shared_optics": "jax_nonaffine_shared_optics",
-    "stack5_shared_optics": "jax_nonaffine_shared_optics",
 }
 COLOUR_PSF_PRIORS = tuple(
     p for p, plain in PIXEL_PSF_PRIORS.items() if p != plain)

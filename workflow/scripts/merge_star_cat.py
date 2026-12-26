@@ -222,7 +222,6 @@ def read_exposure(exp: str, tar_path: Path) -> np.ndarray:
 
 def _star_fit_attrs_from_header(hdr) -> dict:
     """Extract ``sf_*`` HDF5 attributes from a ``STAR_FIT`` FITS header."""
-    shared = bool(hdr.get("SF_OPT", False))
     attrs = {
         "sf_kernel": str(hdr["SF_KERN"]).strip(),
         "sf_p_shape": np.array(
@@ -231,19 +230,12 @@ def _star_fit_attrs_from_header(hdr) -> dict:
         "sf_p_size": np.array(
             [float(hdr[f"SF_PT{i}"]) for i in range(7)], dtype=np.float64
         ),
-        "sf_shared_optics": shared,
         "sf_has_reserve": bool(hdr.get("SF_RSV", True)),
         "sf_n_stars": int(hdr.get("SF_NSTAR", 0)),
         "sf_eps": float(hdr.get("SF_EPS", 1.0)),
     }
     if "SF_TREF" in hdr:
         attrs["sf_t_ref"] = float(hdr["SF_TREF"])
-    if shared:
-        attrs["sf_k_dyn"] = int(hdr.get("SF_KDYN", 16))
-        attrs["sf_poly_deg"] = int(hdr.get("SF_PDEG", 4))
-        attrs["sf_optics_file"] = str(
-            hdr.get("SF_OFILE", "megacam_optics_prior.npz")
-        ).strip()
     return attrs
 
 

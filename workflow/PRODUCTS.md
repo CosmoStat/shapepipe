@@ -96,8 +96,7 @@ in the focal-plane frame, and the leave-one-out model shifts (`DG1_LOO`,
 `DG2_LOO`, `DT_LOO`, model without star minus model with star in the
 focal-plane frame). Its header stores the CCD id (`SF_CCD`), kernel name
 (`SF_KERN`), shape and size kernel hyperparameters (`SF_PS0`..`SF_PS6`,
-`SF_PT0`..`SF_PT6`), shared-optics flags and settings (`SF_OPT`, `SF_KDYN`,
-`SF_PDEG`, `SF_OFILE`), whether a reserve was held out (`SF_RSV`), the total
+`SF_PT0`..`SF_PT6`), whether a reserve was held out (`SF_RSV`), the total
 fitted star count (`SF_NSTAR`), the star-noise scale (`SF_EPS`), and the
 reference PSF size in arcsec² (`SF_TREF`).
 
@@ -121,9 +120,8 @@ The same HDF5 file holds every exposure's fitted stars at `psfex_stars/<exp>`:
 models), `SNR_WIN`, `MAG_AUTO`,
 `Y_G1`, `Y_G2`, `Y_T`, `N_G1`, `N_G2`, `N_T`, `DG1_LOO`, `DG2_LOO`, `DT_LOO`,
 and `CCD_NB`, with the exposure's kernel parameters stored as `sf_*` dataset
-attributes (`sf_kernel`, `sf_p_shape`, `sf_p_size`, `sf_shared_optics`,
-`sf_has_reserve`, `sf_n_stars`, `sf_eps`, `sf_t_ref`, plus `sf_k_dyn`,
-`sf_poly_deg`, `sf_optics_file` for shared optics).
+attributes (`sf_kernel`, `sf_p_shape`, `sf_p_size`, `sf_has_reserve`,
+`sf_n_stars`, `sf_eps`, `sf_t_ref`).
 
 ## Maps of the exposures
 
