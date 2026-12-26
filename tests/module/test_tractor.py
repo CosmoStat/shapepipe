@@ -562,7 +562,7 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
 ):
     """TractorPhotometry.process() stamps LONE_LIGHT into prepared/hsc_z.pkl
     and prepared/hsc_g.pkl and masks prepared/{z,g}_ivar.npy for band-only
-    ghost strips, and warns if an aligned prepared hsc_*.pkl is present when
+    ghost strips, leaves both coadds without their sky, and warns if an aligned prepared hsc_*.pkl is present when
     its band is omitted from photometry.bands."""
     pytest.importorskip("pyarrow")
     from shapepipe.utilities.hsc import AstrometricOffset, HscCoadd
@@ -585,7 +585,7 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
     hdr = wcs.to_header()
 
     r_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
-    z_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    z_img = rng.normal(-3.0, 1.0, size=(size, size)).astype(np.float32)
     # Bright z-only ghost strip: 30x400 px = 120 cells >= LONE_AREA.
     z_img[250:280, 100:500] += 8.0
 
@@ -609,7 +609,7 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
     off = AstrometricOffset(0.0, 0.0, 0.001, 0.001, 0.01, 0.01, 20)
     HscCoadd(z_path).save_prepared(prep_dir / "hsc_z.pkl", off)
 
-    g_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    g_img = rng.normal(2.0, 1.0, size=(size, size)).astype(np.float32)
     # Bright g-only trail strip: 30x400 px = 120 cells >= LONE_AREA.
     g_img[120:150, 100:500] += 8.0
     g_path = tile_dir / "calexp-CFIS_123_456.fits"
@@ -653,6 +653,12 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
         band_ivar = np.load(prep_dir / f"{band}_ivar.npy")
         assert (band_ivar[row_slice, 130:470] == 0.0).mean() > 0.95
         assert (band_ivar[400:500, 100:500] > 0.0).all()
+
+        # The shape fit's stamps and the photometry share one image.
+        seen = band_ivar > 0.0
+        photometry = np.load(prep_dir / f"{band}_image.npy")
+        np.testing.assert_array_equal(reloaded.image[seen], photometry[seen])
+        assert abs(np.median(reloaded.image[seen])) < 0.05
 
     caplog.clear()
     with caplog.at_level(logging.WARNING):

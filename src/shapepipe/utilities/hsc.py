@@ -1292,6 +1292,13 @@ class HscCoadd:
         obj.wcs = WCS(obj.wcs_header)
         return obj
 
+    def write_prepared_image(self, image, good):
+        """Write the pixels ``good`` of ``image`` into this prepared coadd's
+        ``<stem>_image.npy``, from which :meth:`extract_stamps` cuts."""
+        plane = np.load(f"{self._plane_stem}_image.npy", mmap_mode="r+")
+        plane[good] = image[good]
+        plane.flush()
+
     @classmethod
     def add_prepared_mask_plane(cls, path, plane, patch, cell=10):
         """Set bit ``plane`` in a prepared coadd's ``<stem>_mask.npy`` and pickle."""

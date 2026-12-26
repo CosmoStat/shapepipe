@@ -556,7 +556,8 @@ class HscBand:
 
     Opens the :class:`shapepipe.utilities.hsc.HscCoadd` prepared by the tile
     step, with its image, mask and variance planes mapped read-only from disk
-    and its galaxy-calibrated astrometric offset already measured.
+    and its galaxy-calibrated astrometric offset already measured. The image
+    is the one Tractor fits, without the sky and the light around stars.
 
     @sc [decision:shape_measurement.hsc_z_band]
     """

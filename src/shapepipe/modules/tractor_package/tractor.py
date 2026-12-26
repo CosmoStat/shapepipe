@@ -1027,6 +1027,9 @@ class TractorPhotometry:
                 ic = tile.subtract_star_radial_sky(
                     ic, good_b, clear_gal, sx, sy, sg, inplace=True
                 )
+            if bn in coadds:
+                # The shape fit cuts its stamps from the same clean image.
+                coadds[bn].write_prepared_image(ic, good_b)
             del good_b
             img_stack[slot] = ic
             ivar_stack[slot] = ivc
