@@ -50,9 +50,9 @@ PSF_WRONG_REACH = 1.5
 HSC_PHOTOCALIB_APERTURE_RADIUS = 12.0
 
 # A visit's PSFEx model holds where its total light is within this share of that
-# at the middle of the chip's stars. Against 28,672 stars on 130 coadds the size
-# of the coadd's PSF scatters by 1.7% where every visit holds, and is off by more
-# than 10% for two stars in three where one has run off by half.
+# at the middle of the chip's stars. Against the sizes of 25,048 stars on 130
+# coadds, that of the coadd's PSF scatters by 1.7% where every visit holds, and is
+# off by more than 10% for two stars in three where one has run off by half.
 PSF_RUNOFF = 0.1
 
 # Hardware-dead HSC amplifiers verified per entry on the coadd's REJECTED mask:

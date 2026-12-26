@@ -42,9 +42,6 @@ FIELD = PAIR + [
     (4.0, CELL / 2 + 0.004, 20000.0, 0.3, 0.0, 0.0),
     (3.0, CELL - 2.0, 2500.0, 0.3, 0.0, 0.2),
 ]
-# a galaxy whose light reaches beyond the 51-pixel stamp
-LARGE = (-7.0, -5.0, 10000.0, 1.6, 0.1, -0.15)
-FIELD.append(LARGE)
 
 
 def _wcs(e):
@@ -120,8 +117,8 @@ class ZBand:
     def __init__(self, *args):
         pass
 
-    def stamps(self, ra, dec, noise, b_ln=None, size=sp.STAMP_SIZE):
-        wcs = _wcs(1)
+    def stamps(self, ra, dec, noise, b_ln=None):
+        wcs, size = _wcs(1), sp.STAMP_SIZE
         for a, d, (x, y) in zip(ra, dec, GRID.plane(ra, dec)):
             if y > CELL / 2 + 5:
                 yield None
@@ -677,11 +674,11 @@ def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path
     np.testing.assert_allclose(sed2["v_dcr_45"][far_mask], MEAN_GALAXY_VDCR + MW_DUST_DVDCR_PER_EBV * ebv)
 
 
-def _isolated(galaxy, size):
+def _isolated(galaxy):
     """A noise-free one-epoch stamp of ``galaxy`` at its centre, and its five rows."""
-    wcs = galsim.JacobianWCS(-SCALE, 0.0, 0.0, SCALE)
-    psf = np.pad(PSF.drawImage(nx=51, ny=51, wcs=wcs).array, (size - 51) // 2)
-    image = galsim.Convolve(galaxy, PSF).drawImage(nx=size, ny=size, wcs=wcs).array
+    wcs, n = galsim.JacobianWCS(-SCALE, 0.0, 0.0, SCALE), sp.STAMP_SIZE
+    psf = PSF.drawImage(nx=n, ny=n, wcs=wcs).array
+    image = galsim.Convolve(galaxy, PSF).drawImage(nx=n, ny=n, wcs=wcs).array
     stamp = sp.Postage_stamp()
     stamp.gals, stamp.psfs, stamp.jacobs = [image], [psf], [wcs]
     stamp.psf_sigmas = [nm.psf_sigma(psf, np.array([[-SCALE, 0.0], [0.0, SCALE]]))[0]]
@@ -701,73 +698,23 @@ def _isolated(galaxy, size):
     return stamp, rows
 
 
-@pytest.mark.parametrize("hlr, size, m_range", [
-    (0.5, sp.STAMP_SIZE, (0.0, 1e-3)),
-    (1.9, sp.STAMP_SIZE, (-0.05, -0.015)),
-    (1.9, sp.LARGE_STAMP_SIZE, (0.0, 1e-3)),
-])
-def test_a_large_galaxy_reads_its_shear_on_the_larger_stamp(hlr, size, m_range):
-    """A galaxy sheared by +-0.02 at two orientations, without noise. Its light
-    reaches beyond 51 pixels: metacalibrated on them its shear reads 3% low,
-    on LARGE_STAMP_SIZE as a small galaxy's does (the common +3e-4 is the
-    shear's second order), though both are fitted on the central 51."""
+@pytest.mark.decision("postage_stamp_size")
+@pytest.mark.parametrize("hlr, m_range", [(0.5, (0.0, 1e-3)), (1.9, (-0.05, -0.015))])
+def test_an_isolated_galaxy_reads_its_shear_unless_the_stamp_cuts_it(hlr, m_range):
+    """A galaxy sheared by +-0.02 at two orientations, without noise. A small
+    one reads its shear to the shear's second order, +3e-4; one whose light
+    runs over the edge of the stamp reads it 3% low."""
     g = {}
     for gamma in (0.02, -0.02):
         for beta in (0.0, 90.0):
             gal = galsim.Exponential(half_light_radius=hlr, flux=1e5)
             gal = gal.shear(g=0.3, beta=beta * galsim.degrees).shear(g1=gamma, g2=0.0)
-            stamp, rows = _isolated(gal, size)
-            res = sp.do_per_image_metacal(stamp, *sp.object_prior(stamp), rows)
-            slot = res.rows[0]
-            assert (gal_T := slot["noshear"]["T"]) and all(slot[t]["flags"] == 0 for t in slot)
+            stamp, rows = _isolated(gal)
+            slot = sp.do_per_image_metacal(stamp, *sp.object_prior(stamp), rows).rows[0]
+            assert all(slot[t]["flags"] == 0 for t in slot)
             g[gamma, beta] = (
                 slot["noshear"]["g"][0], (slot["1p"]["g"][0] - slot["1m"]["g"][0]) / 0.02,
             )
     shear = np.mean([g[0.02, b][0] - g[-0.02, b][0] for b in (0.0, 90.0)]) / 0.04
     m = shear / np.mean([r for _, r in g.values()]) - 1
-    assert m_range[0] < m < m_range[1], (m, gal_T)
-    assert (gal_T > sp.LARGE_T) == (hlr > 1)
-
-
-def test_each_image_takes_the_larger_stamp_for_its_own_rows():
-    """A row takes its fit on LARGE_STAMP_SIZE where its own image found it
-    larger than LARGE_T on STAMP_SIZE, whatever the other images found; a slot
-    then takes that stamp's PSFs."""
-    rng = np.random.default_rng(3)
-    for _ in range(50):
-        T = rng.uniform(0.5, 2.5, 5) * sp.LARGE_T / 1.5
-        flags = rng.integers(0, 2, 5) * rng.integers(0, 2, 5)
-        detected = rng.integers(0, 4, 5) > 0
-        first = sp.PerImageResult(rows=[{
-            t: dict(detected=1, flags=int(f), T=x, g=(0.0, 0.0), which="first") if d
-            else {"detected": 0}
-            for t, x, f, d in zip(nm.METACAL_TYPES, T, flags, detected)
-        }], reconv=None, orig=None)
-        large = sp.PerImageResult(rows=[{
-            t: dict(detected=1, flags=0, T=x, which="large") for t, x in zip(nm.METACAL_TYPES, T)
-        }], reconv=None, orig=None)
-        (slot, any_large), = sp.with_large_rows(first, large)
-        took = [slot[t].get("which") == "large" for t in nm.METACAL_TYPES]
-        assert took == list(detected & (flags == 0) & (T > sp.LARGE_T))
-        assert any_large == any(took)
-
-
-def test_only_the_rows_of_large_galaxies_move(field, monkeypatch):
-    """The large galaxy's rows are fitted again on LARGE_STAMP_SIZE and change;
-    every other row keeps every column to the last bit, in the same order."""
-    tile = [(0.0, 3.0), (9.0, -8.0)]
-    a = run(field, tile)
-    limit = sp.LARGE_T
-    monkeypatch.setattr(sp, "LARGE_T", np.inf)
-    b = run(field, tile)
-    for t in nm.METACAL_TYPES:
-        large = np.hypot(*(GRID.plane(b[t]["ra"], b[t]["dec"]) - LARGE[:2]).T) < 0.3
-        assert large.sum() == 1 and b[t]["T"][large][0] > limit, t
-        for key in a[t].dtype.names:
-            if key not in ("g1", "g2", "T", "flux", "s2n", "mag", "ra", "dec") and not (
-                key.endswith("_err") or key.startswith("flux_ap")
-                    or "psf" in key or "dist" in key or key == "nfev_fit"
-            ):
-                assert np.array_equal(a[t][key], b[t][key], equal_nan=True), (t, key)
-            assert np.array_equal(a[t][key][~large], b[t][key][~large], equal_nan=True), (t, key)
-        assert a[t]["g1"][large] != b[t]["g1"][large], t
+    assert m_range[0] < m < m_range[1], m
