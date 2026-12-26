@@ -710,9 +710,13 @@ def _same_rows(a, b, with_z=False):
             _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 20 * EPS32)
         fit_bound = 5e-4
         rel_bound = 1e-4
+        # A sum in the aperture moves with the fitted centre as well as with the
+        # fit: twice the fit's bound, which the Subaru z stamps reach.
+        sum_bound = 2 * fit_bound
         for key in ("g1", "g2", "T", "flux", "flux_ap"):
             err = one[f"{key}_err"]
-            _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, fit_bound)
+            bound = sum_bound if key == "flux_ap" else fit_bound
+            _within(f"{t} {key}, in its error", (other[key] - one[key]) / err, bound)
             _within(f"{t} {key}_err, relative", other[f"{key}_err"] / err - 1, rel_bound)
         for key in ("s2n", "det_nu"):
             _within(f"{t} {key}, relative", other[key] / one[key] - 1, rel_bound)
@@ -740,7 +744,7 @@ def _same_rows(a, b, with_z=False):
                 f"{t} flux_ap_z, in its error",
                 (other["flux_ap_z"][joint] - one["flux_ap_z"][joint])
                 / one["flux_ap_err_z"][joint],
-                fit_bound,
+                sum_bound,
             )
             assert np.isnan(other["flux_z"][~joint]).all(), t
             assert np.isnan(other["flux_err_z"][~joint]).all(), t
