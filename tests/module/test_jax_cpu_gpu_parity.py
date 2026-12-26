@@ -638,43 +638,7 @@ def _rows_detected_on_each_image(engine, field, with_z=False):
                       per_image_cases.drawn_psf)
         z_path = None
         if with_z:
-            wcs = per_image_cases._wcs(1)
-            z_psf = galsim.Moffat(beta=3.0, fwhm=0.55).shear(g1=-0.05, g2=0.0)
-
-            class ZBand:
-                offset = type("", (), dict(dra_arcsec=0.0, ddec_arcsec=0.0, n_matched=0))
-
-                def __init__(self, *args):
-                    pass
-
-                def stamps(self, ra, dec, noise, b_ln=None):
-                    for a, d, (x, y) in zip(ra, dec, per_image_cases.GRID.plane(ra, dec)):
-                        if y > per_image_cases.CELL / 2 + 5:
-                            yield None
-                            continue
-                        pix = wcs.all_world2pix([[a, d]], 0)[0]
-                        offset = (pix - np.round(pix))[::-1]
-                        local = per_image_cases.sp.get_galsim_jacobian(wcs, a, d)
-                        draw = dict(wcs=local, offset=tuple(offset[::-1]))
-                        image = galsim.ImageD(51, 51)
-                        for gx, gy, flux, hlr, g1, g2 in per_image_cases.FIELD:
-                            if np.hypot(gx - x, gy - y) < 12:
-                                gal = galsim.Exponential(half_light_radius=hlr, flux=2 * flux)
-                                gal = gal.shear(g1=g1, g2=g2).shift(gx - x, gy - y)
-                                galsim.Convolve(gal, z_psf).drawImage(
-                                    image, add_to_image=True, **draw
-                                )
-                        units = noise(*np.round(pix).astype(int)[::-1])
-                        yield dict(
-                            gal=image.array, weight=np.ones((51, 51)),
-                            flag=np.zeros((51, 51), dtype=np.int32),
-                            psf=z_psf.drawImage(nx=51, ny=51, **draw).array,
-                            wcs=local, offset=offset, psf_offset=offset,
-                            unit_noise=units,
-                            psf_wrong=np.zeros((51, 51), dtype=bool),
-                        )
-
-            patch.setattr(per_image_cases.sp, "HscBand", ZBand)
+            patch.setattr(per_image_cases.sp, "HscBand", per_image_cases.ZBand)
             z_path = str(field / "wcs.sqlite")
         run = functools.partial(
             per_image_cases.run, field, [(0.0, 3.0), (9.0, -8.0)], z=z_path

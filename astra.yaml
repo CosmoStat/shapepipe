@@ -236,20 +236,29 @@ decisions:
   postage_stamp_size:
     label: Postage-stamp size shared by vignets, ngmix stamps and PSF models
     rationale: >-
-      Every stamp width is 51 px (about 9.5 arcsec): the VIGNET that detection cuts
-      on exposures, to which the PSF is fitted, and the exposure stamps ngmix
-      fits. The stamp truncates the
-      wings of large galaxies. No rationale for 51 px is recorded. Values:
-      config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; ngmix.py::STAMP_SIZE
-      = 51.
+      Every stamp is 51 px wide (about 9.5 arcsec): the VIGNET that detection cuts on
+      exposures, to which the PSF is fitted, and the exposure stamps on which ngmix fits each
+      row. Metacalibrating a stamp that cuts a galaxy's light misreads its shear: on 51 px an
+      exponential disk reads low from a fitted T of 1.8 arcsec^2 on (-6e-3 at 3 arcsec^2,
+      -6e-2 at 5.5), and de Vaucouleurs wings read high by up to 1e-3 from T = 0.9 arcsec^2 in
+      0.9 arcsec seeing. So a row whose own image finds T above 1 arcsec^2 on 51 px is
+      metacalibrated again on 95 px and fitted on their central 51; that holds the bias of
+      isolated galaxies within 5e-4 up to T = 9 arcsec^2. Values:
+      config_exp_jax_psf.ini#DETECTION_RUNNER.STAMP_SIZE = 51; ngmix.py::STAMP_SIZE = 51;
+      ngmix.py::LARGE_T = 1.0; ngmix.py::LARGE_STAMP_SIZE = 95.
     options:
       px_51:
         label: 51x51 px everywhere
-      larger_adaptive:
-        label: Larger or size-adaptive stamps
-        description: >-
-          Per-object sizes are not implemented. A larger fixed size is a config change, provided
-          the PSF's stamp and ngmix's change together.
+        excluded: >-
+          Galaxies above T = 2 arcsec^2 read their shear 5 to 20% low; the v2 catalogue had to
+          stop at nine PSF areas, which in 0.9 arcsec seeing still leaks -3.6e-3.
+      larger_for_large:
+        label: Fit on 51 px, metacalibrate on 95 px where the fit on 51 px finds T > 1 arcsec^2
+      larger_everywhere:
+        label: Metacalibrate every stamp on 95 px
+        excluded: >-
+          Twice the cost of every stamp for galaxies whose shear 51 px already holds; a small
+          galaxy's shape would change in its last bits for nothing.
   photometric_zeropoint:
     label: Magnitude zero-point convention
     rationale: >-
@@ -315,7 +324,7 @@ universes:
       per-branch metacal shape errors (#1003), a column change outside the record.
     decisions:
       per_unit_completeness: exact_counts
-      postage_stamp_size: px_51
+      postage_stamp_size: larger_for_large
       photometric_zeropoint: fixed_30_tiles_header_exposures
       masking.pixel_mask_source: instrument_flags_only
       masking.psf_star_mask_veto: instrument_flags_only

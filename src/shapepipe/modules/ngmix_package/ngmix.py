@@ -151,15 +151,18 @@ PATCH_MARGIN = 78
 PATCH_BATCH = 24
 
 # @sc [decision:postage_stamp_size] larger-stamp-for-large-galaxies
-# A galaxy's light reaches the edge of a STAMP_SIZE stamp from about T = 2
-# arcsec^2 on, and metacalibration of the cut stamp then reads its shear low:
-# a real shear carries light across the edge, the metacalibration shear
-# stretches the edge itself. A row whose fit on STAMP_SIZE finds its galaxy
-# larger than LARGE_T [arcsec^2] on its own image is metacalibrated again on
-# LARGE_STAMP_SIZE pixels and fitted on their central STAMP_SIZE, so that
-# both shears move light across the edge of the fit alike. Each image decides
-# for its own rows, so the response covers the choice.
-LARGE_T = 1.5
+# Metacalibration of a cut stamp reads the shear of a galaxy whose light
+# reaches its edge wrong: a real shear carries light across the edge, the
+# metacalibration shear stretches the edge itself. On STAMP_SIZE an exponential
+# disk reads low from a fitted T of 1.8 arcsec^2 on (-6e-3 at 3, -6e-2 at 5.5),
+# and the wings of a de Vaucouleurs bulge read high by up to 1e-3 from T = 0.9
+# in 0.9 arcsec seeing. A row whose fit on STAMP_SIZE finds its galaxy larger
+# than LARGE_T [arcsec^2] on its own image is metacalibrated again on
+# LARGE_STAMP_SIZE pixels and fitted on their central STAMP_SIZE, so that both
+# shears carry light across the edge of the fit alike; this holds to 5e-4 up to
+# T = 9. Each image decides for its own rows, so the response covers the
+# choice. LARGE_STAMP_SIZE is the largest stamp metacalibrated on FFTs of 384.
+LARGE_T = 1.0
 LARGE_STAMP_SIZE = 95
 
 
