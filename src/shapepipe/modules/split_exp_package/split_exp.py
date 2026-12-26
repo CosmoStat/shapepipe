@@ -18,6 +18,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from shapepipe.modules.split_exp_package.readout_pickup import subtract_pickup
+from shapepipe.modules.split_exp_package.serial_cti import correct_serial_cti
 from shapepipe.pipeline import file_io
 
 
@@ -36,6 +37,8 @@ class SplitExposures(object):
         Output file suffix
     n_hdu : int
         Number of HDUs (CCDs) of input files
+    correct_serial_cti : bool, optional
+        Undo MegaCam serial CTI in place after readout pickup subtraction
 
     """
 
@@ -46,6 +49,7 @@ class SplitExposures(object):
         file_number_string,
         output_suffix,
         n_hdu,
+        correct_serial_cti=False,
     ):
 
         self._input_file_list = input_file_list
@@ -53,6 +57,7 @@ class SplitExposures(object):
         self._file_number_string = file_number_string
         self._output_suffix = output_suffix
         self._n_hdu = n_hdu
+        self._correct_serial_cti = bool(correct_serial_cti)
 
     def process(self):
         """Process.
@@ -91,6 +96,11 @@ class SplitExposures(object):
         The images written here are the delivered ones less the readout
         electronics' pickup, for everything that reads exposures. Weights,
         flags and the survey's coadds are as delivered.
+
+        @sc [decision:preparation.serial_cti,label:convention] serial-cti-corrected-before-split
+        When enabled, pixel-level inverse serial CTI correction runs in place
+        after readout pickup subtraction on full untrimmed MegaCam exposures.
+        Simulated exposures, weights, flags and coadds are untouched.
 
         Parameters
         ----------
@@ -179,6 +189,11 @@ class SplitExposures(object):
                 f"{exp_path}: readout pickup peaks at"
                 + f" {peaks[0]:.1f} and {peaks[1]:.1f} sigma"
             )
+            if self._correct_serial_cti:
+                n_corr = correct_serial_cti(chips)
+                print(
+                    f"{exp_path}: serial CTI corrected on {n_corr} amplifiers"
+                )
             for idx in range(1, self._n_hdu + 1):
                 d = chips[idx - 1]
                 chips[idx - 1] = None

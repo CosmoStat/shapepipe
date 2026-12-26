@@ -341,6 +341,7 @@ universes:
       preparation.astrometric_solution_source: delivered_headers
       preparation.ccd_split_extent: all_40_hdus
       preparation.readout_pickup: subtracted
+      preparation.serial_cti: uncorrected
       preparation.epoch_provenance_from_tile_history: history_parse
       preparation.object_position_columns: xwin_windowed
       preparation.stamp_positioning_and_padding: round_and_zero_pad
@@ -390,6 +391,7 @@ universes:
       masking.pixel_mask_source: weightmask
       masking.psf_star_mask_veto: manual_mask_veto
       preparation.categorical_registration: native_grid_nearest
+      preparation.serial_cti: inverted_per_amp
       shape_measurement.fit_initialisation: psf_stamp_flux_t025_ntry5_2
       shape_measurement.footprint_defect_veto: d0
       shape_measurement.galaxy_pixel_weights: exposure_weight
@@ -424,6 +426,7 @@ universes:
       JAX GPU / Numba CPU parity engines (max_iter = 100), and single-epoch refits.
     derived_from: committed
     decisions:
+      preparation.serial_cti: uncorrected
       star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
       star_selection_psf.psf_star_background: background_map_only
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2

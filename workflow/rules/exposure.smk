@@ -37,7 +37,9 @@ rule exp_split:
     log:
         f"{EXP_DIR}/logs/exp_split.json"
     params:
-        pre = lambda wc: unit_pre("exp_split", wc.exp)
+        pre = lambda wc: unit_pre(
+            "exp_split", wc.exp, env={"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
+        )
     priority: 1
     # One exposure is one input set, split by one process: 16 CPU-s, 1.4 GB.
     threads: 1

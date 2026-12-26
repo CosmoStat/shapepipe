@@ -26,6 +26,7 @@ outputs:
     - stamp_positioning_and_padding
     - categorical_registration
     - readout_pickup
+    - serial_cti
     recipe:
       command: shapepipe_run -c ../../workflow/config/cfis/config_tile_PiViVi_fitted.ini --out
         {output}
@@ -81,6 +82,27 @@ decisions:
         label: Images split as delivered
         excluded: >-
           Streaks pass as galaxies where few exposures overlap.
+  serial_cti:
+    label: MegaCam serial CTI inverted per amplifier before an exposure is split
+    rationale: >-
+      Serial charge transfer inefficiency in MegaCam's 80 CCD42-90 amplifiers trails
+      charge away from each amplifier along rows, inducing a positive e1 ramp with
+      distance from the amplifier and a sharp step across the x = 1056 amplifier
+      midline in stars, cosmic rays, and faint galaxies. split_exp applies a two-iteration
+      fixed-point pixel-level inverse transfer correction per amplifier after readout
+      pickup subtraction on untrimmed (4644, 2112) MegaCam exposures, using per-amplifier
+      trap densities calibrated on even-numbered exposures and deterministic unbiased
+      stochastic int16 rounding so sub-ADU galaxy shifts are preserved without growing
+      RAM or disk footprint. Simulated exposures are left untouched by both config and
+      shape guard. Values: serial_cti.py::BETA = 0.4; serial_cti.py::TAU = 1.2; serial_cti.py::P_CAPTURE = 0.25;
+      serial_cti.py::N_ITER = 2.
+    options:
+      inverted_per_amp:
+        label: Two-iteration per-amplifier inverse serial CTI applied before split
+      uncorrected:
+        label: Images split without serial CTI correction
+        excluded: >-
+          Leaves a few 1e-4 to 1.5e-3 e1 step across x = 1056 and a faint-galaxy ramp.
   epoch_provenance_from_tile_history:
     label: Epoch sets parsed from tile FITS HISTORY cards
     rationale: >-

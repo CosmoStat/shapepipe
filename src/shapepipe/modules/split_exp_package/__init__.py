@@ -21,7 +21,8 @@ that each resulting file only contains data from one CCD.
 
 Before the split, the interference that MegaCam's readout electronics add to
 most exposures since January 2021 is subtracted from the image, where it is
-significant (see ``readout_pickup``).
+significant (see ``readout_pickup``), and when enabled MegaCam serial
+charge transfer inefficiency is inverted per amplifier (see ``serial_cti``).
 
 Module-specific config file entries
 ===================================
