@@ -161,8 +161,10 @@ PATCH_BATCH = 24
 # LARGE_STAMP_SIZE pixels and fitted on their central STAMP_SIZE, so that both
 # shears carry light across the edge of the fit alike; this holds to 5e-4 up to
 # T = 9. Each image decides for its own rows, so the response covers the
-# choice. LARGE_STAMP_SIZE is the largest stamp metacalibrated on FFTs of 384.
+# choice.
 LARGE_T = 1.0
+# @sc [decision:postage_stamp_size]
+# The largest stamp metacalibrated on FFTs of 384.
 LARGE_STAMP_SIZE = 95
 
 
@@ -1121,7 +1123,7 @@ class Ngmix:
         LARGE_STAMP_SIZE, with the same rows and epochs, each holding its
         STAMP_SIZE stamp and result in ``first``.
 
-        @sc [decision:postage_stamp_size] larger-stamp-for-large-galaxies
+        @sc [decision:postage_stamp_size]
         """
         if not fitted:
             return []

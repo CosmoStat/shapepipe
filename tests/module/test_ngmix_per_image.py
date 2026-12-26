@@ -757,11 +757,12 @@ def test_only_the_rows_of_large_galaxies_move(field, monkeypatch):
     every other row keeps every column to the last bit, in the same order."""
     tile = [(0.0, 3.0), (9.0, -8.0)]
     a = run(field, tile)
+    limit = sp.LARGE_T
     monkeypatch.setattr(sp, "LARGE_T", np.inf)
     b = run(field, tile)
     for t in nm.METACAL_TYPES:
         large = np.hypot(*(GRID.plane(b[t]["ra"], b[t]["dec"]) - LARGE[:2]).T) < 0.3
-        assert large.sum() == 1 and b[t]["T"][large][0] > sp.LARGE_T, t
+        assert large.sum() == 1 and b[t]["T"][large][0] > limit, t
         for key in a[t].dtype.names:
             if key not in ("g1", "g2", "T", "flux", "s2n", "mag", "ra", "dec") and not (
                 key.endswith("_err") or "psf" in key or "dist" in key or key == "nfev_fit"
