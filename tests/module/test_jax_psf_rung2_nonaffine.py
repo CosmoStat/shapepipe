@@ -673,3 +673,48 @@ def test_leftover_sky_falls_back_when_few_stars_have_unmasked_outskirts():
     # unmasked star has its 2 ADU sky removed.
     np.testing.assert_array_equal(out.vignets[:19, 25, 25], exp.vignets[:19, 25, 25])
     assert abs((exp.vignets[19, 25, 25] - out.vignets[19, 25, 25]) - 2.0) < 0.6
+
+
+def test_bf_fits_size_slope_only():
+    """Stage-2 brighter-fatter fits only the per-exposure size slope bf_T and holds
+    the ellipticity slopes (bf_g1, bf_g2) at zero, with or without a colour term."""
+    from shapepipe.modules.jax_psf_package.gp_kernel import solve_stage2_fisher_gp
+
+    rng = np.random.default_rng(7)
+    n_tr, n_te = 240, 20
+    ccd_tr = rng.integers(0, 4, size=n_tr, dtype=np.int32)
+    ccd_te = np.zeros(n_te, dtype=np.int32)
+    xy_tr = rng.uniform(-10.0, 10.0, size=(n_tr, 2))
+    xy_te = rng.uniform(-10.0, 10.0, size=(n_te, 2))
+    poly_tr = np.ones((n_tr, 1), dtype=np.float64)
+    poly_te = np.ones((n_te, 1), dtype=np.float64)
+    modes_tr = np.zeros((n_tr, 6), dtype=np.float64)
+    modes_te = np.zeros((n_te, 6), dtype=np.float64)
+    modes_tr[:, 0] = 1.0
+    modes_te[:, 0] = 1.0
+    geom_tr = dict(poly=poly_tr, modes=modes_tr, xy=xy_tr, ccd=ccd_tr)
+    geom_te = dict(poly=poly_te, modes=modes_te, xy=xy_te, ccd=ccd_te)
+
+    mag_tr = rng.uniform(18.5, 21.8, size=n_tr)
+    x_bf = flux_linear_bf_coord(mag_tr)
+    true_bf_t = -0.0025
+    F3_tr = np.broadcast_to(np.diag([1e5, 1e5, 1e4]), (n_tr, 3, 3)).copy()
+    theta_true = np.column_stack([
+        0.001 * x_bf + rng.normal(0.0, 0.005, size=n_tr),
+        -0.001 * x_bf + rng.normal(0.0, 0.005, size=n_tr),
+        true_bf_t * x_bf + rng.normal(0.0, 0.004, size=n_tr),
+    ])
+    h3_tr = np.einsum("nij,nj->ni", F3_tr, theta_true)
+    base_theta_tr = np.zeros((n_tr, 3), dtype=np.float64)
+    chi2_tr = np.ones(n_tr, dtype=np.float64)
+
+    for chrom_tr in (np.zeros((n_tr, 3), dtype=np.float64), None):
+        res = solve_stage2_fisher_gp(
+            geom_tr_raw=geom_tr, geom_te_raw=geom_te,
+            F3_tr=F3_tr, h3_tr=h3_tr, base_theta_tr=base_theta_tr,
+            chi2_tr=chi2_tr, mag_tr=mag_tr, cov_idx=np.arange(5, dtype=np.int32),
+            use_brighter_fatter=True, chrom_shift_tr=chrom_tr,
+        )
+        assert res["bf_slopes_3"][0] == 0.0
+        assert res["bf_slopes_3"][1] == 0.0
+        assert abs(res["bf_slopes_3"][2] - true_bf_t) < 6e-4

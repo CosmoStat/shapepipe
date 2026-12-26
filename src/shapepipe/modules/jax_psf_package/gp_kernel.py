@@ -99,9 +99,9 @@ def huber_slopes_with_offset(
     huber_k: float = 2.5,
     n_iter: int = 5,
 ) -> np.ndarray:
-    """Huber-robust slopes with ``x`` of each column of ``(g1, g2, ln T)``, beside a free
+    """Huber-robust slopes with ``x`` of each column of ``residuals_3``, beside a free
     offset, both under a wide Gaussian prior around zero."""
-    slopes = np.zeros(3, dtype=np.float64)
+    slopes = np.zeros(residuals_3.shape[1], dtype=np.float64)
     prior = np.diag([1e-4, 1e-4])
     for i, (y, w) in enumerate(zip(residuals_3.T, weights_3.T)):
         ok = np.isfinite(x) & np.isfinite(y) & np.isfinite(w) & (w > 0)
@@ -117,6 +117,20 @@ def huber_slopes_with_offset(
             rw = np.minimum(1.0, huber_k * sig / np.maximum(np.abs(res), 1e-12))
         slopes[i] = beta[1]
     return slopes
+
+
+def _fit_bf_size_slope(
+    x_bf: np.ndarray,
+    res_t: np.ndarray,
+    w_t: np.ndarray,
+    use_chrom: bool,
+) -> np.ndarray:
+    """Fit the per-exposure brighter-fatter size slope ``bf_T``, holding ``(bf_g1, bf_g2)`` at zero."""
+    if use_chrom:
+        bf_t = float(huber_slopes_with_offset(x_bf, res_t[:, None], w_t[:, None])[0])
+    else:
+        bf_t = float(huber_slope(x_bf, res_t, w_t))
+    return np.array([0.0, 0.0, bf_t], dtype=np.float64)
 
 
 def build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, xa, ya) -> dict:
@@ -659,19 +673,10 @@ def solve_stage2_fisher_gp(
 
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
 
-    if use_chrom and use_brighter_fatter:
-        w3_init = np.column_stack([
-            1.0 / (fv_g_tr + shape_floor**2),
-            1.0 / (fv_g_tr + shape_floor**2),
-            1.0 / (fv_t_tr + size_floor**2),
-        ])
-        bf_slopes_3 = huber_slopes_with_offset(
-            x_bf_tr, theta3_mle - chrom_shift_tr, np.where(bf_fit_mask[:, None], w3_init, 0.0)
-        )
-    elif use_brighter_fatter:
-        for m_i, (fv, fl0) in ((0, (fv_g_tr, shape_floor)), (1, (fv_g_tr, shape_floor)), (2, (fv_t_tr, size_floor))):
-            w_m = np.where(bf_fit_mask, 1.0 / (fv + fl0**2), 0.0)
-            bf_slopes_3[m_i] = huber_slope(x_bf_tr, theta3_mle[:, m_i], w_m)
+    if use_brighter_fatter:
+        res_t = theta3_mle[:, 2] - chrom_shift_tr[:, 2] if use_chrom else theta3_mle[:, 2]
+        w_t = np.where(bf_fit_mask, 1.0 / (fv_t_tr + size_floor**2), 0.0)
+        bf_slopes_3 = _fit_bf_size_slope(x_bf_tr, res_t, w_t, use_chrom)
 
     if pre_hyper is not None:
         p_shape = np.asarray(pre_hyper["p_shape"], dtype=np.float64)
@@ -769,25 +774,10 @@ def solve_stage2_fisher_gp(
             rob_w_tr = np.minimum(1.0, huber_z / np.sqrt(np.maximum(z2 / 3.0, 1e-12))) * chi2_w_tr
             rob_w_pad[:n_tr] = rob_w_tr
 
-            if use_chrom and use_brighter_fatter:
-                w3_irls = np.column_stack([
-                    rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
-                    rob_w_tr / (c_noise_g * fv_g_tr + floor_g**2),
-                    rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2),
-                ])
-                bf_slopes_3 = huber_slopes_with_offset(
-                    x_bf_tr, loo_res + total_shift_np - chrom_shift_tr,
-                    np.where(bf_fit_mask[:, None], w3_irls, 0.0),
-                )
-            elif use_brighter_fatter:
-                res_for_bf = loo_res + x_bf_tr[:, None] * bf_slopes_3[None, :]
-                for m_i, (cn, fv, fl) in (
-                    (0, (c_noise_g, fv_g_tr, floor_g)),
-                    (1, (c_noise_g, fv_g_tr, floor_g)),
-                    (2, (c_noise_t, fv_t_tr, floor_t)),
-                ):
-                    w_m = np.where(bf_fit_mask, rob_w_tr / (cn * fv + fl**2), 0.0)
-                    bf_slopes_3[m_i] = huber_slope(x_bf_tr, res_for_bf[:, m_i], w_m)
+            if use_brighter_fatter:
+                res_t = loo_res[:, 2] + x_bf_tr * bf_slopes_3[2]
+                w_t = np.where(bf_fit_mask, rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2), 0.0)
+                bf_slopes_3 = _fit_bf_size_slope(x_bf_tr, res_t, w_t, use_chrom)
 
     pred_mean_out = np.asarray(pred_mean_pad)[:n_te]
 
