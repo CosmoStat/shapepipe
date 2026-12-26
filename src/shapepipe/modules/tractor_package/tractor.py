@@ -632,6 +632,7 @@ def prepare_hsc(
     band: str,
     hsc_dir: str | Path,
     prepared_dir: str | Path,
+    headers_path: str | Path | None = None,
 ) -> Path:
     """Align the tile's Subaru coadd in ``band``, z or g, to its bright resolved
     galaxies and write it to ``prepared_dir``.
@@ -656,9 +657,14 @@ def prepare_hsc(
         if path is None:
             raise TooFewMatches(f"no Subaru {band} coadd in {hsc_dir}.")
         coadd = HscCoadd(path)
-        offset = galaxy_astrometric_offset(
-            coadd, cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
-        )
+        ra_ref, dec_ref = cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
+        if headers_path is not None and len(ra_ref):
+            from shapepipe.utilities.wcs_refine import wcs_repair_shift
+
+            da_mas, dd_mas = wcs_repair_shift(ra_ref, dec_ref, headers_path)
+            ra_ref = (ra_ref - da_mas / (3.6e6 * np.cos(np.deg2rad(dec_ref)))) % 360.0
+            dec_ref = dec_ref - dd_mas / 3.6e6
+        offset = galaxy_astrometric_offset(coadd, ra_ref, dec_ref)
     except TooFewMatches as err:
         pkl.write_bytes(pickle.dumps(str(err)))
     else:

@@ -123,7 +123,10 @@ def tile_photometry_runner(
     prepared_dir.mkdir(parents=True, exist_ok=True)
     for band in HSC_BANDS:
         if folder := _opt(f"HSC_{band.upper()}_DIR"):
-            prepare_hsc(cat, file_number_string, band, folder, prepared_dir)
+            prepare_hsc(
+                cat, file_number_string, band, folder, prepared_dir,
+                headers_path=headers,
+            )
     if not bands:
         return None, None
 
