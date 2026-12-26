@@ -221,19 +221,17 @@ psfex_reg_prior: stack5
 # gaia_colour_cat: none to give every PSF star the mean UNIONS star's colour.
 gaia_colour_cat:
 
-# Shapes fitted in r and Subaru z together, for each object that the tile's z coadd
-# covers; the catalogue then has the z columns (config/*/final_cat_hsc_z.param). Detection
-# stays in r: each row takes its centre and neighbour mask in z from its own image's r
-# detection. A row keeps to r where the coadd's mask plane REJECTED
-# says it lost a visit: its PSF model still counts that visit. NGMIX_SNR_<TYPE> is then the
-# S/N of both bands, NGMIX_SNR_R_<TYPE> that of r, the one to cut on: galaxies near r's
-# detection limit that pass only through z bias the shear.
-# hsc_z_dir holds the coadds, WISHES.<x>.<yyy>.z.fits: inputs.tiles unless set, on data with
-# photometry; with "", or unset on a simulation, shapes are fitted in r alone.
+# Shapes fitted in every one of r, Subaru z and Subaru g that an object has; the catalogue
+# then has those bands' columns (config/*/final_cat_hsc_{z,g}.param). Detection stays in r:
+# each row takes its centre and neighbour mask in z and g from its own image's r detection.
+# A row leaves out a band whose coadd lost a visit there that its PSF model still counts.
+# NGMIX_SNR_<TYPE> is then the S/N of all fitted bands, NGMIX_SNR_R_<TYPE> that of r, the one
+# to cut on: galaxies near r's detection limit that pass only through z or g bias the shear.
+# The g PSF follows each galaxy's colour on data, from photo-z weights that hold b_ln_hsc_g.
+# The folders hold the coadds, WISHES.<x>.<yyy>.z.fits and calexp-CFIS_<x>_<y>.fits:
+# inputs.tiles unless set, on data with photometry. With "", or unset on a simulation, that
+# band stays out.
 hsc_z_dir:
-# The same with Subaru g, whose coadds are calexp-CFIS_<x>_<y>.fits: with both, shapes are
-# fitted in every one of r, z and g that an object has. The g PSF follows each galaxy's
-# colour on data. Unset, g stays out; for data its coadds are in inputs.tiles.
 hsc_g_dir:
 
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from

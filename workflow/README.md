@@ -104,7 +104,7 @@ r coadd header (`rules/prepare.smk`), then Pass 2 runs exposures and tiles (`rul
 | Exposure masks | `exp_get_images`, `exp_split`, `exp_weightmask` | split 40 CCDs; combine delivered flags with local-ratio bad pixels from CADC master flats (`inputs.flats`, unit-flat weights); mask saturation, bleed trails, cosmic rays, satellites; calibrate inverse-variance weights |
 | PSF | `exp_psf`, `exp_persist`, `exp_maps` | detect stars, veto manual mask and Gaia DR4 binaries, fit one focal-plane pixel+colour PSF across 40 CCDs, archive `.psf` + validation tables, rasterize footprint/defect maps |
 | Detection, photometry & photo-z | `tile_exp_forest`, `tile_merge_headers`, `tile_photometry` | link tile's exposures, merge WCS headers; detect on PSF-filtered r coadd, align Subaru z and g for the shapes, multi-band Tractor fluxes (`u,g,r,i,z/z2`), frostz photo-z + spectral moments |
-| Galaxy PSF & shapes | `tile_vignets`, `tile_ngmix` (16 chunks) | interpolate per-epoch PSF at galaxy positions/colours; detect and fit metacalibrated shapes (joint with Subaru's z and g when `hsc_z_dir` and `hsc_g_dir` are set) |
+| Galaxy PSF & shapes | `tile_vignets`, `tile_ngmix` (16 chunks) | interpolate per-epoch PSF at galaxy positions/colours; detect and fit metacalibrated shapes (in every one of r, Subaru z and Subaru g that an object has) |
 | Assembly & apertures | `tile_make_cat`, `final_cat_merge`, `star_cat_merge`, `exposure_maps` | join the chunks into a catalogue per tile with sky masks, measure per-metacal-image aperture fluxes/photo-z, merge shard catalogues |
 
 ## Configuration
@@ -114,7 +114,7 @@ Defaults and comments live in [config.yaml](config.yaml). Any unlisted key stops
 | keys | purpose |
 |---|---|
 | `run`, `tile_list`, `machine`, `input_type`, `inputs`, `outputs`, `base_dir`, `binds`, `shards`, `nodes`, `container`, `apptainer_args`, `pythonpath` | campaign identity, paths, machine layout, container |
-| `photometry`, `hsc_z_dir`, `hsc_g_dir` | bands (`photometry: {bands: }` runs r-alone shapes), dust map, photo-z weights; joint r+z (`hsc_z_dir: ""` disables z on data), Subaru g in the same fit (`hsc_g_dir`, off by default) |
+| `photometry`, `hsc_z_dir`, `hsc_g_dir` | bands (`photometry: {bands: }` runs r-alone shapes), dust map, photo-z weights; Subaru z and g in the shape fit, both on for data (`hsc_z_dir: ""` and `hsc_g_dir: ""` leave them out) |
 | `psf_model`, `exposure_masking`, `gaia_star_cat`, `gaia_binary_cat`, `gaia_colour_cat`, `psf_dict` | simulation inputs and PSF/mask mode |
 | `psfex_reg_prior`, `psf_galaxies_held_out` | PSF focal-plane prior; hold reserve stars out of galaxy PSF (needed for $\tau_2$) |
 | `ngmix_backend`, `clean` | `numba` (CPU) or `jax` (GPU); keep/delete node-local work |
@@ -135,7 +135,7 @@ Set `input_type: image_sims` (`workflow/examples/image_sims.yaml`). Differences 
 - `gaia_binary_cat` lists the binaries in `ra`, `dec`; name the certain single stars, which the PSF is
   fitted to, in `single_ra`, `single_dec`, or every star that is no binary is fitted.
 - Weights/flags default to `exposure_masking: survey` (set `weightmask` if exposures carry a sky level).
-- Photometry, photo-z (`photometry`), and joint fits with Subaru (`hsc_z_dir`, `hsc_g_dir`) run only when configured.
+- Photometry, photo-z and joint fits with Subaru's z and g run only when `photometry: {bands: }` is set.
 - `config/cfis_image_sims/` overrides only files whose image naming or schema differs from `config/cfis/`;
   everything else symlinks to `config/cfis/`.
 

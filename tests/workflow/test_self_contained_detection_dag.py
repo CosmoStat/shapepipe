@@ -2,6 +2,7 @@
 
 import re
 
+import numpy as np
 import pytest
 from snakemake.exceptions import WorkflowError
 
@@ -84,7 +85,7 @@ def _phot_fixtures(root):
     dust = root / "sfd.fits"
     dust.touch()
     bundle = root / "bundle.npz"
-    bundle.touch()
+    np.savez(bundle, b_ln_hsc_g=0.0)
     return {"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust),
             "photoz_weights": str(bundle)}
 
@@ -121,7 +122,7 @@ def test_photometry_and_photoz_follow_their_inputs(
 @pytest.mark.parametrize("extra, missing", [
     ({"photometry": {"bands": "r,y"}}, r"photometry\.bands: unknown y"),
     ({"photometry": {"bands": "r,i", "dust_map": "",
-                     "photoz_weights": "$base_dir/inputs/aux/frostz_bundle-v2-own.npz"}},
+                     "photoz_weights": "$base_dir/inputs/aux/frostz_bundle-v2-own-with-hsc-g.npz"}},
      r"needs photometry\.dust_map"),
 ])
 def test_photometry_without_an_input_names_the_missing_key(
@@ -222,7 +223,7 @@ def test_every_config_a_job_names_exists(tmp_path, resolve_dag, mode, psf):
 @pytest.mark.parametrize("name", [
     "masks/mask_ugriz_nside131072_n8.hsp",
     "inputs/aux/sfd_ebv.fits",
-    "inputs/aux/frostz_bundle-v2-own.npz",
+    "inputs/aux/frostz_bundle-v2-own-with-hsc-g.npz",
     "inputs/aux/gaia_dr4_unions.h5",
 ])
 def test_a_missing_input_stops_the_run_before_any_job(tmp_path, resolve_dag, name):
@@ -240,7 +241,7 @@ def test_default_photoz_weights_resolve_to_inputs_aux_and_custom_path_is_checked
                        gaia_colour_cat="none")
     with resolve_dag(c) as r:
         for job in r.jobs_for("tile_photometry"):
-            assert (f"export SP_PHOTOZ_WEIGHTS='{c.root}/inputs/aux/frostz_bundle-v2-own.npz'"
+            assert (f"export SP_PHOTOZ_WEIGHTS='{c.root}/inputs/aux/frostz_bundle-v2-own-with-hsc-g.npz'"
                     in job.params.pre)
     c2 = _make_campaign(tmp_path / "custom", photometry={
                             "bands": "u,r", "photoz_weights": str(tmp_path / "missing.npz")},

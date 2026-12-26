@@ -110,14 +110,15 @@ GAIA_DR4 = (f"{VAULT}/weak_lensing/ShapePipe/aux/{run_config.GAIA_DR4}",
 DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
             201335040, "37b0464c01a692a86f1714564f011432")
 # Photo-z weights trained on ShapePipe's own five-band photometry and public
-# spectroscopic redshifts (`shapepipe.modules.frostz_package.train`): version,
-# address, size and md5.
-FROSTZ_BUNDLE_VERSION = "frostz-weights-v2"
+# spectroscopic redshifts (`shapepipe.modules.frostz_package.train`), with every
+# template's colour in Subaru g, which that band's PSF follows: version, address,
+# size and md5.
+FROSTZ_BUNDLE_VERSION = "frostz-weights-v2-hsc-g"
 PHOTOZ_WEIGHTS = (
     "https://github.com/CosmoStat/shapepipe/releases/download/"
     f"{FROSTZ_BUNDLE_VERSION}/{run_config.PHOTOZ_WEIGHTS}",
-    2798429,
-    "086248203786b84df51cdde346ba9cd7",
+    3146934,
+    "c7113b0a256c379bed1493df5ca3b766",
 )
 
 

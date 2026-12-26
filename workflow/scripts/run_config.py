@@ -22,7 +22,7 @@ BANDS = ("u", "g", "r", "i", "z", "z2")
 # Files of `inputs.aux`, which `sp stage` fetches: the dust map, the photo-z weights and
 # the stars of Gaia over the whole survey, DR3's magnitudes and colours, DR4's binaries.
 DUST_MAP = "sfd_ebv.fits"
-PHOTOZ_WEIGHTS = "frostz_bundle-v2-own.npz"
+PHOTOZ_WEIGHTS = "frostz_bundle-v2-own-with-hsc-g.npz"
 GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # Bounds within which an object is on a simulated CCD (2048 x 4612 without
@@ -97,8 +97,8 @@ def fill(mapping, key, value):
 
 def derive(config):
     """Fill, in place, the paths that follow from other keys. With photometry the bands'
-    coadds are in `inputs.tiles`, where the joint fit finds Subaru's z too, on data; the
-    files all tiles read are in `inputs.aux`, which simulations do not have."""
+    coadds are in `inputs.tiles`, where the joint fit finds Subaru's z and g too, on data;
+    the files all tiles read are in `inputs.aux`, which simulations do not have."""
     inputs = config.setdefault("inputs", {})
     aux, data = inputs.get("aux"), config["input_type"] == "data"
     photometry = config.setdefault("photometry", {})
@@ -108,9 +108,9 @@ def derive(config):
             fill(photometry, "dust_map", f"{aux}/{DUST_MAP}")
         if aux and photometry["dust_map"]:
             fill(photometry, "photoz_weights", f"{aux}/{PHOTOZ_WEIGHTS}")
-        if data:
-            fill(config, "hsc_z_dir", inputs.get("tiles"))
     for band in "zg":
+        if data and photometry.get("bands"):
+            fill(config, f"hsc_{band}_dir", inputs.get("tiles"))
         if config.get(f"hsc_{band}_dir") is None:
             config.pop(f"hsc_{band}_dir", None)
     if aux:

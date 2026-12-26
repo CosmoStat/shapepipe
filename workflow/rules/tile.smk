@@ -222,8 +222,7 @@ rule tile_ngmix:
                  "SP_NGMIX_CHUNK": wc.chunk, "NGMIX_N_CHUNKS": NGMIX_CHUNKS,
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
                  **hsc_env(wc.tile),
-                 "SP_HSC_G_COLOUR": int(
-                     bool(HSC_DIRS["g"]) and CHROMATIC_PSF and INPUT_TYPE == "data"),
+                 "SP_HSC_G_COLOUR": int(G_PSF_COLOUR),
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.

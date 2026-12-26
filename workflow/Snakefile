@@ -16,6 +16,7 @@ scripts/completeness.py on success and always writes the same verdict to
 
 import os
 import sys
+import zipfile
 from pathlib import Path
 
 from snakemake.exceptions import WorkflowError
@@ -249,6 +250,15 @@ else:
                 "photometry only, no multi-band photometry.")
 
 HSC_DIRS = {band: config.get(f"hsc_{band}_dir") or "" for band in "zg"}
+# The PSF of Subaru g follows each galaxy's colour on data; without these numbers in the
+# weights every galaxy would take the mean colour of its magnitude.
+G_PSF_COLOUR = bool(HSC_DIRS["g"]) and CHROMATIC_PSF and INPUT_TYPE == "data"
+if G_PSF_COLOUR and PHOTOZ:
+    with zipfile.ZipFile(PHOTOZ_WEIGHTS) as _weights:
+        if "b_ln_hsc_g.npy" not in _weights.namelist():
+            raise WorkflowError(
+                f"{PHOTOZ_WEIGHTS} holds no colours in Subaru g (b_ln_hsc_g), which the g "
+                "PSF needs. Take weights that do, or fit shapes without g: hsc_g_dir: ''.")
 NGMIX_CHUNKS = 16
 NGMIX_BACKEND = config["ngmix_backend"]
 if NGMIX_BACKEND not in ("numba", "jax"):

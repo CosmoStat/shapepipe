@@ -4,6 +4,7 @@ bands: the configuration the science tests run, on every kind of input."""
 import subprocess
 from types import SimpleNamespace
 
+import numpy as np
 import pytest
 from snakemake.exceptions import WorkflowError
 from snakemake.logging import logger
@@ -18,7 +19,7 @@ def photometry(tmp_path):
     dust = tmp_path / "dust.fits"
     dust.touch()
     bundle = tmp_path / "frostz.npz"
-    bundle.touch()
+    np.savez(bundle, b_ln_hsc_g=0.0)
     return {
         "photometry": {"band_dirs": [str(bands)], "bands": "u,g,r,i,z", "dust_map": str(dust),
                        "photoz_weights": str(bundle)},

@@ -13,6 +13,7 @@ from contextlib import contextmanager, redirect_stdout
 from dataclasses import dataclass
 from pathlib import Path
 
+import numpy as np
 import yaml
 from snakemake.api import SnakemakeApi
 from snakemake.settings.enums import RerunTrigger
@@ -77,9 +78,10 @@ class Campaign:
             (masks / name).touch()
         aux = self.root / "inputs" / "aux"
         aux.mkdir(parents=True)
-        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.PHOTOZ_WEIGHTS,
-                     stage_cadc.run_config.GAIA_DR3, stage_cadc.run_config.GAIA_DR4):
+        for name in (stage_cadc.run_config.DUST_MAP, stage_cadc.run_config.GAIA_DR3,
+                     stage_cadc.run_config.GAIA_DR4):
             (aux / name).touch()
+        np.savez(aux / stage_cadc.run_config.PHOTOZ_WEIGHTS, b_ln_hsc_g=0.0)
         (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
