@@ -140,7 +140,7 @@ MW_DUST_DVDCR_PER_EBV: float = -1.15e-4
 # HSC_G_OFFSET the model's error there.
 LAM_REF_HSC_G_NM: float = 480.0
 HSC_G_P_SEE: float = 0.494
-HSC_G_DT_OPT_ARCSEC2: float = -0.0139
+HSC_G_DT_OPT_ARCSEC2: float = -0.0170
 HSC_G_BLN_REF: float = -0.02445
 HSC_G_OFFSET: float = -0.00206
 MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
