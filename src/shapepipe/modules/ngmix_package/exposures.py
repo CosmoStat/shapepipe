@@ -53,6 +53,18 @@ WING_SIZE = 101
 # Side of the unit-variance noise field that every CCD takes its noise from.
 NOISE_FIELD = 4801
 
+# Correlation of the noise of a Subaru coadd with the pixel 1, 2, ... further
+# along a row or a column; there is none off the two axes. The median of 11
+# coadds in z and 10 in g, read at the high frequencies that the light of faint
+# galaxies does not reach. On the scale of the PSF this noise has 0.87 (z) and
+# 0.90 (g) times the power of white noise, +- 0.02 from coadd to coadd.
+COADD_NOISE = {
+    "z": (-0.0592, 0.0449, -0.0271, 0.0107, -0.0031, 0.0010),
+    "g": (-0.0519, 0.0398, -0.0229, 0.0097, -0.0022, 0.0010),
+}
+# Reach of the filter that gives white noise this correlation [pixels].
+COADD_NOISE_REACH = 8
+
 
 def patch_range(chunk, n_chunks):
     """First and last patch, from 1, of the ``chunk``-th of ``n_chunks`` equal runs."""
@@ -180,6 +192,15 @@ def _noise_start(name):
     return np.random.default_rng(zlib.crc32(name.encode())).integers(
         0, NOISE_FIELD, (2, 2)
     )
+
+
+@functools.lru_cache(maxsize=None)
+def coadd_noise_filter(band, size):
+    """``rfft2`` of the filter that turns white noise into a Subaru coadd's
+    (:data:`COADD_NOISE`), for a ``size`` x ``size`` stamp."""
+    lag = np.arange(1, len(COADD_NOISE[band]) + 1)
+    along = 2 * np.cos(2 * np.pi * np.fft.fftfreq(size)[:, None] * lag) @ COADD_NOISE[band]
+    return np.sqrt(1 + along[:, None] + along[None, : size // 2 + 1])
 
 
 def with_wing(psfs, offsets, size):
@@ -361,6 +382,25 @@ class Exposures:
                     )].astype(float)
                 )
         return out
+
+    def coadd_noise_at(self, band, row, col, size):
+        """:meth:`noise_at` for the Subaru coadd in ``band``, correlated between
+        pixels as its noise is.
+
+        Metacalibration shears an image's noise with it and adds a noise image to
+        cancel that. The two cancel if they have the same power spectrum: white
+        noise in place of a coadd's lowers the shear of faint galaxies.
+
+        @sc [decision:shape_measurement.metacal_scheme]
+        """
+        wide = size + 2 * COADD_NOISE_REACH
+        inside = slice(COADD_NOISE_REACH, -COADD_NOISE_REACH)
+        return [
+            np.fft.irfft2(
+                np.fft.rfft2(white) * coadd_noise_filter(band, wide), s=(wide, wide)
+            )[inside, inside]
+            for white in self.noise_at(band, row, col, wide)
+        ]
 
     def stamps(self, ra, dec, size, margin=0, sed=None):
         """Every position's epochs, as a :class:`.ngmix.Postage_stamp`.
