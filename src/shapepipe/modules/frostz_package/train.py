@@ -41,6 +41,8 @@ N_GROUPS = 6
 LAM_MAX_REST_UM = 1.2
 KNOT_STEP = 0.05
 PRIOR_KEYS = ("lnw", "pc", "pd", "pal", "pz0", "pzk", "pdb")
+CLAUDS_ERR_SCALE = np.array([1.15, 1.13, 1.20, 1.13, 1.16, 1.15], dtype=np.float32)
+CLAUDS_ERR_FLOOR = np.array([0.05, 0.03, 0.025, 0.025, 0.03, 0.03], dtype=np.float32)
 
 SVO_IDS = {
     "u": "CFHT/MegaCam.u",
@@ -423,11 +425,11 @@ class FrostzTrainer:
         )
 
     def init_params(self, sig0: float = 0.035) -> dict[str, np.ndarray]:
-        """Return initial parameter dictionary."""
+        """Return initial parameter dictionary starting from CLAUDS error scales."""
         return dict(
             g=np.zeros(len(BANDS), dtype=np.float32),
-            lnalpha=np.zeros(len(BANDS), dtype=np.float32),
-            lnsig=np.full(len(BANDS), np.log(sig0), dtype=np.float32),
+            lnalpha=np.log(CLAUDS_ERR_SCALE).astype(np.float32),
+            lnsig=np.log(CLAUDS_ERR_FLOOR).astype(np.float32),
             a0=np.zeros(self.n_knots, dtype=np.float32),
             ag=np.zeros((N_GROUPS, self.n_knots), dtype=np.float32),
             ak=np.zeros((self.n_template, self.n_knots), dtype=np.float32),
@@ -572,7 +574,7 @@ class FrostzTrainer:
             phi = self._phi(params, use_a0, use_ag, use_ak)
             flux_t = phi.reshape(-1, len(BANDS)).T
             flux2_t = (phi * phi).reshape(-1, len(BANDS)).T
-            err_scale = jnp.exp(jnp.clip(params["lnalpha"], -0.5, 1.5))
+            err_scale = jnp.exp(jnp.clip(params["lnalpha"], 0.0, 1.5))
             err_floor = jnp.exp(jnp.clip(params["lnsig"], -5.5, -0.8))
 
             @jax.jit
@@ -727,7 +729,7 @@ class FrostzTrainer:
             ):
                 def loss_fn(p_):
                     phi = self._phi(p_, use_a0, use_ag, use_ak)
-                    err_scale = jnp.exp(jnp.clip(p_["lnalpha"], -0.5, 1.5))
+                    err_scale = jnp.exp(jnp.clip(p_["lnalpha"], 0.0, 1.5))
                     err_floor = jnp.exp(jnp.clip(p_["lnsig"], -5.5, -0.8))
                     var = jnp.where(
                         okb,
@@ -822,7 +824,7 @@ class FrostzTrainer:
                     new_v[k] = jnp.where(ok_step, vk, v_opt[k])
                     new_p[k] = jnp.where(ok_step, upd, p[k])
                 new_p["g"] = new_p["g"].at[2].set(0.0)
-                new_p["lnalpha"] = jnp.clip(new_p["lnalpha"], -0.5, 1.5)
+                new_p["lnalpha"] = jnp.clip(new_p["lnalpha"], 0.0, 1.5)
                 new_p["lnsig"] = jnp.clip(new_p["lnsig"], -5.5, -0.8)
                 return new_p, new_m, new_v, loss
 

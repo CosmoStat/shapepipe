@@ -113,12 +113,12 @@ DUST_MAP = ("https://zenodo.org/api/records/8207175/files/sfd_ebv.fits/content",
 # spectroscopic redshifts (`shapepipe.modules.frostz_package.train`), with every
 # template's colour in Subaru g, which that band's PSF follows: version, address,
 # size and md5.
-FROSTZ_BUNDLE_VERSION = "frostz-weights-v2-hsc-g"
+FROSTZ_BUNDLE_VERSION = "frostz-weights-v3"
 PHOTOZ_WEIGHTS = (
     "https://github.com/CosmoStat/shapepipe/releases/download/"
     f"{FROSTZ_BUNDLE_VERSION}/{run_config.PHOTOZ_WEIGHTS}",
-    3146934,
-    "c7113b0a256c379bed1493df5ca3b766",
+    3147934,
+    "73ee445ae567f24525f7b299c36962fe",
 )
 
 
