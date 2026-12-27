@@ -50,6 +50,7 @@ from shapepipe.modules.ngmix_package.per_image_detection import (
 )
 from shapepipe.pipeline import file_io
 from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict
+from shapepipe.utilities.hsc import with_missing_light
 
 # How interpolated defects are weighted: "fourfold_zero" zeroes the weight on
 # the defect and its three quarter-turn copies about the stamp centre (used on
@@ -541,6 +542,9 @@ class HscBand:
 
         ``b_ln``, in g alone, is each position's colour (``b_ln_hsc_g``), which
         the coadd's PSF is stretched to; without it the PSF is the coadd's.
+        Either has the light that the coadd's stars have beyond it. The coadd's
+        zero point holds for the PSF without that light, so the pixels are
+        divided by what the light adds to the PSF's sum, and a star keeps its flux.
         """
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
@@ -559,13 +563,17 @@ class HscBand:
                 if psf is None:
                     yield None
                     continue
+            full = with_missing_light(
+                psf, self._coadd.missing_light, STAMP_SIZE, b.offsets[k]
+            )
+            total = full.sum() / psf.sum()
             sky = ~defect & ~detected[k]
             w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
             yield dict(
-                gal=b.image[k].astype(np.float64),
-                weight=np.where(defect, 0.0, w_sky),
+                gal=b.image[k].astype(np.float64) / total,
+                weight=np.where(defect, 0.0, w_sky * total**2),
                 flag=defect.astype(np.int32),
-                psf=psf,
+                psf=full / total,
                 wcs=self._wcs.jacobian(world_pos=galsim.CelestialCoord(
                     *(x * galsim.degrees for x in world[k])
                 )),
@@ -586,7 +594,6 @@ class HscBand:
         @sc [decision:detection.per_image_detection]
         """
         from shapepipe.modules.ngmix_package.numba_metacal import psf_sigma
-        from shapepipe.utilities.hsc import with_missing_light
 
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=PATCH_SIZE, astrometric_offset=self.offset,
@@ -607,6 +614,7 @@ class HscBand:
                 *(x * galsim.degrees for x in world[k])
             ))
             psf = with_missing_light(psf, self._coadd.missing_light, WING_SIZE)
+            psf /= psf.sum()
             _, ok = psf_sigma(psf, np.array(
                 [[wcs.dudx, wcs.dudy], [wcs.dvdx, wcs.dvdy]]
             ))

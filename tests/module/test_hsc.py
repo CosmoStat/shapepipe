@@ -785,7 +785,7 @@ def test_a_coadd_over_part_of_a_tile_is_aligned_by_the_galaxies_there(tmp_path):
 
 
 def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
-    """Stars with a wing beyond the coadd's PSF, in gaps between faint galaxies: the PSF for the search has the wing."""
+    """Stars with a wing beyond the coadd's PSF, in gaps between faint galaxies: the PSFs of the search and the fit have the wing."""
     shape = (2000, 2000)
     path = tmp_path / "hsc_tile.fits"
     spec = [{"detector": 0, "weight": 10.0, "rot_deg": 0.0, "ccd_scale": 0.168,
@@ -820,11 +820,22 @@ def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
     # without the sky taken off, these rings read 20 to 40% low
     np.testing.assert_allclose(missing[1:6], 4e-3 * at[1:6] ** -2.0, rtol=0.12)
     full = hsc.with_missing_light(psf.evaluate(1000, 1000, stamp_size=51), missing, 101)
-    truth = star(0.0, 0.0) / star(0.0, 0.0).sum()
+    truth = star(0.0, 0.0)
     r = np.hypot(xx, yy)
     for lo, hi in ((0, 6), (12, 20)):
         ring = (r >= lo) & (r < hi)
         assert full[ring].sum() == pytest.approx(truth[ring].sum(), rel=0.1)
+    coadd.missing_light = missing
+    coadd.save_prepared(tmp_path / "hsc.pkl", (0.0, 0.0))
+    band = sp_ngmix.HscBand(tmp_path / "hsc.pkl")
+    truth = star(0.3, -0.2)[25:76, 25:76]
+    r = np.hypot(yy + 0.2, xx - 0.3)[25:76, 25:76]
+    core, wing = r < 5, (r >= 12) & (r < 20)
+    for k, cut in enumerate(band.stamps(ra[:4], dec[:4])):
+        assert cut["psf"].sum() == pytest.approx(1.0, abs=1e-3)
+        assert cut["psf"][wing].sum() == pytest.approx(truth[wing].sum(), rel=0.1)
+        flux = np.sum((cut["gal"] * cut["psf"])[core]) / np.sum(cut["psf"][core] ** 2)
+        assert flux == pytest.approx(1e4 * (1 + k), rel=0.01)
     assert np.all(hsc.missing_light(coadd, [], [], *everything) == 0)
 
 

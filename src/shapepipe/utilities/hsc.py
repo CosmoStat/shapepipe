@@ -1991,17 +1991,18 @@ def missing_light(coadd, ra, dec, ra_all, dec_all):
     return np.median((np.array(light) - sky) / np.array(flux)[:, None], axis=0)
 
 
-def with_missing_light(psf, missing, size):
-    """A centred PSF stamp, ``size`` pixels wide and of unit sum, with the light
-    that :func:`missing_light` measured added."""
+def with_missing_light(psf, missing, size, offset=(0.0, 0.0)):
+    """A PSF stamp of unit sum, padded to ``size`` pixels, with the light that
+    :func:`missing_light` measured added about its centre, ``offset``
+    ``(row, col)`` from the middle pixel. A point source has its flux within
+    5 pixels unchanged, so the sum is one plus the share of the light added."""
     pad = (size - len(psf)) // 2
-    at = np.arange(size) - size // 2
+    row, col = (np.arange(size) - size // 2 - o for o in offset)
     edges = MISSING_LIGHT_RINGS
-    out = np.pad(psf, pad) + np.interp(
-        np.hypot(at, at[:, None]), [edges[0], *(edges[:-1] + edges[1:]) / 2, edges[-1]],
+    return np.pad(psf, pad) + np.interp(
+        np.hypot(row[:, None], col), [edges[0], *(edges[:-1] + edges[1:]) / 2, edges[-1]],
         [0.0, *missing, 0.0],
     )
-    return out / out.sum()
 
 
 def galaxy_astrometric_offset(coadd, ra_gal, dec_gal):
