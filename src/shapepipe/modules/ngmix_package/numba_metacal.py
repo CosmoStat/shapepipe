@@ -1934,9 +1934,10 @@ def _metacal_epochs(arrays, noise_table, psf_sigmas=None):
             *(np.array([o[k] for o in out]) for k in range(1, len(out[0]))))
 
 
-def detect_patch(gal_obs_list, owns):
+def detect_patch(gal_obs_list, owns, n_hsc=0):
     """The rows of a patch's five metacalibrated images
-    (:func:`.per_image_detection.patch_rows`)."""
+    (:func:`.per_image_detection.patch_rows`). The last ``n_hsc`` observations
+    are Subaru's."""
     arrays = obs_arrays(gal_obs_list)
     psf_sigmas = [obs.meta.get("psf_sigma") for obs in gal_obs_list]
     ims, sigma, nvf, tables = _metacal_epochs(
@@ -1944,7 +1945,7 @@ def detect_patch(gal_obs_list, owns):
     )
     coadder = coadder_from_arrays(
         arrays["jac"], arrays["offset"], arrays["weight"],
-        defect_masks(gal_obs_list), nvf, tables, sigma,
+        defect_masks(gal_obs_list), nvf, tables, sigma, n_hsc,
     )
     return patch_rows(coadder, ims, owns)
 

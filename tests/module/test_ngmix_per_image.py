@@ -117,8 +117,22 @@ class ZBand:
     def __init__(self, *args):
         pass
 
+    galaxies = FIELD
+
     def stamps(self, ra, dec, noise, b_ln=None):
-        wcs, size = _wcs(1), sp.STAMP_SIZE
+        for cut in self.draw(ra, dec, noise, sp.STAMP_SIZE):
+            yield cut and cut | dict(
+                psf_wrong=np.zeros(cut["gal"].shape, dtype=bool)
+            )
+
+    def patches(self, ra, dec, scale, noise):
+        for cut in self.draw(ra, dec, noise, ex.PATCH_SIZE):
+            yield cut and cut | dict(
+                gal=cut["gal"] * scale, weight=cut["weight"] / scale**2
+            )
+
+    def draw(self, ra, dec, noise, size):
+        wcs = _wcs(1)
         for a, d, (x, y) in zip(ra, dec, GRID.plane(ra, dec)):
             if y > CELL / 2 + 5:
                 yield None
@@ -128,8 +142,8 @@ class ZBand:
             local = sp.get_galsim_jacobian(wcs, a, d)
             draw = dict(wcs=local, offset=tuple(offset[::-1]))
             image = galsim.ImageD(size, size)
-            for gx, gy, flux, hlr, g1, g2 in FIELD:
-                if np.hypot(gx - x, gy - y) < 12:
+            for gx, gy, flux, hlr, g1, g2 in self.galaxies:
+                if np.hypot(gx - x, gy - y) < size / 4:
                     gal = galsim.Exponential(half_light_radius=hlr, flux=2 * flux)
                     gal = gal.shear(g1=g1, g2=g2).shift(gx - x, gy - y)
                     galsim.Convolve(gal, Z_PSF).drawImage(image, add_to_image=True, **draw)
@@ -139,7 +153,6 @@ class ZBand:
                 psf=Z_PSF.drawImage(nx=size, ny=size, **draw).array, wcs=local,
                 offset=offset, psf_offset=offset,
                 unit_noise=noise(*np.round(pix).astype(int)[::-1]),
-                psf_wrong=np.zeros((size, size), dtype=bool),
             )
 
 
@@ -547,6 +560,23 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
         assert np.all(b["s2n"] > b["s2n_r"])
         assert np.array_equal(off["g1"], r[t]["g1"][on][~joint])
         assert np.isnan(off["flux_z"]).all()
+
+
+def test_a_galaxy_too_faint_in_r_is_found_with_z(tmp_path, monkeypatch):
+    """The search averages r and z: a red galaxy below the r threshold is a row
+    on all five images once z is searched too, and is fitted in both."""
+    faint = [(2.0, -4.0, 25.0, 0.3, 0.1, 0.0)]
+    root = draw(tmp_path / "exp", faint)
+    z = type("Red", (ZBand,), {"galaxies": [(*faint[0][:2], 60.0, *faint[0][3:])]})
+    monkeypatch.setattr(sp, "HscBand", z)
+    rows = [(9.0, -8.0)]
+    alone, both = (run(root, rows, patches=(MID,), z=path) for path in (None, "z"))
+    for t in nm.METACAL_TYPES:
+        assert near(GRID.plane(alone[t]["ra"], alone[t]["dec"]), 2.0, -4.0, 0.5) == 0, t
+        found = GRID.plane(both[t]["ra"], both[t]["dec"])
+        assert near(found, 2.0, -4.0, 0.5) == 1, t
+        row = both[t][np.argmin(np.hypot(*(found - (2.0, -4.0)).T))]
+        assert row["hsc_z"] == 1 and row["s2n"] > row["s2n_r"], t
 
 
 def test_every_pixel_keeps_its_noise():

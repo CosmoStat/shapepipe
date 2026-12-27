@@ -41,6 +41,7 @@ from shapepipe.modules.ngmix_package.exposures import (
     PatchGrid,
     offset_sky,
     sky_offset,
+    with_wing,
 )
 from shapepipe.modules.ngmix_package.per_image_detection import (
     INTERPOLATED,
@@ -147,6 +148,16 @@ STAMP_COLUMNS = ("ra_stamp", "dec_stamp")
 STAMP_SIZE = 51
 PATCH_MARGIN = 78
 PATCH_BATCH = 24
+
+# What the search multiplies a Subaru coadd's pixels by before it averages them
+# with the r exposures': the coadd's zero point to r's, 10^(0.4 (30 - 27)), and
+# the flux ratio of a typical faint galaxy, r - z = 0.6 or g - r = 0.7. Such a
+# galaxy then has one flux in every band, and the inverse-variance weights are
+# those of its best S/N. They are the same for every galaxy.
+DETECTION_SCALE = {
+    band: 10 ** (0.4 * (3.0 + colour))
+    for band, colour in (("z", -0.6), ("g", 0.7))
+}
 
 
 def hsc_columns(band):
@@ -505,7 +516,8 @@ def hsc_g_psf(psf, offset, scale, b_ln):
 
 
 class HscBand:
-    """The tile's prepared Subaru HSC coadd in z or g, one more band in the ngmix fit.
+    """The tile's prepared Subaru HSC coadd in z or g, one more band in the search
+    and in the ngmix fit.
 
     Opens the :class:`shapepipe.utilities.hsc.HscCoadd` prepared by the tile
     step, with its image, mask and variance planes mapped read-only from disk
@@ -560,6 +572,52 @@ class HscBand:
                 psf_offset=b.offsets[k],
                 unit_noise=None if noise is None else noise(*b.int_pos[k]),
                 psf_wrong=b.psf_wrong[k],
+            )
+
+    def patches(self, ra, dec, scale, noise):
+        """Yield a stamp dict of ``PATCH_SIZE`` pixels per position, times
+        ``scale``, for the search, or ``None`` where the coadd shows nothing.
+
+        As a patch of an r exposure, it has the PSF at its centre, centred on
+        its stamp and with a star's wing (:func:`.exposures.with_wing`).
+
+        @sc [decision:detection.per_image_detection]
+        """
+        from shapepipe.modules.ngmix_package.numba_metacal import psf_sigma
+
+        b = self._coadd.extract_stamps(
+            ra, dec, stamp_size=PATCH_SIZE, astrometric_offset=self.offset,
+            eval_psf=False,
+        )
+        world = self._coadd.wcs.all_pix2world(b.pixel_pos, 0)
+        for k in range(len(b.valid)):
+            weight = b.weight[k]
+            defect = (weight <= 0) | (b.flag[k] != 0)
+            if not b.valid[k] or defect.all():
+                yield None
+                continue
+            psf = self._coadd.psf.evaluate(*b.pixel_pos[k], stamp_size=STAMP_SIZE)
+            if psf is None:
+                yield None
+                continue
+            wcs = self._wcs.jacobian(world_pos=galsim.CelestialCoord(
+                *(x * galsim.degrees for x in world[k])
+            ))
+            psf = with_wing(psf[None], None, PATCH_SIZE)[0]
+            _, ok = psf_sigma(psf, np.array(
+                [[wcs.dudx, wcs.dudy], [wcs.dvdx, wcs.dvdy]]
+            ))
+            if not ok:
+                yield None
+                continue
+            yield dict(
+                gal=b.image[k].astype(np.float64) * scale,
+                weight=np.where(defect, 0.0, np.median(weight[~defect]) / scale**2),
+                flag=defect.astype(np.int32),
+                psf=np.pad(psf, (PATCH_SIZE - len(psf)) // 2),
+                wcs=wcs,
+                offset=b.offsets[k],
+                unit_noise=noise(*b.int_pos[k]),
             )
 
 
@@ -942,6 +1000,13 @@ class Ngmix:
             tally["iterated"] += len(batch)
             seen = [k for k, stamp in enumerate(stamps) if stamp.gals]
             tally["no_epoch"] += len(batch) - len(seen)
+            for band, coadd in hsc.items():
+                patch_noise = partial(self._exposures.noise_at, band, size=PATCH_SIZE)
+                for stamp, patch in zip(stamps, coadd.patches(
+                    ra, dec, DETECTION_SCALE[band], patch_noise,
+                )):
+                    if patch is not None:
+                        stamp.hsc[band] = patch
 
             def owner(k):
                 return lambda uv: grid.owns(
@@ -1381,10 +1446,17 @@ def fitted_epochs(stamp):
 
 
 def patch_observations(stamp, weight_source=WEIGHT_SOURCE):
-    """Build a detection patch's observations (no fourfold weight symmetrization)."""
-    return build_observations(
+    """Build a detection patch's observations (no fourfold weight
+    symmetrization): the r epochs', and after them one of each Subaru coadd."""
+    obs = build_observations(
         stamp, None, defect_weighting="hole", weight_source=weight_source,
     )
+    return [*obs, *(
+        make_ngmix_observation(
+            rng=None, defect_weighting="hole", weight_source="exposure_weight", **cut,
+        )
+        for cut in stamp.hsc.values()
+    )]
 
 
 def named_epochs(rows, stamp):
@@ -1450,7 +1522,9 @@ class NumbaBackend:
         for stamp, owns in zip(stamps, owners):
             try:
                 obs = patch_observations(stamp, self._weight_source)
-                rows = named_epochs(numba_metacal.detect_patch(obs, owns), stamp)
+                rows = named_epochs(
+                    numba_metacal.detect_patch(obs, owns, len(stamp.hsc)), stamp
+                )
             except Exception as err:
                 rows = err
             out.append(rows)
@@ -1512,6 +1586,7 @@ class JaxBackend(NumbaBackend):
             coadder = pid.coadder_from_arrays(
                 o["jac"], o["offset"], o["weight"], pid.defect_masks(gal_obs),
                 m["nvf"][:n_e], m["tables"][:n_e], m["sigma"][:n_e],
+                len(stamps[k].hsc),
             )
             out[k] = named_epochs(
                 pid.patch_rows(coadder, m["images"][:, :n_e], owners[k]), stamps[k]

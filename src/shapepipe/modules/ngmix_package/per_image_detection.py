@@ -14,6 +14,8 @@ image the shape is fitted on, and the selection response of the catalogue
 covers detection and deblending. This is metadetection (Sheldon et al. 2020)
 inside ShapePipe's multi-epoch fit: each epoch is metacalibrated on its own
 grid and fitted there, and only the decisions are taken on a coadd.
+The bands that measure the shapes also decide: a Subaru coadd in z or g enters
+the search as one more epoch, metacalibrated with its own PSF.
 
 The sky is searched in patches on a regular grid (:mod:`.exposures`), so the
 tile's own detection decides nothing about which rows exist. For one patch
@@ -23,7 +25,10 @@ and one metacalibrated image:
    Gaussians that are round on the sky: the outline filter (3 pixels FWHM)
    and the existence filter (matched to the round reconvolution PSF).
    The filtered patches are sampled onto a common grid aligned with the sky
-   and averaged with inverse-variance weights. The noise of the filtered
+   and averaged with inverse-variance weights, a Subaru coadd in units in which
+   a galaxy of typical colour has its r flux (``ngmix.DETECTION_SCALE``). The
+   weights are fixed before anything is detected, so the average is linear in
+   the images whatever the colours of a galaxy. The noise of the filtered
    coadd is known exactly from the metacalibration operator
    (:func:`filtered_noise`).
    An epoch is left out wherever interpolated pixels would supply more than
@@ -37,7 +42,7 @@ and one metacalibrated image:
    (``detection_package.choice``) with round filters:
    outlines and splitting from the outline filter at ``NSIG_OUTLINE``,
    existence from the existence filter at ``NSIG_EXIST``.
-   A detection whose epochs disagree about its flux is an asteroid, a piece of
+   A detection whose r epochs disagree about its flux is an asteroid, a piece of
    a satellite or bleed trail, or what is left of a cosmic ray, and becomes no
    row (:meth:`Coadder.disagree`). Neither does one that is brightest where it
    meets sky no epoch shows: it is the rest of an object whose centre is hidden.
@@ -58,7 +63,7 @@ and one metacalibrated image:
    and its UberSeg partition (every other footprint, detected or not, and the
    pixels nearer to them) as zero weight (:func:`row_on_stamp`). An epoch the
    coadd leaves out at that centre has no weight in the fit.
-5. A stamp in a second band (HSC z) takes no part in 1 to 3. It is cut at the
+5. A stamp in a second band (Subaru z or g) is cut at the
    same unsheared position as the row's stamp, metacalibrated like an epoch,
    and joins the row's fit with that row's centre and mask, unless its own
    defects hide the centre (:func:`visible`) or the coadd's PSF is
@@ -979,9 +984,13 @@ class Coadder:
         Stamp shape.
     bmasks : numpy.ndarray
         ``(E, N, N)`` ``INTERPOLATED`` and ``MISSING`` pixels of each epoch.
+    n_hsc : int, optional
+        How many Subaru coadds end the list of epochs.
 
     Attributes
     ----------
+    n_r : int
+        The number of r epochs, which come first.
     wmap : numpy.ndarray
         ``(5, E, n, n)``, for each metacalibrated image in ``METACAL_TYPES``
         order, each epoch's weight at each grid pixel, summing to 1 over the
@@ -994,8 +1003,9 @@ class Coadder:
     """
 
     def __init__(self, epochs, pixel_var, nvf, noise_tables, sigma_reconv,
-                 shape, bmasks):
+                 shape, bmasks, n_hsc=0):
         self.epochs = epochs
+        self.n_r = len(epochs) - n_hsc
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
         self.grid = grid = Grid(n, scale)
@@ -1005,7 +1015,7 @@ class Coadder:
         self.sigma_out = OUTLINE_FWHM_PX * FWHM_TO_SIGMA * scale
         self.sigma_ex = float(np.dot(self.weights, sigma_reconv))
         # The reconvolution PSF differs between epochs. These filters bring
-        # every epoch to one PSF, on which a constant source has one flux.
+        # every epoch to one PSF, on which a constant source has one flux in r.
         sr2 = np.asarray(sigma_reconv, dtype=float) ** 2
         self.sigma_same = np.sqrt(self.sigma_ex ** 2 + sr2.max() - sr2)
         self.var_same = pixel_var * [
@@ -1088,27 +1098,30 @@ class Coadder:
         return coadds
 
     def disagree(self, images, t, rows, cols, _ffts=None):
-        """Whether image ``t``'s epochs disagree about the flux at grid pixels ``(rows, cols)``.
+        """Whether image ``t``'s r epochs disagree about the flux at grid pixels ``(rows, cols)``.
 
         Each epoch's flux is read from its image at one PSF
         (``sigma_same``). Their scatter about the inverse-variance mean is a
         chi-square of one less than the number of epochs seen there, so a
-        detection on a single epoch passes.
+        detection on a single epoch, or on none, passes. A Subaru coadd is
+        another band, in which a source has another flux.
         """
         n = self.grid.n
         m = self._kernels_same[0][0].shape[0]
         at = self.grid.sky(rows, cols)
         flux_list = []
-        for e, (img, ep, k) in enumerate(zip(images, self.epochs, self._kernels_same)):
+        for e in range(self.n_r):
+            img, ep, k = images[e], self.epochs[e], self._kernels_same[e]
             if _ffts is not None and img.dtype == np.float32:
                 filt = fft.irfft2(_ffts[e] * k[0], s=(m, m))[:n, :n]
             else:
                 filt = gauss_filter(img, k)[0]
             flux_list.append(Sampler(*ep.pixel(*at))(filt))
         flux = np.array(flux_list)
-        seen = self.wmap[t][:, rows, cols] > 0
-        var = self.var_same[:, None]
-        mean = (seen * flux / var).sum(axis=0) / (seen / var).sum(axis=0)
+        seen = self.wmap[t][:self.n_r, rows, cols] > 0
+        var = self.var_same[:self.n_r, None]
+        ivar = (seen / var).sum(axis=0)
+        mean = (seen * flux / var).sum(axis=0) / np.where(ivar > 0, ivar, 1.0)
         chi2 = (
             seen * (flux - mean) ** 2 / (var + (FLUX_TOL * mean) ** 2)
         ).sum(axis=0)
@@ -1171,7 +1184,9 @@ def defect_masks(gal_obs_list):
     ])
 
 
-def coadder_from_arrays(jac, offset, weight, bmasks, nvf, tables, sigma_reconv):
+def coadder_from_arrays(
+    jac, offset, weight, bmasks, nvf, tables, sigma_reconv, n_hsc=0,
+):
     """The :class:`Coadder` of one patch from its epoch arrays.
 
     Parameters
@@ -1184,12 +1199,14 @@ def coadder_from_arrays(jac, offset, weight, bmasks, nvf, tables, sigma_reconv):
     nvf, tables, sigma_reconv
         Each epoch's metacalibration noise variance factor,
         :func:`filtered_noise` table and reconvolution PSF sigma [arcsec].
+    n_hsc
+        How many Subaru coadds end the list of epochs.
     """
     shape = weight.shape[1:]
     epochs = stamp_epochs(jac, offset, shape)
     pixel_var = [1.0 / np.median(w[w > 0]) for w in weight]
     return Coadder(
-        epochs, pixel_var, nvf, tables, sigma_reconv, shape, bmasks
+        epochs, pixel_var, nvf, tables, sigma_reconv, shape, bmasks, n_hsc
     )
 
 
@@ -1216,12 +1233,14 @@ class Row(dict):
     pixels), ``mask`` (UberSeg mask on the common grid, within ``MASK_HALF``
     of the pixel nearest the centre), ``frac`` (centre minus that pixel,
     ``(row, col)``), ``scale`` (the grid's [arcsec]) and ``epochs`` (indices
-    of the epochs whose light the coadd holds at the centre).
+    of the r epochs whose light the coadd holds at the centre).
     """
 
 
 def patch_rows(coadder, ims, owns):
     """The rows of a patch's five images.
+
+    What no r epoch shows is no row, but stays a neighbour of the others.
 
     Parameters
     ----------
@@ -1252,7 +1271,7 @@ def patch_rows(coadder, ims, owns):
             if not mine:
                 continue
             iy, ix = np.clip(np.rint(c).astype(int), 0, grid.n - 1)
-            epochs = np.flatnonzero(coadder.wmap[t, :, iy, ix] > 0)
+            epochs = np.flatnonzero(coadder.wmap[t, :coadder.n_r, iy, ix] > 0)
             if len(epochs) == 0:
                 continue
             rows.append(Row(
