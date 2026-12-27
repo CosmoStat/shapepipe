@@ -413,7 +413,6 @@ class Stream:
         self.done = set()
         self.taken = {}        # {shard: the job that has it}
         self.ready = set()
-        self.late = set()      # its job has left the queue without COMPLETE.json
         self.fetching = {}     # {shard: process}
         self.delivering = {}
         self.failed = collections.Counter()
@@ -435,7 +434,7 @@ class Stream:
               flush=True)
 
     def set_aside(self):
-        return {s for s, n in self.failed.items() if n >= self.attempts}
+        return {s for s, n in self.failed.items() if n >= self.attempts} - self.done
 
     def make_room(self, shard=None):
         """Delete the coadds of complete shards, then what no shard needs until one
@@ -471,6 +470,12 @@ class Stream:
         # In this order: a job that has a shard is in the queue, or was.
         self.ready, self.taken = c.handed()
         queued = c.queued()
+        # The shared disk shows this machine what a job wrote in a folder minutes late,
+        # but at once after a write from here.
+        for s, job in self.taken.items():
+            if job not in queued:
+                (mine := c.root / s / ".look").touch()
+                mine.unlink()
         for s in self.find_done():
             lost = c.status(s).get("compressed") is False
             print(f"[done] {s}" + (f", but not all its images were compressed: "
@@ -486,8 +491,7 @@ class Stream:
             if s in self.done:
                 (c.root / "queue" / f"{s}.{job}").unlink()
                 del self.taken[s]
-            # The shared disk shows new files late: believe it one pass later.
-            elif job not in queued and s in self.late:
+            elif job not in queued:
                 self.fail(s, f"job {job} ended without its catalogues")
                 del self.taken[s]
                 was = c.root / "queue" / f"{s}.{job}"
@@ -496,7 +500,6 @@ class Stream:
                 else:
                     was.rename(c.root / "queue" / s)
                     self.ready.add(s)
-        self.late = {s for s, job in self.taken.items() if job not in queued}
         self.drop(self.ready & self.done)
         return queued
 

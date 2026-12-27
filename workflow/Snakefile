@@ -250,9 +250,9 @@ else:
                 "photometry only, no multi-band photometry.")
 
 HSC_DIRS = {band: config.get(f"hsc_{band}_dir") or "" for band in "zg"}
-# The PSF of Subaru g follows each galaxy's colour on data; without these numbers in the
+# The PSF of Subaru g follows each galaxy's colour; without these numbers in the
 # weights every galaxy would take the mean colour of its magnitude.
-G_PSF_COLOUR = bool(HSC_DIRS["g"]) and CHROMATIC_PSF and INPUT_TYPE == "data"
+G_PSF_COLOUR = bool(HSC_DIRS["g"]) and CHROMATIC_PSF and config["hsc_g_colour"]
 if G_PSF_COLOUR and PHOTOZ:
     with zipfile.ZipFile(PHOTOZ_WEIGHTS) as _weights:
         if "b_ln_hsc_g.npy" not in _weights.namelist():
