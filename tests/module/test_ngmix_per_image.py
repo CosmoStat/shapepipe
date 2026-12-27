@@ -563,7 +563,7 @@ def test_z_joins_every_row_where_it_is(field, monkeypatch):
 def test_a_galaxy_too_faint_in_r_is_found_with_z(tmp_path, monkeypatch):
     """The search averages r and z: a red galaxy below the r threshold is a row
     on all five images once z is searched too, and is fitted in both."""
-    faint = [(2.0, -4.0, 25.0, 0.3, 0.1, 0.0)]
+    faint = [(2.0, -4.0, 8.0, 0.3, 0.1, 0.0)]
     root = draw(tmp_path / "exp", faint)
     z = type("Red", (ZBand,), {"galaxies": [(*faint[0][:2], 60.0, *faint[0][3:])]})
     monkeypatch.setattr(sp, "HscBand", z)
