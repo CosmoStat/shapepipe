@@ -1015,10 +1015,10 @@ class Coadder:
         self.sigma_out = OUTLINE_FWHM_PX * FWHM_TO_SIGMA * scale
         self.sigma_ex = float(np.dot(self.weights, sigma_reconv))
         # The reconvolution PSF differs between epochs. These filters bring
-        # every epoch to one PSF, on which a constant source has one flux in r.
-        sr2 = np.asarray(sigma_reconv, dtype=float) ** 2
+        # every r epoch to one PSF, on which a constant source has one flux.
+        sr2 = np.asarray(sigma_reconv[:self.n_r], dtype=float) ** 2
         self.sigma_same = np.sqrt(self.sigma_ex ** 2 + sr2.max() - sr2)
-        self.var_same = pixel_var * [
+        self.var_same = pixel_var[:self.n_r] * [
             noise_at(t, s) for t, s in zip(noise_tables, self.sigma_same)
         ]
 
@@ -1027,16 +1027,15 @@ class Coadder:
         point = np.sqrt(2.0) * self.sigma_ex
         self._sample = [Sampler(*grid.coords_in(e)) for e in epochs]
         self._kernels = []
-        self._kernels_same = []
+        self._kernels_same = [
+            gauss_kernels(n, e, [s]) for e, s in zip(epochs, self.sigma_same)
+        ]
         seen_maps = []
-        for e, b, s_same in zip(epochs, bmasks, self.sigma_same):
+        for e, b in zip(epochs, bmasks):
             k2 = _gauss_k2(n, e)
             self._kernels.append([
                 np.exp(-0.5 * self.sigma_out * self.sigma_out * k2).astype(np.float32),
                 np.exp(-0.5 * self.sigma_ex * self.sigma_ex * k2).astype(np.float32),
-            ])
-            self._kernels_same.append([
-                np.exp(-0.5 * s_same * s_same * k2).astype(np.float32)
             ])
             k_pt = (
                 np.exp(-0.5 * point * point * k2).astype(np.float32)
@@ -1119,7 +1118,7 @@ class Coadder:
             flux_list.append(Sampler(*ep.pixel(*at))(filt))
         flux = np.array(flux_list)
         seen = self.wmap[t][:self.n_r, rows, cols] > 0
-        var = self.var_same[:self.n_r, None]
+        var = self.var_same[:, None]
         ivar = (seen / var).sum(axis=0)
         mean = (seen * flux / var).sum(axis=0) / np.where(ivar > 0, ivar, 1.0)
         chi2 = (
