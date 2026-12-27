@@ -672,7 +672,8 @@ def prepare_hsc(
             dec_ref = dec_ref - dd_mas / 3.6e6
         offset = galaxy_astrometric_offset(coadd, ra_ref, dec_ref)
         coadd.missing_light = missing_light(
-            coadd, cat["XWIN_WORLD"][star], cat["YWIN_WORLD"][star]
+            coadd, cat["XWIN_WORLD"][star], cat["YWIN_WORLD"][star],
+            cat["XWIN_WORLD"], cat["YWIN_WORLD"],
         )
     except TooFewMatches as err:
         pkl.write_bytes(pickle.dumps(str(err)))
