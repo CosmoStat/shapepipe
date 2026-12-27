@@ -297,11 +297,14 @@ def _scene(objects, seed=5, z_phase=(0.3, -0.4)):
 
 
 def _rows(stamp, backend="numba"):
+    """Rows searched on the stamp's r epochs and fitted on all its bands."""
     be = sp_ngmix.make_backend(
         backend, per_image=True, weight_source="exposure_weight",
         defect_weighting=sp_ngmix.DEFECT_WEIGHTING,
     )
+    hsc, stamp.hsc = stamp.hsc, {}
     rows = be.detect([stamp], [lambda uv: np.ones(len(uv), bool)])[0]
+    stamp.hsc = hsc
     for row in rows:
         sp_ngmix.place(row, *row["sky"])
     prior, rng = sp_ngmix.object_prior(stamp)
@@ -321,7 +324,7 @@ RED_PAIR = [
 
 @pytest.mark.parametrize("backend", ["numba", "jax"])
 @pytest.mark.usefixtures("small_jax_batches")
-def test_z_changes_no_decision_and_joins_every_row(backend):
+def test_z_joins_the_fit_of_every_row(backend):
     if backend == "jax":
         pytest.importorskip("jax")
     stamp, z = _scene(RED_PAIR)
