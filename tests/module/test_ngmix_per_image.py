@@ -565,8 +565,15 @@ def test_a_galaxy_too_faint_in_r_is_found_with_z(tmp_path, monkeypatch):
     on all five images once z is searched too, and is fitted in both."""
     faint = [(2.0, -4.0, 8.0, 0.3, 0.1, 0.0)]
     root = draw(tmp_path / "exp", faint)
-    z = type("Red", (ZBand,), {"galaxies": [(*faint[0][:2], 60.0, *faint[0][3:])]})
-    monkeypatch.setattr(sp, "HscBand", z)
+
+    class Red(ZBand):
+        galaxies = [(*faint[0][:2], 60.0, *faint[0][3:])]
+
+        def patches(self, ra, dec, scale, noise):
+            """As deep as r, for a galaxy of typical colour."""
+            return super().patches(ra, dec, 1.0, noise)
+
+    monkeypatch.setattr(sp, "HscBand", Red)
     rows = [(9.0, -8.0)]
     alone, both = (run(root, rows, patches=(MID,), z=path) for path in (None, "z"))
     for t in nm.METACAL_TYPES:
