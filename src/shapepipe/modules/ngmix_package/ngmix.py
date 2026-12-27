@@ -38,10 +38,10 @@ from shapepipe.modules.ngmix_package.exposures import (
     DOUBLE,
     N_PATCHES,
     PATCH_SIZE,
+    WING_SIZE,
     PatchGrid,
     offset_sky,
     sky_offset,
-    with_wing,
 )
 from shapepipe.modules.ngmix_package.per_image_detection import (
     INTERPOLATED,
@@ -580,11 +580,13 @@ class HscBand:
         ``scale``, for the search, or ``None`` where the coadd shows nothing.
 
         As a patch of an r exposure, it has the PSF at its centre, centred on
-        its stamp and with a star's wing (:func:`.exposures.with_wing`).
+        its stamp and with the light that the coadd's stars have beyond it
+        (:func:`shapepipe.utilities.hsc.missing_light`).
 
         @sc [decision:detection.per_image_detection]
         """
         from shapepipe.modules.ngmix_package.numba_metacal import psf_sigma
+        from shapepipe.utilities.hsc import with_missing_light
 
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=PATCH_SIZE, astrometric_offset=self.offset,
@@ -604,7 +606,7 @@ class HscBand:
             wcs = self._wcs.jacobian(world_pos=galsim.CelestialCoord(
                 *(x * galsim.degrees for x in world[k])
             ))
-            psf = with_wing(psf[None], None, PATCH_SIZE)[0]
+            psf = with_missing_light(psf, self._coadd.missing_light, WING_SIZE)
             _, ok = psf_sigma(psf, np.array(
                 [[wcs.dudx, wcs.dudy], [wcs.dvdx, wcs.dvdy]]
             ))

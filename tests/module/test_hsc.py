@@ -783,6 +783,42 @@ def test_a_coadd_over_part_of_a_tile_is_aligned_by_the_galaxies_there(tmp_path):
         hsc.galaxy_astrometric_offset(coadd, ra[:2000], dec[:2000])
 
 
+def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
+    """Stars with a wing beyond the coadd's PSF: the PSF for the search has it."""
+    shape = (400, 400)
+    path = tmp_path / "hsc_tile.fits"
+    spec = [{"detector": 0, "weight": 10.0, "rot_deg": 0.0, "ccd_scale": 0.168,
+             "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
+             "basis": _gaussian_stamp_grid(81, 4.0)[None], "degree": 0}]
+    _write_synthetic_hsc_coadd(path, spec, shape=shape)
+    psf = hsc.HscCoadd(path).psf
+    yy, xx = np.mgrid[-50:51, -50:51]
+
+    def star(dx, dy):
+        r = np.hypot(xx - dx, yy - dy)
+        return psf.evaluate(200, 200, stamp_size=101, offset=(dx, dy)) + np.where(
+            (r > 9) & (r < 42), 4e-3 * np.maximum(r, 1.0) ** -2.0, 0.0
+        )
+
+    image = np.random.default_rng(3).normal(0.0, 0.2, shape)
+    x, y = (a.ravel() for a in np.meshgrid([60, 200, 340], [60, 200, 340]))
+    for k, (a, b) in enumerate(zip(x, y)):
+        image[b - 50:b + 51, a - 50:a + 51] += 1e5 * (1 + k) * star(0.3, -0.2)
+    _write_synthetic_hsc_coadd(path, spec, shape=shape, image=image.astype(np.float32))
+    coadd = hsc.HscCoadd(path)
+    ra, dec = coadd.wcs.all_pix2world(x + 0.3, y - 0.2, 0)
+    missing = hsc.missing_light(coadd, ra, dec)
+    at = (hsc.MISSING_LIGHT_RINGS[1:] + hsc.MISSING_LIGHT_RINGS[:-1]) / 2
+    np.testing.assert_allclose(missing[1:], 4e-3 * at[1:] ** -2.0, rtol=0.15)
+    full = hsc.with_missing_light(psf.evaluate(200, 200, stamp_size=51), missing, 101)
+    truth = star(0.0, 0.0) / star(0.0, 0.0).sum()
+    r = np.hypot(xx, yy)
+    for lo, hi in ((0, 6), (12, 20), (20, 35)):
+        ring = (r >= lo) & (r < hi)
+        assert full[ring].sum() == pytest.approx(truth[ring].sum(), rel=0.05)
+    assert np.all(hsc.missing_light(coadd, [], []) == 0)
+
+
 def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
     """HscCoadd -> extract_stamps -> export_ngmix_sqlite plugs into Ngmix."""
     shape = (256, 256)

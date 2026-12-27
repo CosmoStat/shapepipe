@@ -49,6 +49,10 @@ PSF_WRONG_REACH = 1.5
 # (2.016") circular aperture, so each visit enters the coadd weighted by 1/f_ap12.
 HSC_PHOTOCALIB_APERTURE_RADIUS = 12.0
 
+# Rings [pixels] in which :func:`missing_light` compares a coadd's stars with its
+# PSF: from where the PSF's taper begins to where a star of r = 17 is lost in noise.
+MISSING_LIGHT_RINGS = np.array([8, 10, 12, 14, 16, 18, 20, 23, 27, 33, 42])
+
 # A visit's PSFEx model holds where its total light is within this share of that
 # at the middle of the chip's stars. Against the sizes of 25,048 stars on 130
 # coadds, that of the coadd's PSF scatters by 1.7% where every visit holds, and is
@@ -1211,6 +1215,7 @@ class HscCoadd:
         self._variance = None
         self._plane_stem = None
         self.offset = None
+        self.missing_light = np.zeros(len(MISSING_LIGHT_RINGS) - 1)
 
         if fitsio is not None:
             with fitsio.FITS(self.path, "r") as f:
@@ -1900,6 +1905,73 @@ class HscCoadd:
         return paths
 
 
+def _centroid(image, weight, offset):
+    """``(row, col)`` of an object near a stamp's centre, by an iterated Gaussian
+    window (sigma 3 pixels) from ``offset`` off it; ``None`` where a bad pixel
+    lies in the core or the window walks away."""
+    h = len(image) // 2
+    if np.any(weight[h - 3:h + 4, h - 3:h + 4] <= 0):
+        return None
+    yy, xx = np.mgrid[0:len(image), 0:len(image)].astype(np.float64)
+    yc, xc = h + float(offset[0]), h + float(offset[1])
+    for _ in range(5):
+        w = np.exp(-0.5 * ((xx - xc) ** 2 + (yy - yc) ** 2) / 9.0) * (weight > 0)
+        s = float(np.sum(w * image))
+        if not s > 0:
+            return None
+        yc, xc = float(np.sum(w * image * yy) / s), float(np.sum(w * image * xx) / s)
+        if abs(xc - h) > 3.5 or abs(yc - h) > 3.5:
+            return None
+    return yc, xc
+
+
+def missing_light(coadd, ra, dec):
+    """The light of a coadd's stars that its PSF doesn't have, as a share of a
+    star's flux per pixel in each of :data:`MISSING_LIGHT_RINGS`.
+
+    The coadd's PSF ends in a taper at 2 to 3.4 arcsec, where stars shine on.
+    Metacalibration leaves what the PSF lacks in the sheared images as a ring,
+    in which the search finds objects. How much is missing grows with the
+    seeing, so each coadd's own stars, at ``ra`` and ``dec``, say it: the median
+    over them of star minus PSF, both at one flux within 5 pixels.
+    """
+    size = 2 * MISSING_LIGHT_RINGS[-1] + 7
+    h = size // 2
+    b = coadd.extract_stamps(np.asarray(ra), np.asarray(dec), stamp_size=size, eval_psf=False)
+    yy, xx = np.mgrid[0:size, 0:size]
+    out = []
+    for i in np.flatnonzero(b.valid):
+        im = b.image[i].astype(np.float64)
+        centre = _centroid(im, b.weight[i], b.offsets[i])
+        if centre is None:
+            continue
+        r = np.hypot(yy - centre[0], xx - centre[1])
+        psf = coadd.psf.evaluate(
+            *b.pixel_pos[i], stamp_size=size, offset=(centre[1] - h, centre[0] - h)
+        )
+        if psf is None or np.any((r < MISSING_LIGHT_RINGS[-1]) & (b.weight[i] <= 0)):
+            continue
+        im -= np.median(im[r > MISSING_LIGHT_RINGS[-1]])
+        core = r < 5
+        rest = im / (np.sum(im[core] * psf[core]) / np.sum(psf[core] ** 2)) - psf
+        ring = np.digitize(r, MISSING_LIGHT_RINGS)
+        out.append([np.median(rest[ring == k]) for k in range(1, len(MISSING_LIGHT_RINGS))])
+    return np.median(out, axis=0) if out else np.zeros(len(MISSING_LIGHT_RINGS) - 1)
+
+
+def with_missing_light(psf, missing, size):
+    """A centred PSF stamp, ``size`` pixels wide and of unit sum, with the light
+    that :func:`missing_light` measured added."""
+    pad = (size - len(psf)) // 2
+    at = np.arange(size) - size // 2
+    edges = MISSING_LIGHT_RINGS
+    out = np.pad(psf, pad) + np.interp(
+        np.hypot(at, at[:, None]), [edges[0], *(edges[:-1] + edges[1:]) / 2, edges[-1]],
+        [0.0, *missing, 0.0],
+    )
+    return out / out.sum()
+
+
 def galaxy_astrometric_offset(coadd, ra_gal, dec_gal):
     """Per-Tile Astrometric Offset of an HSC Coadd, Measured on Galaxies.
 
@@ -1930,28 +2002,14 @@ def galaxy_astrometric_offset(coadd, ra_gal, dec_gal):
     size = 21
     h = size // 2
     bundle = coadd.extract_stamps(ra_gal, dec_gal, stamp_size=size, eval_psf=False)
-    yy, xx = np.mgrid[0:size, 0:size].astype(np.float64)
     x_meas, y_meas, keep = [], [], []
     for i in np.flatnonzero(bundle.valid):
         im = bundle.image[i].astype(np.float64)
-        if np.any(bundle.weight[i][h - 3:h + 4, h - 3:h + 4] <= 0):
-            continue
         border = np.concatenate([im[0], im[-1], im[:, 0], im[:, -1]])
-        im = im - np.median(border)
-        xc = h + float(bundle.offsets[i, 1])
-        yc = h + float(bundle.offsets[i, 0])
-        for _ in range(5):
-            w = np.exp(-0.5 * ((xx - xc) ** 2 + (yy - yc) ** 2) / 9.0)
-            w *= bundle.weight[i] > 0
-            s = float(np.sum(w * im))
-            if not s > 0:
-                break
-            xc, yc = float(np.sum(w * im * xx) / s), float(np.sum(w * im * yy) / s)
-            if abs(xc - h) > 3.5 or abs(yc - h) > 3.5:
-                break
-        else:
-            x_meas.append(bundle.int_pos[i, 1] + xc - h)
-            y_meas.append(bundle.int_pos[i, 0] + yc - h)
+        centre = _centroid(im - np.median(border), bundle.weight[i], bundle.offsets[i])
+        if centre is not None:
+            y_meas.append(bundle.int_pos[i, 0] + centre[0] - h)
+            x_meas.append(bundle.int_pos[i, 1] + centre[1] - h)
             keep.append(i)
     keep = np.asarray(keep, dtype=int)
     ra_hsc, dec_hsc = coadd.wcs.all_pix2world(

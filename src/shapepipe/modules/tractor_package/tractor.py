@@ -638,13 +638,14 @@ def prepare_hsc(
     headers_path: str | Path | None = None,
 ) -> Path:
     """Align the tile's Subaru coadd in ``band``, z or g, to its bright resolved
-    galaxies and write it to ``prepared_dir``.
+    galaxies, measure the light its PSF lacks on its stars, and write it to
+    ``prepared_dir``.
 
     Returns ``hsc_<band>.pkl``, which :meth:`HscCoadd.load_prepared` opens. A tile
     without a coadd, or with one that can't be aligned, has the reason there.
     """
     from shapepipe.utilities.hsc import (
-        HscCoadd, TooFewMatches, galaxy_astrometric_offset,
+        HscCoadd, TooFewMatches, galaxy_astrometric_offset, missing_light,
     )
 
     pkl = Path(prepared_dir) / f"hsc_{band}.pkl"
@@ -655,7 +656,9 @@ def prepare_hsc(
     bright = (cat["FLAGS"] == 0) & (cat["SNR_WIN"] > 50)
     radius = cat["FLUX_RADIUS"]
     counts, edges = np.histogram(radius[bright], bins=np.arange(0.5, 6.0, 0.05))
-    ref = bright & (radius > 1.3 * (edges[np.argmax(counts)] + 0.025))
+    locus = edges[np.argmax(counts)] + 0.025
+    ref = bright & (radius > 1.3 * locus)
+    star = bright & (cat["SNR_WIN"] > 500) & (np.abs(radius / locus - 1) < 0.1)
     try:
         if path is None:
             raise TooFewMatches(f"no Subaru {band} coadd in {hsc_dir}.")
@@ -668,6 +671,9 @@ def prepare_hsc(
             ra_ref = (ra_ref - da_mas / (3.6e6 * np.cos(np.deg2rad(dec_ref)))) % 360.0
             dec_ref = dec_ref - dd_mas / 3.6e6
         offset = galaxy_astrometric_offset(coadd, ra_ref, dec_ref)
+        coadd.missing_light = missing_light(
+            coadd, cat["XWIN_WORLD"][star], cat["YWIN_WORLD"][star]
+        )
     except TooFewMatches as err:
         pkl.write_bytes(pickle.dumps(str(err)))
     else:
