@@ -585,9 +585,8 @@ def test_stream_sets_a_shard_aside_after_two_failures(stream, capsys):
     for _ in range(2):
         assert stream.run() == A
         s.step()
-        stream.end(A, complete=False)
-        s.step()
         assert not s.set_aside()
+        stream.end(A, complete=False)
         s.step()
     assert s.set_aside() == {A}
     assert stream.run() == B
