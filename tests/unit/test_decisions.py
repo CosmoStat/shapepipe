@@ -16,6 +16,7 @@ from tests.helpers.decisions import (
     repository_errors,
     scan_tags,
     tag_errors,
+    universe_errors,
     value_errors,
 )
 
@@ -692,3 +693,19 @@ def test_decision_ids_cover_nested_analysis_paths():
     assert decision_ids(
         {"decisions": {"outer": {}}, "analyses": {"child": {"decisions": {"inner": {}}}}}
     ) == {"outer", "child.inner"}
+
+
+def test_universe_errors_rejects_excluded_option():
+    record = {
+        "decisions": {
+            "choice": {
+                "options": {
+                    "active": {"label": "Active"},
+                    "retired": {"label": "Retired", "excluded": "No longer selectable."},
+                }
+            }
+        }
+    }
+    assert universe_errors(record, {"decisions": {"choice": "active"}}) == []
+    problem, = universe_errors(record, {"decisions": {"choice": "retired"}})
+    assert "choice" in problem and "excluded" in problem

@@ -798,6 +798,14 @@ def universe_errors(record, universe):
                 f"{location}: pinned option {pinned[location]!r} is not in "
                 "ASTRA options"
             )
+        elif (
+            isinstance(options[pinned[location]], dict)
+            and options[pinned[location]].get("excluded")
+        ):
+            errors.append(
+                f"{location}: pinned option {pinned[location]!r} is excluded "
+                "in astra.yaml"
+            )
     return errors
 
 
