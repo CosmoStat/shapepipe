@@ -1060,7 +1060,7 @@ class Ngmix:
             hsc_stamps = {
                 band: coadd.stamps(
                     ra_s, dec_s,
-                    noise=partial(self._exposures.noise_at, band, size=STAMP_SIZE),
+                    noise=partial(self._exposures.coadd_noise_at, band, size=STAMP_SIZE),
                     b_ln=(
                         sed["b_ln_hsc_g"]
                         if band == "g" and self._hsc_g_colour else None
