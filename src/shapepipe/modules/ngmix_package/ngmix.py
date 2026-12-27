@@ -151,12 +151,13 @@ PATCH_BATCH = 24
 
 # What the search multiplies a Subaru coadd's pixels by before it averages them
 # with the r exposures': the coadd's zero point to r's, 10^(0.4 (30 - 27)), and
-# the flux ratio of a typical faint galaxy, r - z = 0.6 or g - r = 0.7. Such a
-# galaxy then has one flux in every band, and the inverse-variance weights are
-# those of its best S/N. They are the same for every galaxy.
+# the flux ratio of a typical faint galaxy, r - z = 0.55 or g - r = 0.6, the
+# medians at r = 23 to 24.5 of COSMOS2020's galaxies as Narcissus draws them.
+# Such a galaxy then has one flux in every band, and the inverse-variance
+# weights are those of its best S/N. They are the same for every galaxy.
 DETECTION_SCALE = {
     band: 10 ** (0.4 * (3.0 + colour))
-    for band, colour in (("z", -0.6), ("g", 0.7))
+    for band, colour in (("z", -0.55), ("g", 0.6))
 }
 
 
