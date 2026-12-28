@@ -29,8 +29,10 @@ and one metacalibrated image:
    a galaxy of typical colour has its r flux (``ngmix.DETECTION_SCALE``). The
    weights are fixed before anything is detected, so the average is linear in
    the images whatever the colours of a galaxy. The noise of the filtered
-   coadd is known exactly from the metacalibration operator
-   (:func:`filtered_noise`).
+   coadd follows from the metacalibration operator (:func:`filtered_noise`),
+   exactly for white noise. A Subaru coadd's correlated noise is 5 to 7% weaker,
+   so where Subaru dominates the thresholds lie that much higher, on all five
+   images alike.
    An epoch is left out wherever interpolated pixels would supply more than
    ``DEFECT_SHARE`` of a point source's light, or light is missing within
    ``MISSING_LIGHT_REACH`` (:func:`sees`), so a cosmic ray is not an

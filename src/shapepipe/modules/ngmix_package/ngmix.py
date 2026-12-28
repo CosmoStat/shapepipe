@@ -1012,7 +1012,10 @@ class Ngmix:
             seen = [k for k, stamp in enumerate(stamps) if stamp.gals]
             tally["no_epoch"] += len(batch) - len(seen)
             for band, coadd in hsc.items():
-                patch_noise = partial(self._exposures.coadd_noise_at, band, size=PATCH_SIZE)
+                patch_noise = partial(
+                    self._exposures.coadd_noise_at, self._file_number_string, band,
+                    size=PATCH_SIZE,
+                )
                 for stamp, patch in zip(stamps, coadd.patches(
                     ra, dec, DETECTION_SCALE[band], patch_noise,
                 )):
@@ -1070,7 +1073,10 @@ class Ngmix:
             hsc_stamps = {
                 band: coadd.stamps(
                     ra_s, dec_s,
-                    noise=partial(self._exposures.coadd_noise_at, band, size=STAMP_SIZE),
+                    noise=partial(
+                        self._exposures.coadd_noise_at, self._file_number_string, band,
+                        size=STAMP_SIZE,
+                    ),
                     b_ln=(
                         sed["b_ln_hsc_g"]
                         if band == "g" and self._hsc_g_colour else None

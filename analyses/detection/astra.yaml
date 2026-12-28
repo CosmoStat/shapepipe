@@ -77,10 +77,16 @@ decisions:
       neither where one looks nor whose light is cut depends on another detection. Every object
       is then metacalibrated and fitted on a 51-pixel stamp of its own, with its image's centre
       and neighbour mask. Each image detects on the inverse-variance coadd of the epochs' metacalibrated
-      patches, by the two-filter rules of the tile detection with round filters: outlines and
+      patches, with the Subaru g and z coadds that the fit uses added to it, by the two-filter rules of the
+      tile detection with round filters: outlines and
       splitting through a 3-pixel Gaussian at 4.5833 sigma, existence through a Gaussian of the
       reconvolution PSF's size at 4 sigma, both in units of the filtered noise computed from the
-      metacalibration operator. An epoch is left out of the
+      metacalibration operator. A Subaru coadd enters in units in which a typical faint galaxy
+      (g - r = 0.6, r - z = 0.55) has its r flux, with its inverse variance as weight, so the sum
+      is linear and fixed before anything is detected. Its PSF includes the light that the
+      coadd's stars have beyond the PSF model. On 20 simulated tiles m of r + g + z is
+      +0.006 +- 0.003 and of r alone -0.000 +- 0.003 (paired difference 0.006 +- 0.004); on real
+      tiles searching and fitting g adds 20 +- 4% shear information to r and 7 +- 2% to r + z. An epoch is left out of the
       coadd, and of the fit of an object centred there, wherever flagged pixels supply 10% or
       more of a point source's light. Every object
       an image finds is a row of the tile object nearest to it on the unsheared sky, which only

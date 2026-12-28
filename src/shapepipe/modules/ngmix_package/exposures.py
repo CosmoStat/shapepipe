@@ -383,9 +383,9 @@ class Exposures:
                 )
         return out
 
-    def coadd_noise_at(self, band, row, col, size):
-        """:meth:`noise_at` for the Subaru coadd in ``band``, correlated between
-        pixels as its noise is.
+    def coadd_noise_at(self, tile, band, row, col, size):
+        """:meth:`noise_at` for a tile's Subaru coadd in ``band``, correlated
+        between pixels as its noise is.
 
         Metacalibration shears an image's noise with it and adds a noise image to
         cancel that. The two cancel if they have the same power spectrum: white
@@ -399,7 +399,7 @@ class Exposures:
             np.fft.irfft2(
                 np.fft.rfft2(white) * coadd_noise_filter(band, wide), s=(wide, wide)
             )[inside, inside]
-            for white in self.noise_at(band, row, col, wide)
+            for white in self.noise_at(f"{tile}{band}", row, col, wide)
         ]
 
     def stamps(self, ra, dec, size, margin=0, sed=None):

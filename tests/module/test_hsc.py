@@ -836,6 +836,23 @@ def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
         assert cut["psf"][wing].sum() == pytest.approx(truth[wing].sum(), rel=0.1)
         flux = np.sum((cut["gal"] * cut["psf"])[core]) / np.sum(cut["psf"][core] ** 2)
         assert flux == pytest.approx(1e4 * (1 + k), rel=0.01)
+    # the search: the same stars and noise times one number, the weight with them
+    share = 1 + truth[r >= 5].sum() - psf.evaluate(1000, 1000, stamp_size=51)[r >= 5].sum()
+    unit = lambda *_: [np.zeros((sp_ngmix.PATCH_SIZE,) * 2)] * 2  # noqa: E731
+    fit = next(band.stamps(ra[:1], dec[:1]))["weight"].max()
+    plain = band.patches(ra[:1], dec[:1], 1.0, unit)
+    scaled = band.patches(ra[:1], dec[:1], 20.0, unit)
+    for one, many in zip(plain, scaled):
+        np.testing.assert_allclose(many["gal"], 20 * one["gal"])
+        np.testing.assert_allclose(many["weight"], one["weight"] / 400)
+        assert one["psf"].sum() == pytest.approx(1.0, abs=1e-6)
+        # the fit divides its pixels by the light's share, the search doesn't
+        assert fit == pytest.approx(one["weight"].max() * share**2, rel=0.01)
+    # a galaxy of g - r = 0.6, r - z = 0.55 has one flux in r (zero point 30) and
+    # in the coadds (27) times this
+    for name, mag in (("g", 24.6), ("z", 23.45)):
+        flux = 10 ** (0.4 * (27 - mag)) * sp_ngmix.DETECTION_SCALE[name]
+        assert flux == pytest.approx(10 ** (0.4 * (30 - 24.0)))
     assert np.all(hsc.missing_light(coadd, [], [], *everything) == 0)
 
 

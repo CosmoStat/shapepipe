@@ -44,7 +44,8 @@ decisions:
       Empty in the committed config (the workflow's `hsc_z_dir`, exported to NGMIX_RUNNER.HSC_Z_DIR), so
       the fit is CFIS r only. Set, each object the tile's WISHES HSC z coadd covers is fitted
       on its r epochs and its z coadd stamp as one Gaussian with one flux per band, each band
-      metacalibrated with its own PSF, so the response is the joint one. Detection is in r. Under
+      metacalibrated with its own PSF, so the response is the joint one. Per-image detection searches
+      the sum of the fitted bands (per_image_detection in analyses/detection). Under
       per-image detection each row's centre and neighbour mask, found on its own metacalibrated
       image, are carried to the z stamp, and z is left out of a row whose centre its flagged pixels
       hide. Reflection ghosts, satellite trails and rings that Subaru z (or Subaru g, when prepared)
