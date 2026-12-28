@@ -34,6 +34,7 @@ DEFAULT_BAD_MASK_PLANES = (
     "SUSPECT",
     "UNMASKEDNAN",
     "LONE_LIGHT",
+    "STAR_TRAIL",
 )
 
 _KEY_VAL_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$")
@@ -58,6 +59,17 @@ MISSING_LIGHT_RINGS = np.array([8, 10, 12, 14, 16, 18, 20, 23, 27, 33, 42])
 # exactly, the light it then finds is -0.09 +- 0.08% of the flux in g and
 # 0.05 +- 0.06% in z; with no sky taken off it is -0.49 and -0.32%.
 EMPTY_SKY = 3.0
+
+# A star brighter than this in Gaia's G leaves charge along its chip's column, in
+# every row that is read out after its own (:meth:`HscCoadd.mask_star_trails`). In
+# g the trail has 0.3 to 0.8 of the sky's noise per pixel for stars of G < 11, 0.1
+# at 11.5 and 0.02 at 12.5, and a third of it is left 3,000 rows on.
+TRAIL_GMAX = 12.0
+
+# Columns masked to either side of the star's own: four fifths of the trail's light.
+# Two more would mask over a tenth of every stamp that a trail crosses, and with it
+# the band (``EPOCH_MASKED_FRACTION_CUT``).
+TRAIL_REACH = 2
 
 # A visit's PSFEx model holds where its total light is within this share of that
 # at the middle of the chip's stars. Against the sizes of 25,048 stars on 130
@@ -1287,6 +1299,45 @@ class HscCoadd:
         if self._variance is None:
             self._variance = self._plane("variance", 3, np.float32)
         return self._variance
+
+    def mask_star_trails(self, ra, dec):
+        """Flag, as plane ``STAR_TRAIL``, the charge that bright stars at ``ra`` and
+        ``dec`` leave along their columns.
+
+        On every chip of the coadd that saw a star, the pixels within
+        ``TRAIL_REACH`` columns of it, from its own row to the last one read out.
+        A coadd's mask lacks them, and where one visit made the coadd nothing
+        rejects them: the search takes a trail for a string of galaxies that
+        point along the column.
+
+        @sc [decision:shape_measurement.hsc_z_band]
+        """
+        bit = max(self.mask_bits.values(), default=-1) + 1
+        mask = np.array(self.mask)
+        across = np.arange(-TRAIL_REACH, TRAIL_REACH + 0.5, 0.5)
+        col_star, row_star = self.wcs.all_world2pix(ra, dec, 0)
+        for chip in self.psf.entries:
+            left, right, bottom, top = chip.coadd_bbox
+            near = (
+                (col_star > left) & (col_star < right)
+                & (row_star > bottom) & (row_star < top)
+            )
+            x, y = chip.wcs.sky_to_pixel(ra[near], dec[near])
+            x_min, y_min, x_max, y_max = chip.bbox
+            on = (x >= x_min) & (x <= x_max) & (y >= y_min) & (y <= y_max)
+            for x_star, y_star in zip(x[on], y[on]):
+                cols, rows = np.meshgrid(
+                    x_star + across, np.arange(y_star, y_max, 0.5)
+                )
+                sky = chip.wcs.pixel_to_sky(cols.ravel(), rows.ravel())
+                col, row = np.rint(self.wcs.all_world2pix(*sky, 0)).astype(int)
+                inside = (
+                    (row >= 0) & (row < self.shape[0])
+                    & (col >= 0) & (col < self.shape[1])
+                )
+                mask[row[inside], col[inside]] |= np.int32(1 << bit)
+        self._mask = mask
+        self.mask_bits["STAR_TRAIL"] = bit
 
     def save_prepared(self, path, offset):
         """Pickle this coadd (without planes, PSF, or WCS) to ``path``, and write

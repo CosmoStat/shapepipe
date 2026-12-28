@@ -636,16 +636,19 @@ def prepare_hsc(
     hsc_dir: str | Path,
     prepared_dir: str | Path,
     headers_path: str | Path | None = None,
+    gaia_cat: str | Path | None = None,
 ) -> Path:
-    """Align the tile's Subaru coadd in ``band``, z or g, to its bright resolved
+    """Mask what the bright stars of ``gaia_cat`` trail along the chips' columns of
+    the tile's Subaru coadd in ``band``, z or g, align it to its bright resolved
     galaxies, measure the light its PSF lacks on its stars, and write it to
     ``prepared_dir``.
 
     Returns ``hsc_<band>.pkl``, which :meth:`HscCoadd.load_prepared` opens. A tile
     without a coadd, or with one that can't be aligned, has the reason there.
     """
+    from shapepipe.modules.detection_package.native_detection import load_gaia_stars
     from shapepipe.utilities.hsc import (
-        HscCoadd, TooFewMatches, galaxy_astrometric_offset, missing_light,
+        TRAIL_GMAX, HscCoadd, TooFewMatches, galaxy_astrometric_offset, missing_light,
     )
 
     pkl = Path(prepared_dir) / f"hsc_{band}.pkl"
@@ -663,6 +666,12 @@ def prepare_hsc(
         if path is None:
             raise TooFewMatches(f"no Subaru {band} coadd in {hsc_dir}.")
         coadd = HscCoadd(path)
+        if gaia_cat and len(ref):
+            ra_star, dec_star, g_mag = load_gaia_stars(
+                str(gaia_cat), cat["XWIN_WORLD"], cat["YWIN_WORLD"]
+            )
+            bright_star = g_mag < TRAIL_GMAX
+            coadd.mask_star_trails(ra_star[bright_star], dec_star[bright_star])
         ra_ref, dec_ref = cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
         if headers_path is not None and len(ra_ref):
             from shapepipe.utilities.wcs_refine import wcs_repair_shift

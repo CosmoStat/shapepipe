@@ -125,7 +125,7 @@ def tile_photometry_runner(
         if folder := _opt(f"HSC_{band.upper()}_DIR"):
             prepare_hsc(
                 cat, file_number_string, band, folder, prepared_dir,
-                headers_path=headers,
+                headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
             )
     if not bands:
         return None, None

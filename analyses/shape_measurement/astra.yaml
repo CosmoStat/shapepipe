@@ -53,7 +53,9 @@ decisions:
       (10-pixel cells: seeds above 3 sigma with other-telescope reference bands below 1.5 sigma
       over at least 40 connected cells, grown into connected cells above 3 sigma and above 4 times
       every seen reference band, then closed with 3 iterations), so the shape fit, Tractor and
-      aperture photometry all exclude the same cells.
+      aperture photometry all exclude the same cells. So are, as plane `STAR_TRAIL`, the five columns
+      of every chip along which a star of G < 12 leaves charge, from the star to the last row read
+      out: the search takes that charge for galaxies pointing along the column.
       Otherwise the z stamp passes the epoch cuts and takes the first epoch's registered
       segmentation and neighbour maps sampled onto its grid. It is weighted by the sky inverse
       variance and placed by a per-tile astrometric offset measured on galaxies (stars carry the

@@ -73,6 +73,7 @@ HSC_BAD_PLANES: tuple[str, ...] = (
     "CR",
     "UNMASKEDNAN",
     "SUSPECT",
+    "STAR_TRAIL",
 )
 
 DEFAULT_FUNPACK: str = (

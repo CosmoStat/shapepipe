@@ -1270,3 +1270,61 @@ def test_prepared_hsc_lone_light_bit_masks_ghost_and_keeps_clean(tmp_path, band)
     assert stamps[0] is None
     assert stamps[1] is not None
     assert np.all(stamps[1]["flag"] == 0)
+
+
+def test_what_a_bright_star_trails_along_its_column_has_no_weight(tmp_path):
+    """The five columns around a star are masked on each chip that saw it, from the
+    star's row to the chip's last, along the chip's columns and not the coadd's. The
+    fit's stamps and Tractor's weights are zero there, and a stamp that one trail
+    crosses keeps enough pixels to be fitted."""
+    from shapepipe.modules.tractor_package.tile import hsc_phot_from_raw
+
+    chip = {
+        "weight": 5.0,
+        "ccd_scale": 0.168,
+        "cx": 1000.0,
+        "cy": 1000.0,
+        "polygon": [[850, 850], [1150, 850], [1150, 1150], [850, 1150]],
+        "basis": _gaussian_stamp_grid(81, 2.2, e1=0.0, e2=0.0, pixstep=0.5)[None],
+        "degree": 0,
+        "ctx_offset": [1000.0, 1000.0],
+        "ctx_scale": [200.0, 200.0],
+    }
+    specs = [
+        {**chip, "detector": 5, "rot_deg": 3.0},
+        {**chip, "detector": 6, "rot_deg": 93.0},
+    ]
+    path = tmp_path / "trail.fits"
+    _write_synthetic_hsc_coadd(path, specs, shape=(256, 256), band="g")
+    coadd = hsc.HscCoadd(path)
+    star = coadd.wcs.all_pix2world([[120.0, 100.0]], 0).T
+    off_chips = star + 1.0
+    before = coadd.mask.copy()
+    coadd.mask_star_trails(*np.hstack([star, off_chips]))
+
+    row, col = np.nonzero(coadd.mask & coadd.bad_bitmask(("STAR_TRAIL",)))
+    np.testing.assert_array_equal(
+        coadd.mask & ~coadd.bad_bitmask(("STAR_TRAIL",)), before
+    )
+    sky = coadd.wcs.all_pix2world(col, row, 0)
+    of_chip = np.zeros(len(row), dtype=bool)
+    for entry in coadd.psf.entries:
+        (x_star,), (y_star,) = entry.wcs.sky_to_pixel(*star)
+        x, y = entry.wcs.sky_to_pixel(*sky)
+        near = (np.abs(x - x_star) < 2.8) & (y > y_star - 1)
+        of_chip |= near
+        area = near.sum() * (0.18577 / chip["ccd_scale"]) ** 2
+        assert 4.5 < area / np.ptp(y[near]) < 5.8
+    assert of_chip.all()
+
+    on, beside = (
+        coadd.wcs.all_pix2world([[120.0 + dx, 160.0]], 0).T for dx in (0.0, 40.0)
+    )
+    b = coadd.extract_stamps(*np.hstack([on, beside]))
+    assert np.all((b.weight[0] == 0).sum(axis=1) >= 4)
+    assert (b.weight[0] == 0).mean() < sp_ngmix.EPOCH_MASKED_FRACTION_CUT
+    assert np.all(b.weight[1][:, 30:] > 0)
+    _, ivar, _ = hsc_phot_from_raw(
+        coadd.image, coadd.mask, coadd.variance, coadd.mask_bits
+    )
+    assert np.all(ivar[row, col] == 0)
