@@ -227,8 +227,10 @@ gaia_colour_cat:
 # then has those bands' columns (config/*/final_cat_hsc_{z,g}.param). Metadetection searches
 # the sum of the same bands: a row's existence, centre and neighbour mask come from all of them.
 # A row leaves out a band whose coadd lost a visit there that its PSF model still counts.
-# NGMIX_SNR_<TYPE> is then the S/N of all fitted bands, NGMIX_SNR_R_<TYPE> that of r, the one
-# to cut on: galaxies near r's detection limit that pass only through z or g bias the shear.
+# NGMIX_SNR_<TYPE> is then the S/N of all fitted bands, the one to cut on, because the search
+# took the same bands; NGMIX_SNR_R_<TYPE> is that of r. Cut the light of stars out of the
+# sample too (sp_validation's MASK_STAR_LIGHT): in g and z it reaches past the coadds' PSF,
+# and the search takes some of it for galaxies.
 # With hsc_g_colour the g PSF follows each galaxy's colour, from photo-z weights that hold
 # b_ln_hsc_g. It is on for data; turn it on for simulations whose g images have that
 # dependence, as Narcissus draws them from truth files with B_LN_HSC_G.
