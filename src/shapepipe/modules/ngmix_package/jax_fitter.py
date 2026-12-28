@@ -523,16 +523,13 @@ def fit_gauss_lm_batch(
         state = _run_stage(state, full_data, max_iter)
 
     (
-        _, pars, _, H_ev, _, valid_fin, chi2_data, s2n_num, s2n_den,
+        _, pars, _, H_ev, _, valid_fin, _, s2n_num, s2n_den,
         _, active, converged, lane_iters, loose,
     ) = state
     converged = converged | (active & loose)
 
-    # Final exact stats & covariance matching ngmix leastsqbound (pcov = inv(J^T J) * chi2_data / dof)
-    dof = jnp.maximum(n_valid_pix - P, 1.0)
-    s_sq = chi2_data / dof
-    pcov0 = jnp.linalg.inv(H_ev + LM_STEP_PARS["cov_reg"] * eye_P)
-    pcov = pcov0 * s_sq[:, None, None]
+    # inv(J^T J), without chi2/dof (numba_metacal.fit_gauss)
+    pcov = jnp.linalg.inv(H_ev + LM_STEP_PARS["cov_reg"] * eye_P)
     diag_cov = jnp.diagonal(pcov, axis1=-2, axis2=-1)
     good_cov = jnp.all(jnp.isfinite(pcov), axis=(1, 2)) & jnp.all(diag_cov > 0.0, axis=1)
     ok = converged & valid_fin & good_cov & (n_valid_pix > P)
@@ -556,7 +553,6 @@ def fit_gauss_lm_batch(
         "flux_err": perr[:, 5:],
         "s2n": s2n,
         "s2n_band": s2n_band,
-        "chi2per": s_sq,
         "flags": flags,
         "niter": lane_iters,
     }

@@ -1665,14 +1665,17 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
         success also ``pars``, ``pars_cov``, ``g``, ``g_cov``, ``g_err``,
         ``T``, ``T_err``, ``flux``, ``flux_err``, ``s2n`` (matched filter,
         over all bands). The covariance is ``inv(J^T J)`` with the prior
-        rows, times chi2/dof. A fit of several bands has one ``flux`` and
+        rows. ngmix multiplies it by chi2/dof; here the weights are the pixels'
+        inverse variances, and on a metacalibrated image chi2/dof is about 0.25
+        only because the smoothing takes away noise of high frequencies, which
+        the fit doesn't see. A fit of several bands has one ``flux`` and
         ``flux_err`` per band, and ``s2n_band``, the S/N of each band's
         epochs alone through the same fitted profile.
     """
     cen_sigma, g_sigma, T_min, T_max, F_min, F_max = prior_bounds(prior)
     if band is None:
         band = np.zeros(len(images), dtype=np.int64)
-    pars, converged, n_iter, chi2, H, s2n_num, s2n_den = _lm(
+    pars, converged, n_iter, _, H, s2n_num, s2n_den = _lm(
         np.asarray(init, dtype=np.float64), images, weights, vs, us, areas,
         psf_T, band, cen_sigma, g_sigma, T_min, T_max, F_min, F_max,
         LM_PARS["max_iter"], LM_PARS["ftol"], LM_PARS["xtol"],
@@ -1688,9 +1691,7 @@ def fit_gauss(init, images, weights, vs, us, areas, psf_T, prior, band=None):
     n_par = len(pars)
     n_pix = int(_count_pos_nb(weights))
     try:
-        cov = np.linalg.inv(H + LM_STEP_PARS["cov_reg"] * np.eye(n_par)) * (
-            chi2 / max(n_pix - n_par, 1)
-        )
+        cov = np.linalg.inv(H + LM_STEP_PARS["cov_reg"] * np.eye(n_par))
     except np.linalg.LinAlgError:
         return assemble_fit_result(None, None, 0.0, FIT_FAILED, n_iter)
     if not (

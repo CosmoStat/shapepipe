@@ -208,6 +208,14 @@ def test_metacal_ramp_ivar_unbiased(metacal_ramp_ivar):
     assert_unbiased(metacal_ramp_ivar)
 
 
+@pytest.mark.parametrize("case", ["metacal_flat_ivar", "metacal_ramp_ivar"])
+def test_metacal_ivar_pulls_calibrated(case, request):
+    """The quoted errors are the scatter on metacalibrated images too, whose
+    chi2/dof is far below one."""
+    pull_std = request.getfixturevalue(case)["pulls"].std(ddof=1)
+    assert abs(pull_std - 1.0) < PULL_STD_TOL
+
+
 def test_metacal_ivar_beats_binary_under_noise_gradient(
     metacal_ramp_ivar, metacal_ramp_binary
 ):
