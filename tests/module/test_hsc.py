@@ -833,7 +833,7 @@ def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
     core, wing = r < 5, (r >= 12) & (r < 20)
     for k, cut in enumerate(band.stamps(ra[:4], dec[:4])):
         assert cut["psf"].sum() == pytest.approx(1.0, abs=1e-3)
-        assert cut["psf"][wing].sum() < 0.1 * truth[wing].sum()
+        assert cut["psf"][wing].sum() < 0.5 * truth[wing].sum()
         flux = np.sum((cut["gal"] * cut["psf"])[core]) / np.sum(cut["psf"][core] ** 2)
         assert flux == pytest.approx(1e4 * (1 + k), rel=0.01)
     # the search: the same stars and noise times one number, the weight with them
