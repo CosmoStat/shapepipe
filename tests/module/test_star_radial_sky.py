@@ -69,6 +69,25 @@ def test_subtract_star_radial_sky_flattens_halo_moat_and_preserves_core_and_gala
             assert abs(got_f - true_f) / true_f < 0.01
 
 
+def test_the_sky_around_a_star_does_not_hang_on_which_pixels_are_masked():
+    """The halo's noise is that of all pixels of its rings: masking one pixel in 10,000
+    hardly moves it, and where a star has no halo the model stays far below the noise."""
+    rng = np.random.default_rng(3)
+    shape = (1800, 1800)
+    img = rng.normal(0.0, 1.0, shape).astype(np.float32)
+    every = np.ones(shape, dtype=bool)
+    star = np.array([900.0]), np.array([900.0]), np.array([13.0])
+
+    model = tile.star_radial_sky_model(img, every, every, *star)
+    fewer = rng.random(shape) > 1e-4
+    moved = tile.star_radial_sky_model(img, fewer, every, *star) - model
+
+    rr_arc = np.hypot(*(np.mgrid[:1800, :1800] - 900.0)) * PIX_SCALE
+    wide = (rr_arc > 30.0) & (rr_arc < 130.0)
+    assert np.std(model[wide]) < 0.005
+    assert np.std(moved[wide & fewer]) < 0.001
+
+
 def test_subtract_star_radial_sky_noop_without_bright_stars():
     img = np.arange(100, dtype=np.float32).reshape(10, 10)
     good = np.ones((10, 10), dtype=bool)

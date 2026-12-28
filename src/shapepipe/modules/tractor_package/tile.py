@@ -760,6 +760,9 @@ def star_radial_sky_model(
     and mesh fluctuations are untouched. Tapers linearly to zero between 5.2 and
     4.4 arcsec so pixels inside Tractor's 41x41 PSF stamp (r <= 3.81 arcsec) stay
     exact zero after bilinear upsampling.
+
+    Every cell of a ring counts in its median, because all galaxies around the star
+    share that median's noise: from 800 cells it is 0.1 to 0.2 of their flux errors.
     """
     from shapepipe.modules.detection_package.native_detection import (
         gaia_star_body_radius,
@@ -861,10 +864,7 @@ def star_radial_sky_model(
         in_ref = sub_base & (rr >= r_outer_c) & (rr < r_ref_out_c)
         if in_ref.sum() < 30:
             continue
-        rv = sub_work[in_ref]
-        if len(rv) > 1000:
-            rv = rv[:: len(rv) // 1000]
-        b_loc = float(np.median(rv))
+        b_loc = float(np.median(sub_work[in_ref]))
 
         sub_empty = (
             sub_base
@@ -878,12 +878,9 @@ def star_radial_sky_model(
         rbin = np.searchsorted(e_c, e_rr, side="right") - 1
         prof = np.full(n_use, np.nan, dtype=np.float64)
         for bi in range(n_use):
-            sel_b = rbin == bi
-            if sel_b.sum() >= 15:
-                v_b = e_vals[sel_b]
-                if len(v_b) > 800:
-                    v_b = v_b[:: len(v_b) // 800]
-                prof[bi] = float(np.median(v_b)) - b_loc
+            ring = e_vals[rbin == bi]
+            if len(ring) >= 15:
+                prof[bi] = float(np.median(ring)) - b_loc
 
         ok_b = np.isfinite(prof)
         if ok_b.sum() < 3:
