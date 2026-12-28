@@ -785,7 +785,7 @@ def test_a_coadd_over_part_of_a_tile_is_aligned_by_the_galaxies_there(tmp_path):
 
 
 def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
-    """Stars with a wing beyond the coadd's PSF, in gaps between faint galaxies: the PSF of the search has the wing."""
+    """Stars with a wing beyond the coadd's PSF, in gaps between faint galaxies: the PSFs of the search and the fit have the wing."""
     shape = (2000, 2000)
     path = tmp_path / "hsc_tile.fits"
     spec = [{"detector": 0, "weight": 10.0, "rot_deg": 0.0, "ccd_scale": 0.168,
@@ -833,10 +833,11 @@ def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
     core, wing = r < 5, (r >= 12) & (r < 20)
     for k, cut in enumerate(band.stamps(ra[:4], dec[:4])):
         assert cut["psf"].sum() == pytest.approx(1.0, abs=1e-3)
-        assert cut["psf"][wing].sum() < 0.5 * truth[wing].sum()
+        assert cut["psf"][wing].sum() == pytest.approx(truth[wing].sum(), rel=0.1)
         flux = np.sum((cut["gal"] * cut["psf"])[core]) / np.sum(cut["psf"][core] ** 2)
         assert flux == pytest.approx(1e4 * (1 + k), rel=0.01)
     # the search: the same stars and noise times one number, the weight with them
+    share = 1 + truth[r >= 5].sum() - psf.evaluate(1000, 1000, stamp_size=51)[r >= 5].sum()
     unit = lambda *_: [np.zeros((sp_ngmix.PATCH_SIZE,) * 2)] * 2  # noqa: E731
     fit = next(band.stamps(ra[:1], dec[:1]))["weight"].max()
     plain = band.patches(ra[:1], dec[:1], 1.0, unit)
@@ -845,7 +846,8 @@ def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
         np.testing.assert_allclose(many["gal"], 20 * one["gal"])
         np.testing.assert_allclose(many["weight"], one["weight"] / 400)
         assert one["psf"].sum() == pytest.approx(1.0, abs=1e-6)
-        assert fit == pytest.approx(one["weight"].max(), rel=1e-6)
+        # the fit divides its pixels by the light's share, the search doesn't
+        assert fit == pytest.approx(one["weight"].max() * share**2, rel=0.01)
     # a galaxy of g - r = 0.6, r - z = 0.55 has one flux in r (zero point 30) and
     # in the coadds (27) times this
     for name, mag in (("g", 24.6), ("z", 23.45)):
