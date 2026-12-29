@@ -741,6 +741,30 @@ def test_a_stream_cancels_the_job_of_a_shard_it_lost(stream, vault, monkeypatch)
     assert shard not in s.ready | s.taken.keys() | s.c.handed()[0]
 
 
+def test_a_stream_that_starts_again_knows_whose_a_shard_is(stream, vault):
+    """A ready shard that another machine took meanwhile gets no job, and one whose job
+    failed meanwhile keeps its images and its place."""
+    share = {"shards": {"claims": "cfis/c", "ahead": 2}}
+    s = stream.start(**share)
+    for _ in range(3):
+        s.step()
+    failed = stream.run()
+    s.step()
+    (lost,) = s.ready
+    stream.end(failed, complete=False)
+    vault[f"cfis/c/{lost}-2"] = "candide.other"
+    again = stream.start(**share)
+    again.look()
+    assert again.ready == again.c.handed()[0] == {failed}
+
+
+def test_a_machine_leaves_a_campaign_that_it_does_not_share(stream):
+    s = stream.start()
+    s.step()
+    shards.cmd_stream(s.c, SimpleNamespace(leave=True))
+    assert not s.c.images_on_disk()
+
+
 def test_a_stream_reads_its_own_images_and_those_it_links(tmp_path, stream):
     (tmp_path / "held" / "tiles").mkdir(parents=True)
     cfg = yaml.safe_load(stream.start().c.write_shard(C).read_text())
@@ -786,6 +810,27 @@ def test_the_fetch_of_a_shard_names_the_bands_of_each_tile(tmp_path, monkeypatch
         "201.273": "r,z2", "202.273": "u,r,z2", "203.273": "u,r"}
     assert asked == {"201.273": ["r", "z2"], "202.273": ["u", "r", "z2"], "203.273": ["u", "r"]}
     assert "no r image of: 204.273" in capsys.readouterr().out
+
+
+@pytest.mark.parametrize("line, lost", [("201.273 u,r", "CFIS.201.273.u.fits"),
+                                        ("201.273 u,r", "CFIS.201.273.r.fits")])
+def test_a_band_that_the_list_names_is_not_left_out(tmp_path, monkeypatch, capsys, line, lost):
+    """The shard is refused, and its tile list stays as it was."""
+    stage = shards.stage_cadc
+    monkeypatch.setattr(stage, "check_certificate", lambda cert: None)
+    monkeypatch.setattr(stage, "absent_from_archive",
+                        lambda files, cert: [p for p in files if p.name == lost])
+    monkeypatch.setattr(stage, "stage", lambda *a, **k: pytest.fail("it fetches"))
+    c = _campaign(tmp_path, monkeypatch, photometry={"bands": "u,r,z/z2"})
+    (tmp_path / "tiles.txt").write_text(f"{line}\n202.273 r\n")
+    c = shards.Campaign(c.run_cfg)
+    shard = next(s for s, tiles in c.shards.items() if "201.273" in tiles)
+    one = shards.Campaign(c.write_shard(shard))
+    with pytest.raises(SystemExit) as stop:
+        shards.cmd_stage(one, SimpleNamespace(one_shard=True, connections=1))
+    assert stop.value.code == stage.REFUSED
+    assert shards.tile_universe.read_tile_bands(c.root / shard / "tiles.txt")["201.273"] == "u,r"
+    assert "201.273 u,r" in capsys.readouterr().out
 
 
 def test_stage_names_the_tiles_that_lack_a_band(tmp_path, monkeypatch):

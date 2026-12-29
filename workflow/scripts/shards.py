@@ -257,6 +257,12 @@ def cmd_stage(c, a):
         print(f"[left out] the archive has no r image of: {' '.join(lost)}", flush=True)
         if not a.one_shard or not bands:
             sys.exit(stage_cadc.REFUSED)
+    if short := [t for t in tiles if c.bands[t] and not
+                 set(run_config.parse_bands(c.bands[t])) & set(run_config.candidate_bands(c.cfg))
+                 <= set(bands.get(t, "").split(","))]:
+        print("[refused] the archive lacks r or a band that the tile list names: "
+              + ", ".join(f"{t} {c.bands[t]}" for t in short), flush=True)
+        sys.exit(stage_cadc.REFUSED)
     if not a.one_shard:
         choices = [set(b.split(",")) for b in run_config.band_choices(c.cfg)]
         if few := [f"{t} {b}" for t, b in bands.items()
@@ -408,6 +414,7 @@ class Stream:
         self.claims = c.claims
         self.order, self.claims_read = list(c.shards), 0
         if self.claims:
+            self.claims.seen()  # before a job starts on a shard that another machine has
             start = zlib.crc32(self.claims.me.encode()) % len(self.order)
             self.order = self.order[start:] + self.order[:start]
         self.done = set()
@@ -500,7 +507,8 @@ class Stream:
                 else:
                     was.rename(c.root / "queue" / s)
                     self.ready.add(s)
-        self.drop(self.ready & self.done)
+        self.drop({s for s in self.ready
+                   if s in self.done or (self.claims and not self.claims.mine(s))})
         return queued
 
     def drop(self, shards):
@@ -564,7 +572,6 @@ class Stream:
         if time.time() - self.claims_read > self.CLAIMS_S:
             self.claims.seen()
             self.claims_read = time.time()
-            self.drop({s for s in self.ready if not self.claims.mine(s)})
             if lost := [job for s, job in self.taken.items() if not self.claims.mine(s)]:
                 subprocess.run(["scancel", *lost], check=True)
         for s in self.set_aside():
@@ -651,7 +658,7 @@ def cmd_stream(c, a):
             subprocess.run(["scancel", *jobs], check=True)
         for path in (*c.images_on_disk(), *(c.root / "queue").glob("shard_*")):
             path.unlink(missing_ok=True)
-        return c.claims.leave()
+        return c.claims and c.claims.leave()
     fetch_shared(c)
     c.write_jobs()
     c.cancel_left_out()
