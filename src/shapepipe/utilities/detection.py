@@ -113,12 +113,11 @@ def _meshes(image, weight, size):
     return level, noise, typical
 
 
-def _smooth_map(mesh, size, shape, width):
-    """A mesh's map: empty meshes take the mean of the nearest filled ones, a median filter of
-    ``width`` meshes, natural cubic splines between the meshes' centres."""
+def _prepare_mesh(mesh, width):
+    """Fill empty meshes from the nearest filled ones and median-filter."""
     empty = np.isnan(mesh)
     if empty.all():
-        return np.zeros(shape, np.float32)
+        return None
     if empty.any():
         jj, ii = np.nonzero(~empty)
         filled = mesh.copy()
@@ -126,7 +125,13 @@ def _smooth_map(mesh, size, shape, width):
             d2 = (jj - j) ** 2 + (ii - i) ** 2
             filled[j, i] = mesh[jj, ii][d2 == d2.min()].mean()
         mesh = filled
-    mesh = median_filter(mesh, size=width, mode="nearest")
+    return median_filter(mesh, size=width, mode="nearest")
+
+
+def _eval_smooth_mesh(mesh, size, shape):
+    """Evaluate a prepared mesh (or None) on ``shape`` with natural cubic splines."""
+    if mesh is None:
+        return np.zeros(shape, np.float32)
     out = mesh
     for axis, n in enumerate(shape):
         nodes = (np.arange(mesh.shape[axis]) + 0.5) * size - 0.5
@@ -135,6 +140,12 @@ def _smooth_map(mesh, size, shape, width):
         else:
             out = np.repeat(out, n, axis=axis)
     return out.astype(np.float32)
+
+
+def _smooth_map(mesh, size, shape, width):
+    """A mesh's map: empty meshes take the mean of the nearest filled ones, a median filter of
+    ``width`` meshes, natural cubic splines between the meshes' centres."""
+    return _eval_smooth_mesh(_prepare_mesh(mesh, width), size, shape)
 
 
 def sky(image, weight, size, width=3):

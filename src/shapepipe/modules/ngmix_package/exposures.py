@@ -21,6 +21,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from scipy.spatial import cKDTree
 
+from shapepipe.modules.detection_package.detection import read_compact_sky
 from shapepipe.modules.psfex_interp_package.psfex_interp import evaluate_galaxy_psf
 from shapepipe.utilities import cfis
 
@@ -141,14 +142,18 @@ def sky_offset(ra0, dec0, ra, dec):
 
 
 def _image(path):
-    """A CCD's pixels, mapped from the file unless FITS scales them.
+    """A CCD's pixels, mapped from the file unless FITS scales them or the file
+    stores a compact exposure sky model.
 
     ``denywrite`` maps the file read-only: astropy's default is a private
     writable map, all of which counts as reserved memory where the kernel
     forbids overcommit.
     """
     with fits.open(path, mode="denywrite", memmap=True) as hdus:
-        if {"BZERO", "BSCALE", "BLANK"} & set(hdus[0].header):
+        header = hdus[0].header
+        if header.get("SKYCOMP"):
+            return read_compact_sky(hdus)
+        if {"BZERO", "BSCALE", "BLANK"} & set(header):
             return fits.getdata(path, memmap=False)
         return hdus[0].data
 

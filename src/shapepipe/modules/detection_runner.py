@@ -57,8 +57,10 @@ def detection_runner(
     )
     out = f"{run_dirs['output']}/{{}}{file_number_string}.fits".format
     detection.ldac(columns, header).writeto(out("sexcat"))
-    sky = (
-        detection.exposure_sky(
+    sky = level
+    compact_sky = None
+    if "BACKGROUND" in map_names:
+        sky, compact_sky = detection.exposure_sky_components(
             image,
             weight,
             flags,
@@ -67,12 +69,13 @@ def detection_runner(
             faint_xy=faint_xy,
             gaia_star_cat=gaia_star_cat or None,
         )
-        if "BACKGROUND" in map_names
-        else level
-    )
-    maps = {"BACKGROUND": sky, "BACKGROUND_RMS": noise}
     for name in map_names:
-        fits.writeto(out(name.lower()), maps[name], header)
+        if name == "BACKGROUND":
+            detection.write_compact_sky(out("background"), header, *compact_sky)
+        elif name == "BACKGROUND_RMS":
+            fits.writeto(out("background_rms"), noise, header)
+        else:
+            raise ValueError(f"Unknown exposure map {name!r}")
     w_log.info(
         f"{len(columns['NUMBER'])} objects; sky {np.median(sky):.2f},"
         f" noise {np.median(noise):.3f}"

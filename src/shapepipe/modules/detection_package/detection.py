@@ -5,10 +5,13 @@ and writes them as a FITS_LDAC catalogue, under SExtractor's column names.
 
 """
 
+import zlib
+
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
 from numba import njit, prange
+from scipy.interpolate import CubicSpline, PPoly
 from scipy.ndimage import binary_erosion
 
 from shapepipe.modules.detection_package import choice
@@ -356,7 +359,7 @@ def _load_ccd_gaia(gaia_star_cat, header, shape):
     return sx[ok], sy[ok], sg[ok]
 
 
-def exposure_sky(
+def exposure_sky_components(
     image,
     weight,
     flags,
@@ -371,12 +374,11 @@ def exposure_sky(
     gaia_star_cat=None,
     star_stride=3,
 ):
-    """Shape-fit sky map of a single-exposure CCD.
+    """Compute the exposure sky map and its exact compact components.
 
-    Combines a smooth object-masked clipped-mean field sky (free of Poisson
-    skewness bias and faint-galaxy bias) with per-star azimuthal-median radial
-    halo and moat models around bright Gaia stars (``G <= 18``). Every object
-    mask is strictly circular so no galaxy orientation is preferred.
+    Returns ``(sky, compact)`` where ``sky`` is the full float32 map and
+    ``compact`` is ``(shape, mesh, prepared_mesh, star_grid, star_stride)``
+    from which :class:`CompactSky` reconstructs any cutout bit-identically.
     """
     image = image.astype(np.float32, copy=False)
     good = (weight > 0) & (flags == 0) & np.isfinite(image)
@@ -413,8 +415,11 @@ def exposure_sky(
                 clear_field[r0:r1, c0:c1] &= (xx - x0) ** 2 + (yy - y0) ** 2 > r * r
 
     m = _clipped_mean_meshes(image, sky_good & clear_field, mesh, clip_sigma, 3)
-    field_sky = detection._smooth_map(m, mesh, image.shape, mesh_filter)
+    prepared = detection._prepare_mesh(m, mesh_filter)
+    field_sky = detection._eval_smooth_mesh(prepared, mesh, image.shape)
 
+    star_grid = None
+    sky = field_sky
     if sg is not None and len(sg):
         clear_gal = tile.clear_of_galaxies(image.shape, x, y, mag, fr, sx, sy)
         star_model = tile.star_radial_sky_model(
@@ -426,8 +431,226 @@ def exposure_sky(
             sg,
             stride=star_stride,
         )
-        return (field_sky + star_model).astype(np.float32)
-    return field_sky
+        sky = (field_sky + star_model).astype(np.float32)
+        if np.any(star_model):
+            if star_stride % 2 != 1:
+                raise ValueError(
+                    f"Compact sky requires an odd star_stride, got {star_stride}"
+                )
+            h, w = image.shape
+            hc, wc = h // star_stride, w // star_stride
+            half = star_stride // 2
+            # Cell-center pixels (k * stride + stride // 2) have bilinear weight
+            # exactly 1 on cell k, recovering the coarse grid bit-for-bit.
+            star_grid = np.ascontiguousarray(
+                star_model[
+                    half : hc * star_stride : star_stride,
+                    half : wc * star_stride : star_stride,
+                ],
+                dtype=np.float32,
+            )
+    return sky, (image.shape, int(mesh), prepared, star_grid, int(star_stride))
+
+
+def exposure_sky(
+    image,
+    weight,
+    flags,
+    header,
+    columns,
+    *,
+    mesh=200,
+    mesh_filter=3,
+    clip_sigma=3.5,
+    faint_xy=None,
+    faint_radius=6.0,
+    gaia_star_cat=None,
+    star_stride=3,
+):
+    """Shape-fit sky map of a single-exposure CCD.
+
+    Combines a smooth object-masked clipped-mean field sky (free of Poisson
+    skewness bias and faint-galaxy bias) with per-star azimuthal-median radial
+    halo and moat models around bright Gaia stars (``G <= 18``). Every object
+    mask is strictly circular so no galaxy orientation is preferred.
+    """
+    sky, _ = exposure_sky_components(
+        image,
+        weight,
+        flags,
+        header,
+        columns,
+        mesh=mesh,
+        mesh_filter=mesh_filter,
+        clip_sigma=clip_sigma,
+        faint_xy=faint_xy,
+        faint_radius=faint_radius,
+        gaia_star_cat=gaia_star_cat,
+        star_stride=star_stride,
+    )
+    return sky
+
+
+class CompactSky:
+    """Lazy, bit-exact evaluator for a compact exposure sky FITS file.
+
+    Holds the row-interpolated natural cubic spline along columns (~1.5 MB on a
+    MegaCam CCD) and optional stride-3 star-halo grid (~4.4 MB when bright stars
+    are present), evaluating cutouts on demand via ``sky[y0:y1, x0:x1]``.
+    """
+
+    def __init__(self, shape, mesh_size, prepared_mesh, star_grid=None, star_stride=3):
+        ny, nx = int(shape[0]), int(shape[1])
+        self.shape = (ny, nx)
+        self._row_mesh = None
+        self._x_spline = None
+        if prepared_mesh is not None:
+            mesh = np.asarray(prepared_mesh, dtype=np.float64)
+            nodes_y = (np.arange(mesh.shape[0]) + 0.5) * mesh_size - 0.5
+            if len(nodes_y) > 1:
+                out0 = CubicSpline(
+                    nodes_y, mesh, axis=0, bc_type="natural"
+                )(np.arange(ny))
+            else:
+                out0 = np.repeat(mesh, ny, axis=0)
+            nodes_x = (np.arange(mesh.shape[1]) + 0.5) * mesh_size - 0.5
+            if len(nodes_x) > 1:
+                self._x_spline = CubicSpline(
+                    nodes_x, out0, axis=1, bc_type="natural"
+                )
+            else:
+                self._row_mesh = out0
+
+        self._star_grid = None
+        if star_grid is not None:
+            grid32 = np.ascontiguousarray(star_grid, dtype=np.float32)
+            gh, gw = grid32.shape
+            gy = np.clip(
+                (np.arange(ny, dtype=np.float32) + 0.5) / star_stride - 0.5,
+                0.0,
+                gh - 1,
+            )
+            gx = np.clip(
+                (np.arange(nx, dtype=np.float32) + 0.5) / star_stride - 0.5,
+                0.0,
+                gw - 1,
+            )
+            self._star_grid = grid32
+            self._sy0 = np.floor(gy).astype(np.int32)
+            self._sx0 = np.floor(gx).astype(np.int32)
+            self._sy1 = np.minimum(self._sy0 + 1, gh - 1)
+            self._sx1 = np.minimum(self._sx0 + 1, gw - 1)
+            self._sfy = gy - self._sy0
+            self._sfx = gx - self._sx0
+
+    def _eval_field(self, r0, r1, c0, c1):
+        if r1 <= r0 or c1 <= c0:
+            return np.empty((max(r1 - r0, 0), max(c1 - c0, 0)), dtype=np.float32)
+        if self._x_spline is not None:
+            sub = PPoly(
+                self._x_spline.c[:, :, r0:r1],
+                self._x_spline.x,
+                extrapolate=self._x_spline.extrapolate,
+                axis=0,
+            )
+            return sub(np.arange(c0, c1)).T.astype(np.float32)
+        if self._row_mesh is not None:
+            return np.repeat(self._row_mesh[r0:r1], c1 - c0, axis=1).astype(
+                np.float32
+            )
+        return np.zeros((r1 - r0, c1 - c0), dtype=np.float32)
+
+    def _eval_star(self, r0, r1, c0, c1):
+        if r1 <= r0 or c1 <= c0:
+            return np.empty((max(r1 - r0, 0), max(c1 - c0, 0)), dtype=np.float32)
+        sy0, sy1 = self._sy0[r0:r1], self._sy1[r0:r1]
+        sx0, sx1 = self._sx0[c0:c1], self._sx1[c0:c1]
+        sfy = self._sfy[r0:r1, None]
+        sfx = self._sfx[None, c0:c1]
+        x_min, x_max = int(sx0.min()), int(sx1.max()) + 1
+        sub = self._star_grid[:, x_min:x_max]
+        rows = sub[sy0] * (1.0 - sfy) + sub[sy1] * sfy
+        return (
+            rows[:, sx0 - x_min] * (1.0 - sfx) + rows[:, sx1 - x_min] * sfx
+        ).astype(np.float32)
+
+    def __getitem__(self, key):
+        if (
+            isinstance(key, tuple)
+            and len(key) == 2
+            and isinstance(key[0], slice)
+            and isinstance(key[1], slice)
+            and key[0].step in (None, 1)
+            and key[1].step in (None, 1)
+        ):
+            r0, r1, _ = key[0].indices(self.shape[0])
+            c0, c1, _ = key[1].indices(self.shape[1])
+            field = self._eval_field(r0, r1, c0, c1)
+            if self._star_grid is None:
+                return field
+            return (field + self._eval_star(r0, r1, c0, c1)).astype(np.float32)
+        return self[:, :][key]
+
+    def __array__(self, dtype=None):
+        arr = self[:, :]
+        return arr if dtype is None else arr.astype(dtype)
+
+
+def write_compact_sky(
+    path, header, shape, mesh_size, prepared_mesh, star_grid, star_stride=3
+):
+    """Write an exposure sky map in compact FITS form (mesh + compressed star grid)."""
+    ny, nx = int(shape[0]), int(shape[1])
+    hdr = header.copy()
+    hdr["SKYCOMP"] = (True, "compact exposure sky representation")
+    hdr["SKYH"] = (ny, "sky map height [pixels]")
+    hdr["SKYW"] = (nx, "sky map width [pixels]")
+    hdr["SKYMESH"] = (int(mesh_size), "field sky mesh size [pixels]")
+    hdr["SKYSTRD"] = (int(star_stride), "radial star halo stride [pixels]")
+    hdus = [fits.PrimaryHDU(header=hdr)]
+    if prepared_mesh is not None:
+        hdus.append(
+            fits.ImageHDU(
+                np.ascontiguousarray(prepared_mesh, dtype=np.float64),
+                name="SKY_MESH",
+            )
+        )
+    if star_grid is not None:
+        grid32 = np.ascontiguousarray(star_grid, dtype="<f4")
+        blob = np.frombuffer(
+            zlib.compress(grid32.tobytes(), level=1), dtype=np.uint8
+        )
+        star_hdu = fits.ImageHDU(blob, name="SKY_STAR")
+        star_hdu.header["STARH"] = int(grid32.shape[0])
+        star_hdu.header["STARW"] = int(grid32.shape[1])
+        hdus.append(star_hdu)
+    fits.HDUList(hdus).writeto(path, overwrite=True)
+
+
+def read_compact_sky(hdus):
+    """Construct a :class:`CompactSky` from an open FITS ``HDUList``."""
+    hdr = hdus[0].header
+    shape = (int(hdr["SKYH"]), int(hdr["SKYW"]))
+    mesh_size = int(hdr["SKYMESH"])
+    star_stride = int(hdr.get("SKYSTRD", 3))
+    prepared_mesh = (
+        np.array(hdus["SKY_MESH"].data, dtype=np.float64, copy=True)
+        if "SKY_MESH" in hdus
+        else None
+    )
+    star_grid = None
+    if "SKY_STAR" in hdus:
+        star_hdu = hdus["SKY_STAR"]
+        sh, sw = int(star_hdu.header["STARH"]), int(star_hdu.header["STARW"])
+        raw = zlib.decompress(np.asarray(star_hdu.data, dtype=np.uint8).tobytes())
+        star_grid = (
+            np.frombuffer(raw, dtype="<f4")
+            .reshape(sh, sw)
+            .astype(np.float32, copy=True)
+        )
+    return CompactSky(
+        shape, mesh_size, prepared_mesh, star_grid=star_grid, star_stride=star_stride
+    )
 
 
 def ldac(columns, header):

@@ -172,3 +172,72 @@ def test_star_radial_sky_model_matches_subtract():
     model = tile.star_radial_sky_model(img, good, good, sx, sy, sg)
     sub = tile.subtract_star_radial_sky(img, good, good, sx, sy, sg, inplace=False)
     assert np.array_equal(sub, (img - model).astype(np.float32))
+
+
+def test_compact_exposure_sky_matches_full_array_bit_for_bit(tmp_path):
+    """Compact exposure sky FITS reproduces exposure_sky bit-identically across
+    full images, edge cutouts, bright-star halos, single-mesh and empty skies."""
+    from shapepipe.modules.ngmix_package import exposures
+
+    rng = np.random.default_rng(43)
+    # Non-multiple-of-3 dimensions exercise edge clamping in stride-3 upsampling.
+    h, w = 610, 608
+    yy, xx = np.mgrid[:h, :w]
+    hdr = _header((h, w))
+    wcs = WCS(hdr)
+
+    sx = np.array([300.0, -30.0])
+    sy = np.array([310.0, 250.0])
+    sg = np.array([14.5, 13.8])
+    sra, sdec = wcs.all_pix2world(sx, sy, 0)
+    gaia_npz = tmp_path / "gaia.npz"
+    np.savez(gaia_npz, ra=sra, dec=sdec, phot_g_mean_mag=sg)
+
+    base = 240.0 + 0.02 * (xx - w / 2.0) - 0.015 * (yy - h / 2.0)
+    img = (base + rng.normal(0.0, 2.5, (h, w))).astype(np.float32)
+    for x0, y0 in zip(sx, sy):
+        rr = np.hypot(xx - x0, yy - y0) * PIX_SCALE
+        img += np.where(rr > 1.0, 40000.0 / (rr**3 + 8.0), 6000.0).astype(np.float32)
+    wt = np.ones((h, w), dtype=np.float32)
+    fl = np.zeros((h, w), dtype=np.int32)
+
+    for tag, gaia_cat in (("no_stars", None), ("with_stars", str(gaia_npz))):
+        sky, compact = det_pkg.exposure_sky_components(
+            img, wt, fl, hdr, _empty_cols(), gaia_star_cat=gaia_cat
+        )
+        path = tmp_path / f"background-{tag}.fits"
+        det_pkg.write_compact_sky(path, hdr, *compact)
+        loaded = exposures._image(str(path))
+        assert loaded.shape == (h, w)
+        assert np.array_equal(np.asarray(loaded), sky)
+        assert path.stat().st_size < sky.nbytes // 10
+        for row, col, size in (
+            (0, 0, 51),
+            (h - 1, w - 1, 51),
+            (310, 300, 255),
+            (17, 595, 101),
+            (-5, 200, 51),
+        ):
+            assert np.array_equal(
+                exposures.cut(loaded, row, col, size),
+                exposures.cut(sky, row, col, size),
+            )
+
+    # All-masked CCD (empty mesh) and small single-mesh CCD both round-trip cleanly.
+    for shape, wt_arr in (((120, 120), np.ones((120, 120), np.float32)),
+                          ((250, 250), np.zeros((250, 250), np.float32))):
+        h_s = _header(shape)
+        img_s = np.full(shape, 100.0, dtype=np.float32)
+        fl_s = np.zeros(shape, dtype=np.int32)
+        sky_s, comp_s = det_pkg.exposure_sky_components(
+            img_s, wt_arr, fl_s, h_s, _empty_cols()
+        )
+        p = tmp_path / f"bg-{shape[0]}-{int(wt_arr[0, 0])}.fits"
+        det_pkg.write_compact_sky(p, h_s, *comp_s)
+        loaded_s = exposures._image(str(p))
+        assert np.array_equal(np.asarray(loaded_s), sky_s)
+        assert np.array_equal(
+            exposures.cut(loaded_s, 10, 10, 51),
+            exposures.cut(sky_s, 10, 10, 51),
+        )
+
