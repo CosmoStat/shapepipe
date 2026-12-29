@@ -443,6 +443,110 @@ def resolve_flat_bad_mask(
     return flat_bad_mask, flat_path
 
 
+_MEF_BYTES_CACHE: dict[tuple[str, int, int], bytes] = {}
+_MEF_CACHE_MAX_BYTES = 100_000_000
+
+
+def _resolve_survey_mef_path(
+    survey_mef_dir: str | Path, kind: str, exp_prefix: str
+) -> Path:
+    """Resolve delivered ``weight`` or ``flag`` MEF in ``survey_mef_dir``."""
+    root = Path(survey_mef_dir)
+    for ext in (".fitsfz", ".fits", ".fits.fz"):
+        cand = root / f"{kind}{exp_prefix}{ext}"
+        if cand.is_file():
+            return cand
+    raise FileNotFoundError(
+        f"Survey {kind} MEF for '{exp_prefix}' not found in {root}"
+    )
+
+
+def _read_mef_hdu(
+    mef_path: Path, hdu_index: int, *, as_int16: bool = False
+) -> np.ndarray:
+    """Read one CCD HDU from a single-exposure MEF.
+
+    Small compressed MEFs (~15 MB) are buffered once per worker process so an
+    SMP worker handling multiple CCDs avoids repeated network reads; large
+    uncompressed MEFs open directly via memmap.
+    """
+    real_path = os.path.realpath(mef_path)
+    st = os.stat(real_path)
+    cache_key = (real_path, st.st_size, st.st_mtime_ns)
+    raw = _MEF_BYTES_CACHE.get(cache_key)
+    if raw is None and st.st_size <= _MEF_CACHE_MAX_BYTES:
+        raw = Path(real_path).read_bytes()
+        if len(_MEF_BYTES_CACHE) >= 2:
+            _MEF_BYTES_CACHE.clear()
+        _MEF_BYTES_CACHE[cache_key] = raw
+    source = io.BytesIO(raw) if raw is not None else real_path
+    with fits.open(source, memmap=(raw is None)) as hdul:
+        if hdu_index >= len(hdul):
+            raise ValueError(
+                f"MEF {mef_path} has {len(hdul)} HDUs; "
+                f"cannot read HDU {hdu_index}."
+            )
+        data = np.array(hdul[hdu_index].data, copy=True)
+    if as_int16:
+        data = data.astype(np.int16)
+    return data
+
+
+def _survey_badpix_mask_from_arrays(
+    flag_arr: np.ndarray | None = None,
+    weight_arr: np.ndarray | None = None,
+    shape: tuple[int, int] | None = None,
+) -> np.ndarray | None:
+    """Build a boolean defect mask from delivered survey flag/weight arrays."""
+    if flag_arr is None and weight_arr is None:
+        return None
+
+    bad = None
+    compact_cr = False
+    if flag_arr is not None:
+        flag_arr = np.asarray(flag_arr)
+        if not np.issubdtype(flag_arr.dtype, np.signedinteger):
+            flag_arr = flag_arr.astype(np.int32)
+        if shape is not None and flag_arr.shape != shape:
+            raise ValueError(
+                f"Survey flag shape {flag_arr.shape} does not match "
+                f"science shape {shape}."
+            )
+        cr = (flag_arr & SURVEY_CR_FLAG) != 0
+        islands, _ = label(cr, structure=np.ones((3, 3)))
+        area = np.bincount(islands.ravel())[islands]
+        compact_cr = cr & (area <= SURVEY_CR_MAX_AREA)
+        bad = ((flag_arr & ~SURVEY_CR_FLAG) != 0) | (cr & ~compact_cr)
+    if weight_arr is not None:
+        weight_arr = np.asarray(weight_arr)
+        if shape is not None and weight_arr.shape != shape:
+            raise ValueError(
+                f"Survey weight shape {weight_arr.shape} does not match "
+                f"science shape {shape}."
+            )
+        zero_w = ((~np.isfinite(weight_arr)) | (weight_arr <= 0)) & ~compact_cr
+        bad = zero_w if bad is None else (bad | zero_w)
+    return bad
+
+
+def build_survey_badpix_mask_from_mef(
+    survey_mef_dir: str | Path,
+    file_number_string: str,
+    shape: tuple[int, int] | None = None,
+) -> np.ndarray:
+    """Build the delivered survey defect mask directly from exposure MEFs."""
+    ccd_index = parse_ccd_index(file_number_string)
+    exp_prefix = file_number_string.rsplit("-", 1)[0]
+    hdu_index = ccd_index + 1
+    flag_mef = _resolve_survey_mef_path(survey_mef_dir, "flag", exp_prefix)
+    weight_mef = _resolve_survey_mef_path(survey_mef_dir, "weight", exp_prefix)
+    flag_arr = _read_mef_hdu(flag_mef, hdu_index, as_int16=True)
+    weight_arr = _read_mef_hdu(weight_mef, hdu_index, as_int16=False)
+    return _survey_badpix_mask_from_arrays(
+        flag_arr=flag_arr, weight_arr=weight_arr, shape=shape
+    )
+
+
 def build_survey_badpix_mask(
     flag_path: str | Path | None = None,
     weight_path: str | Path | None = None,
@@ -475,35 +579,11 @@ def build_survey_badpix_mask(
         ``None`` if neither path is supplied.
 
     """
-    if flag_path is None and weight_path is None:
-        return None
-
-    bad = None
-    compact_cr = False
-    if flag_path is not None:
-        flag_arr = np.asarray(fits.getdata(flag_path))
-        if not np.issubdtype(flag_arr.dtype, np.signedinteger):
-            flag_arr = flag_arr.astype(np.int32)
-        if shape is not None and flag_arr.shape != shape:
-            raise ValueError(
-                f"Survey flag shape {flag_arr.shape} does not match "
-                f"science shape {shape}."
-            )
-        cr = (flag_arr & SURVEY_CR_FLAG) != 0
-        islands, _ = label(cr, structure=np.ones((3, 3)))
-        area = np.bincount(islands.ravel())[islands]
-        compact_cr = cr & (area <= SURVEY_CR_MAX_AREA)
-        bad = ((flag_arr & ~SURVEY_CR_FLAG) != 0) | (cr & ~compact_cr)
-    if weight_path is not None:
-        weight_arr = fits.getdata(weight_path)
-        if shape is not None and weight_arr.shape != shape:
-            raise ValueError(
-                f"Survey weight shape {weight_arr.shape} does not match "
-                f"science shape {shape}."
-            )
-        zero_w = ((~np.isfinite(weight_arr)) | (weight_arr <= 0)) & ~compact_cr
-        bad = zero_w if bad is None else (bad | zero_w)
-    return bad
+    flag_arr = fits.getdata(flag_path) if flag_path is not None else None
+    weight_arr = fits.getdata(weight_path) if weight_path is not None else None
+    return _survey_badpix_mask_from_arrays(
+        flag_arr=flag_arr, weight_arr=weight_arr, shape=shape
+    )
 
 
 class WeightMaskProcessor:
@@ -558,6 +638,7 @@ class WeightMaskProcessor:
         file_number_string,
         weight_path=None,
         flag_path=None,
+        survey_mef_dir=None,
         config_path=None,
         streak_masking=None,
         preserve_survey_mask=True,
@@ -575,6 +656,7 @@ class WeightMaskProcessor:
         self._file_number_string = file_number_string
         self._weight_path = weight_path
         self._flag_path = flag_path
+        self._survey_mef_dir = survey_mef_dir or None
         self._config_path = config_path or None
         self._streak_masking = streak_masking
         self._preserve_survey_mask = bool(preserve_survey_mask)
@@ -618,11 +700,18 @@ class WeightMaskProcessor:
 
         badpix_mask = None
         if self._preserve_survey_mask:
-            badpix_mask = build_survey_badpix_mask(
-                flag_path=self._flag_path,
-                weight_path=self._weight_path,
-                shape=sci_data.shape,
-            )
+            if self._flag_path is not None or self._weight_path is not None:
+                badpix_mask = build_survey_badpix_mask(
+                    flag_path=self._flag_path,
+                    weight_path=self._weight_path,
+                    shape=sci_data.shape,
+                )
+            elif self._survey_mef_dir:
+                badpix_mask = build_survey_badpix_mask_from_mef(
+                    self._survey_mef_dir,
+                    self._file_number_string,
+                    shape=sci_data.shape,
+                )
 
         # Master flats supply bad-pixel flags only; weights keep unit flat
         # because raw master-flat amplifier steps degrade empirical noise

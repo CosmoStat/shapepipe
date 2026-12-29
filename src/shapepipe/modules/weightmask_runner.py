@@ -70,12 +70,19 @@ def weightmask_runner(
         else ""
     )
 
+    survey_mef_dir = (
+        config.getexpanded(module_config_sec, "SURVEY_MEF_DIR").strip()
+        if config.has_option(module_config_sec, "SURVEY_MEF_DIR")
+        else ""
+    )
+
     processor = WeightMaskProcessor(
         image_path=image_path,
         output_dir=run_dirs["output"],
         file_number_string=file_number_string,
         weight_path=weight_path,
         flag_path=flag_path,
+        survey_mef_dir=survey_mef_dir or None,
         config_path=config_path or None,
         streak_masking=streak_masking,
         preserve_survey_mask=preserve_survey_mask,

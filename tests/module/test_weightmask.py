@@ -607,3 +607,67 @@ def test_resolve_flat_path_matches_cadc_run_names_and_versions(tmp_path):
     (tmp_path / "flat.R.MP9602.19AM05.fits.fz").symlink_to("19Am06.flat.r3.40.01.fits.fz")
     hdr_19 = fits.Header({"FLAT": "flat.R.MP9602.19AM05.fits"})
     assert resolve_flat_path(tmp_path, hdr_19).name == "flat.R.MP9602.19AM05.fits.fz"
+
+
+@pytest.mark.parametrize("compressed", [False, True])
+@pytest.mark.decision("masking.pixel_mask_source")
+def test_survey_mef_dir_matches_split_files_bit_for_bit(tmp_path, compressed):
+    """Reading delivered weight and flag directly from MEFs matches split FITS."""
+    sci, hdr, s_wgt, s_flg, _, _ = _make_cfis_like_ccd(shape=(128, 128), seed=7)
+    img_p = _write_fits(tmp_path / "image-2514827-1.fits", sci, hdr)
+    wgt_p = _write_fits(tmp_path / "weight-2514827-1.fits", s_wgt, hdr)
+    flg_p = _write_fits(tmp_path / "flag-2514827-1.fits", s_flg, hdr)
+
+    mef_dir = tmp_path / "mef"
+    mef_dir.mkdir()
+    hdu_cls = fits.CompImageHDU if compressed else fits.ImageHDU
+    ext = ".fitsfz" if compressed else ".fits"
+    dummy = np.zeros_like(s_wgt)
+    fits.HDUList(
+        [fits.PrimaryHDU(), hdu_cls(dummy), hdu_cls(s_wgt.astype(np.float32))]
+    ).writeto(mef_dir / f"weight-2514827{ext}")
+    fits.HDUList(
+        [fits.PrimaryHDU(), hdu_cls(dummy), hdu_cls(s_flg)]
+    ).writeto(mef_dir / f"flag-2514827{ext}")
+
+    split_out = tmp_path / "from_split"
+    mef_out = tmp_path / "from_mef"
+    s_split = WeightMaskProcessor(
+        image_path=img_p,
+        output_dir=str(split_out),
+        file_number_string="-2514827-1",
+        weight_path=wgt_p,
+        flag_path=flg_p,
+        streak_masking=False,
+    ).process()
+
+    parser = CustomParser()
+    parser.read_dict(
+        {
+            "WEIGHTMASK_RUNNER": {
+                "OUTPUT_SUFFIX": "weight, flag",
+                "SURVEY_MEF_DIR": str(mef_dir),
+                "PRESERVE_SURVEY_MASK": "True",
+                "FLAT_DIR": "",
+            }
+        }
+    )
+    mef_out.mkdir()
+    weightmask_runner(
+        input_file_list=[img_p],
+        run_dirs={"output": str(mef_out)},
+        file_number_string="-2514827-1",
+        config=parser,
+        module_config_sec="WEIGHTMASK_RUNNER",
+        w_log=logging.getLogger("test_weightmask_mef"),
+    )
+
+    np.testing.assert_array_equal(
+        fits.getdata(mef_out / "weight-2514827-1.fits"),
+        fits.getdata(s_split["weight_path"]),
+    )
+    np.testing.assert_array_equal(
+        fits.getdata(mef_out / "flag-2514827-1.fits"),
+        fits.getdata(s_split["flag_path"]),
+    )
+

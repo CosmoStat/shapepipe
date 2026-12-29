@@ -27,6 +27,14 @@ rule exp_get_images:
     shell:
         sp_shell("exp_get_images", "config_exp_Gie.ini")
 
+def _exp_split_env():
+    env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
+    if EXPOSURE_MASKING == "weightmask":
+        # weightmask reads delivered weight and flag HDUs directly from the MEFs.
+        env["SP_SPLIT_OUTPUTS"] = "image"
+    return env
+
+
 # Split the multi-HDU exposure into single-CCD files (+ headers-*.npy, which the
 # tiles' merge_headers reads).
 rule exp_split:
@@ -38,7 +46,7 @@ rule exp_split:
         f"{EXP_DIR}/logs/exp_split.json"
     params:
         pre = lambda wc: unit_pre(
-            "exp_split", wc.exp, env={"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
+            "exp_split", wc.exp, env=_exp_split_env()
         )
     priority: 1
     # One exposure is one input set, split by one process: 16 CPU-s, 1.4 GB.
@@ -77,13 +85,7 @@ if EXPOSURE_MASKING == "weightmask":
         shell:
             sp_shell(
                 "exp_weightmask", "config_exp_Wm.ini",
-                post=RELEASE_RESERVED + (
-                    'if [ $rc -eq 0 ]; then\n'
-                    '  rm -f "$SP_RUN/output/run_sp_exp_Sp/split_exp_runner/output"/weight-*.fits'
-                    ' "$SP_RUN/output/run_sp_exp_Sp/split_exp_runner/output"/flag-*.fits\n'
-                    'fi\n'
-                    if config["clean"] else ""
-                ),
+                post=RELEASE_RESERVED,
             )
 
 

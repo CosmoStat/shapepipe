@@ -35,6 +35,7 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
         assert "exp_weightmask" not in dag.rule_names
         for shell, _ in dag.commands().values():
             assert "SP_EXP_MASK_" not in shell
+            assert "SP_SPLIT_OUTPUTS" not in shell
             assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in shell
             assert "--flag-dir" not in shell
 
@@ -42,6 +43,7 @@ def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
     with resolve_dag(sims) as dag:
         assert "exp_weightmask" not in dag.rule_names
         for shell, _ in dag.commands().values():
+            assert "SP_SPLIT_OUTPUTS" not in shell
             assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in shell
 
 
@@ -68,6 +70,12 @@ def test_weightmask_dag_wires_exposure_and_tile_stages(tmp_path, resolve_dag):
         assert "exp_weightmask" in dag.rule_names
         wm_jobs = dag.jobs_for("exp_weightmask")
         assert {j.wildcards.exp for j in wm_jobs} == set(campaign.exposures)
+
+        for job in dag.jobs_for("exp_split"):
+            assert (
+                "export SP_SPLIT_OUTPUTS='image'"
+                in job.params.pre.splitlines()
+            )
 
         for job in wm_jobs:
             exp = job.wildcards.exp

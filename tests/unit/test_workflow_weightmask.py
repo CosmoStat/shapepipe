@@ -229,3 +229,36 @@ def test_config_exp_wm_expands_flat_dir_from_env(monkeypatch):
 
     monkeypatch.setenv("SP_INPUT_FLATS", "/data/inputs/flats")
     assert parser.getexpanded("WEIGHTMASK_RUNNER", "FLAT_DIR") == "/data/inputs/flats"
+
+
+def test_exp_split_outputs_and_completeness_follow_sp_split_outputs(
+    tmp_path, monkeypatch
+):
+    """SP_SPLIT_OUTPUTS=image narrows config_exp_Sp.ini and expects 41 files."""
+    monkeypatch.setenv("SP_RUN", "/tmp/run")
+    monkeypatch.delenv("SP_SPLIT_OUTPUTS", raising=False)
+    parser = CustomParser()
+    parser.read(CONFIG_DIR / "config_exp_Sp.ini")
+    assert parser.getlist("SPLIT_EXP_RUNNER", "OUTPUT_SUFFIX") == [
+        "image",
+        "weight",
+        "flag",
+    ]
+
+    monkeypatch.setenv("SP_SPLIT_OUTPUTS", "image")
+    assert parser.getlist("SPLIT_EXP_RUNNER", "OUTPUT_SUFFIX") == ["image"]
+
+    completeness = _load_script("completeness")
+    out = tmp_path / "split_exp_runner" / "output"
+    out.mkdir(parents=True)
+    for idx in range(40):
+        (out / f"image-1234567-{idx}.fits").write_bytes(b"")
+    (out / "headers-1234567.npy").write_bytes(b"")
+
+    ok, details = completeness.check_counts("exp_split", tmp_path)
+    assert ok and details == [("split_exp_runner", 41, 41, False)]
+
+    monkeypatch.delenv("SP_SPLIT_OUTPUTS", raising=False)
+    ok_full, details_full = completeness.check_counts("exp_split", tmp_path)
+    assert not ok_full and details_full == [("split_exp_runner", 41, 121, False)]
+

@@ -165,7 +165,12 @@ def check_counts(stage, run_dir):
         n = count_products(run_dir, runner, spec)
         warn = spec.get("warn", False)
         expect = spec["expect"]
-        if stage == "exp_psf" and runner == "detection_runner":
+        if stage == "exp_split" and runner == "split_exp_runner":
+            outputs = os.environ.get("SP_SPLIT_OUTPUTS", "").strip()
+            if outputs:
+                n_out = sum(1 for tok in outputs.split(",") if tok.strip())
+                expect = 40 * n_out + 1
+        elif stage == "exp_psf" and runner == "detection_runner":
             ci_env = os.environ.get("SP_EXP_MAPS", "").strip()
             if ci_env:
                 n_ci = sum(
