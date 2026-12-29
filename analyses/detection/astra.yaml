@@ -82,7 +82,7 @@ decisions:
       splitting through a 3-pixel Gaussian at 4.5833 sigma, existence through a Gaussian of the
       reconvolution PSF's size at 4 sigma, both in units of the filtered noise computed from the
       metacalibration operator. In the halo of a bright star or galaxy noise alone passes both,
-      so a detection must also stand 3 sigma above the median light around it. On 26 real tiles
+      so a detection's centre must also stand 3 sigma above the median light around it. On 26 real tiles
       the share of detections at r < 24.5 where Euclid's own image shows nothing falls from 1.9%
       to 0.7% (0.4% in the DR6 catalog), and completeness for Euclid's galaxies from 95.1 to
       94.9%. On 6 simulated pairs m moves by (+0.6 +- 0.5)e-3 in r + g + z and by

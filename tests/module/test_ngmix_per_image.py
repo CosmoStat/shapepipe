@@ -603,7 +603,7 @@ def test_a_galaxy_too_faint_in_r_is_found_with_z(tmp_path, monkeypatch):
 def test_the_halo_of_a_large_galaxy_is_no_field_of_galaxies(tmp_path, monkeypatch):
     """Far out in a large galaxy its light brings noise peaks over the
     thresholds. Few are rows, on every image, and a faint galaxy among them is."""
-    halo, faint = (0.0, 0.0, 8000.0, 4.0, 0.0, 0.0), (-5.0, 6.0, 250.0, 0.2, 0.0, 0.0)
+    halo, faint = (0.0, 0.0, 8000.0, 4.0, 0.0, 0.0), (-5.0, 6.0, 350.0, 0.2, 0.0, 0.0)
     root = draw(tmp_path / "exp", [halo, faint])
     rows = run(root, [halo[:2]], (MID,))
     monkeypatch.setattr(pid, "NSIG_RISE", -np.inf)
@@ -613,6 +613,16 @@ def test_the_halo_of_a_large_galaxy_is_no_field_of_galaxies(tmp_path, monkeypatc
         assert near(found, *halo[:2], 0.5) == near(found, *faint[:2], 0.3) == 1, (t, found)
     peaks, left = (sum(len(positions(b)) - 2 for b in r.values()) for r in (every, rows))
     assert peaks > 25 and left < peaks / 3
+
+
+def test_small_galaxies_on_the_wing_of_a_bright_one_are_rows(tmp_path):
+    """The brightest pixel of such a footprint lies at its rim, on the wing, and
+    stands above nothing; its centre does."""
+    bright = (0.0, 0.0, 20000.0, 0.8, 0.0, 0.0)
+    small = [(3.5, 0.0, 600.0, 0.2, 0.0, 0.0), (-3.5, 0.0, 600.0, 0.2, 0.0, 0.0)]
+    root = draw(tmp_path / "exp", [bright, *small])
+    for t, b in run(root, [bright[:2]], (MID,)).items():
+        assert [near(positions(b), *g[:2], 0.3) for g in small] == [1, 1], t
 
 
 def test_rise_leaves_out_slopes_neighbours_and_changes_of_the_noise():

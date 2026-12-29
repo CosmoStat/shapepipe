@@ -143,10 +143,11 @@ AGREE_P = 1e-4
 FLUX_TOL = 0.1
 
 # @sc [decision:detection.per_image_detection] rise-above-surroundings
-# A detection is dropped unless it stands this far above the light around it,
-# in units of the existence-filtered noise at its peak. That light is read this
-# far away [sigma of a point source on the existence-filtered image]: a point
-# source has 3% of its peak at the inner edge.
+# A detection is dropped unless it stands this far above the light around it, in
+# units of the existence-filtered noise. Its height is read at its centre: beside
+# a brighter object its brightest pixel may be a piece of that object's wing. The
+# light around it is read this far away [sigma of a point source on the
+# existence-filtered image]: a point source has 3% of its peak at the inner edge.
 NSIG_RISE = 3.0
 RING = 2.6, 4.2
 
@@ -689,6 +690,15 @@ def _centre_nb(labels, lab, image, y0, y1, x0, x1):
     return cy, cx
 
 
+def centres(labels, image, ids):
+    """Windowed centroids ``(row, col)`` of the footprints ``ids``."""
+    boxes = ndimage.find_objects(np.maximum(labels, 0))
+    return np.array([
+        _centre_nb(labels, i, image, ys.start, ys.stop, xs.start, xs.stop)
+        for i, (ys, xs) in ((i, boxes[i - 1]) for i in ids)
+    ])
+
+
 def centre(labels, lab, image):
     """Windowed centroid ``(row, col)`` of footprint ``lab`` on ``image``."""
     return _centre_nb(
@@ -1164,8 +1174,8 @@ class Coadder:
     def decisions(self, images, t):
         """Footprints of metacalibrated image ``t``: :func:`decide` on its coadds,
         less those whose peak touches sky that no epoch shows, as the object may
-        peak beyond it, those whose peak does not :func:`rise` ``NSIG_RISE``
-        above the light around it, and those whose epochs :meth:`disagree` there.
+        peak beyond it, those whose epochs :meth:`disagree` at the peak, and those
+        that do not :func:`rise` ``NSIG_RISE`` above the light around their centre.
 
         Returns
         -------
@@ -1191,10 +1201,11 @@ class Coadder:
                 ))
                 for r, c in peaks
             ], dtype=bool)
+            middle = np.clip(np.rint(centres(labels, image, found)).astype(int), 0, n - 1)
             point = np.sqrt(2.0) * self.sigma_ex / self.grid.scale
             drop = (
                 unseen_pk
-                | (rise(f_ex, sig_ex, *peaks.T, *(r * point for r in RING)) < NSIG_RISE)
+                | (rise(f_ex, sig_ex, *middle.T, *(r * point for r in RING)) < NSIG_RISE)
                 | self.disagree(images, t, *peaks.T, _ffts=ffts)
             )
             for lab in np.array(found)[drop]:
@@ -1296,17 +1307,12 @@ def patch_rows(coadder, ims, owns):
     grid, rows = coadder.grid, []
     for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
         labels, status, nu, img = coadder.decisions(ims[t], t)
-        found = np.maximum(labels, 0)
-        boxes, areas = ndimage.find_objects(found), np.bincount(found.ravel())
-        centres = []
-        for lab in status:
-            ys, xs = boxes[lab - 1]
-            centres.append(_centre_nb(labels, lab, img, ys.start, ys.stop, xs.start, xs.stop))
-        if not centres:
+        if not status:
             continue
-        centres = np.array(centres)
-        sky = np.column_stack(grid.sky(*centres.T)) @ unshear.T
-        for lab, c, uv, mine in zip(status, centres, sky, owns(sky)):
+        areas = np.bincount(np.maximum(labels, 0).ravel())
+        at = centres(labels, img, status)
+        sky = np.column_stack(grid.sky(*at.T)) @ unshear.T
+        for lab, c, uv, mine in zip(status, at, sky, owns(sky)):
             if not mine:
                 continue
             iy, ix = np.clip(np.rint(c).astype(int), 0, grid.n - 1)
