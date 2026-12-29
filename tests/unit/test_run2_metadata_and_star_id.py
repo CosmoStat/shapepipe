@@ -603,3 +603,15 @@ def test_summarize_exposure_stars_filters_gaia_binary_zero_and_resolves_moved_ta
     assert len(tab) == 2
     meta_row = builder._exposure_metadata_row(pub_prod, exp)
     assert meta_row['N_STARS_CLEAN'] == 2
+
+
+def test_an_exposure_without_a_psf_has_a_metadata_row_and_no_stars(tmp_path):
+    exp = '2605805'
+    manifest = tmp_path / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
+    manifest.parent.mkdir(parents=True)
+    manifest.write_text(json.dumps({'status': 'complete', 'files': [],
+                                    'no_usable_psf': []}))
+    assert builder._star_rows(tmp_path, exp) is None
+    row = builder._exposure_metadata_row(tmp_path, exp)
+    assert (row['EXP_ID'], row['N_STARS_CLEAN'], row['N_CCDS_VALID']) == (exp, 0, 0)
+    assert builder.exposure_metadata_table([row]).num_rows == 1

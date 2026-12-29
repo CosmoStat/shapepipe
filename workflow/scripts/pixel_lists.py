@@ -13,9 +13,9 @@ from tile_universe import read_tiles, validate_tiles
 
 # @sc [decision:survey_publication.pixel_completeness]
 TILE_CAP_DEG = 0.4
-# MegaCam exposures span ~1 deg (plus outer ear CCDs ~0.62 deg from centre)
-# beyond a perimeter tile's ~0.37 deg corner.
-EXPOSURE_TILE_CAP_DEG = 1.1
+# From the center of a tile to the far corner of an exposure that reaches it with one corner:
+# MegaCam's diagonal, 1.4 deg, and half a tile's, 0.37.
+EXPOSURE_TILE_CAP_DEG = 1.8
 
 
 def tile_centre(tile):

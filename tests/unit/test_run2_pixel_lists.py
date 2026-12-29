@@ -50,6 +50,19 @@ def test_exposure_list_covers_star_rows(tmp_path):
         assert (pixel, 'e' + row['tile_id']) in pairs
 
 
+def test_exposure_list_reaches_the_far_corner_of_megacam(tmp_path):
+    """Exposure 2575846 has stars 1.67 deg from the center of 066.331, its only tile in the
+    run of 995 tiles."""
+    db = tmp_path / 'index.sqlite'
+    make_index(db, [('066.331', '2575846')])
+    ra, dec = p.tile_centre('066.331')
+    pixels = {pixel for pixel, _ in p.exposure_pairs(list(p.tile_pairs(['066.331'])), db)}
+    for angle in np.arange(0, 360, 5.0):
+        point = hp.Rotator(rot=[ra, dec], inv=True)(
+            *(1.67 * f(np.deg2rad(angle)) for f in (np.cos, np.sin)), lonlat=True)
+        assert int(hp.ang2pix(32, *point, nest=True, lonlat=True)) in pixels
+
+
 def test_missing_or_stale_associations_rejected(tmp_path):
     db = tmp_path / 'index.sqlite'
     make_index(db, [('001.200', 'e1')])

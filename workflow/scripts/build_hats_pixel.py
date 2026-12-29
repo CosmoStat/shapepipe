@@ -240,7 +240,8 @@ def _array_table(data):
 
 def _star_rows(products, exp):
     manifest = products / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
-    record = json.loads(manifest.read_text())
+    if json.loads(manifest.read_text()).get('no_usable_psf') is not None:
+        return None
     data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
     table = _array_table(data)
     # read_exposure supplies EXP_ID as fixed-width bytes; publish it as UTF-8
@@ -280,6 +281,8 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
             table = publish_object_id(_array_table(rows), key)
         else:
             table = _star_rows(products, unit)
+            if table is None:  # none of its CCDs has a PSF
+                continue
         ra, dec = position_columns(kind, table.schema.names)
         spatial = compute_spatial_index(table[ra].to_numpy(), table[dec].to_numpy())
         if kind == 'stars':
@@ -387,8 +390,11 @@ def _exposure_metadata_row(products, exp):
     record = json.loads(manifest.read_text())
     files = record.get('files', [])
     n_ccds = sum(1 for f in files if fnmatch(f['name'], merge_star_cat.MEMBER_PATTERN))
-    data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
-    stars = summarize_exposure_stars(data, n_ccds_valid=n_ccds if files else None)
+    if record.get('no_usable_psf') is not None:
+        stars = {'N_STARS_CLEAN': 0, 'N_CCDS_VALID': 0}
+    else:
+        data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
+        stars = summarize_exposure_stars(data, n_ccds_valid=n_ccds if files else None)
     header = record.get('exposure_header') or {}
     row = {field.name: None for field in EXPOSURE_METADATA_SCHEMA}
     row.update({k: v for k, v in header.items() if k in row})
