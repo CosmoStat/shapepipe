@@ -124,8 +124,8 @@ input_types:
 machines:
   fir:
     # 192-core nodes, ~750 GiB, 7.8 TB NVMe at $SLURM_TMPDIR (/localscratch).
-    # Jobs bill max(cores, GB/4), and 8 tiles peak near 60 GB and take a little over an
-    # hour on 24 of these cores.
+    # Jobs bill max(cores, GB/4). The survey's heaviest blocks peak near 80 GB on 24 cores,
+    # shared pages counted once, as the job's limit counts them.
     base_dir: /scratch/$USER/shapepipe
     binds: /project,/scratch,/localscratch
     shards:
