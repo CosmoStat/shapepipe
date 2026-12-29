@@ -1331,7 +1331,8 @@ def test_prepared_hsc_lone_light_bit_masks_ghost_and_keeps_clean(tmp_path, band)
 
 def test_what_a_bright_star_trails_along_its_column_has_no_weight(tmp_path):
     """The five columns around a star are masked on each chip that saw it, from the
-    star's row to the chip's last, along the chip's columns and not the coadd's. The
+    star's row to the chip's last, which on chips 100 to 103 is the lowest, along the
+    chip's columns and not the coadd's. The
     fit's stamps and Tractor's weights are zero there, and a stamp that one trail
     crosses keeps enough pixels to be fitted."""
     from shapepipe.modules.tractor_package.tile import hsc_phot_from_raw
@@ -1350,6 +1351,7 @@ def test_what_a_bright_star_trails_along_its_column_has_no_weight(tmp_path):
     specs = [
         {**chip, "detector": 5, "rot_deg": 3.0},
         {**chip, "detector": 6, "rot_deg": 93.0},
+        {**chip, "detector": 102, "rot_deg": 48.0},
     ]
     path = tmp_path / "trail.fits"
     _write_synthetic_hsc_coadd(path, specs, shape=(256, 256), band="g")
@@ -1368,7 +1370,8 @@ def test_what_a_bright_star_trails_along_its_column_has_no_weight(tmp_path):
     for entry in coadd.psf.entries:
         (x_star,), (y_star,) = entry.wcs.sky_to_pixel(*star)
         x, y = entry.wcs.sky_to_pixel(*sky)
-        near = (np.abs(x - x_star) < 2.8) & (y > y_star - 1)
+        toward_last = (y - y_star) * (-1 if entry.ccd_id == 102 else 1)
+        near = (np.abs(x - x_star) < 2.8) & (toward_last > -1)
         of_chip |= near
         area = near.sum() * (0.18577 / chip["ccd_scale"]) ** 2
         assert 4.5 < area / np.ptp(y[near]) < 5.8

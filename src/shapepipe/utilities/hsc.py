@@ -66,6 +66,11 @@ EMPTY_SKY = 3.0
 # at 11.5 and 0.02 at 12.5, and a third of it is left 3,000 rows on.
 TRAIL_GMAX = 12.0
 
+# From this chip on, 100 to 103, the rows of the assembled image run against the
+# readout: a star's trail lies at smaller y than the star, elsewhere at larger. So it
+# does on each of the four, in g and z, for 455 stars of G < 11.5 on 500 coadds.
+FIRST_CHIP_READ_FROM_THE_TOP = 100
+
 # Columns masked to either side of the star's own: four fifths of the trail's light.
 # Two more would mask over a tenth of every stamp that a trail crosses, and with it
 # the band (``EPOCH_MASKED_FRACTION_CUT``).
@@ -1327,7 +1332,9 @@ class HscCoadd:
         ``dec`` leave along their columns.
 
         On every chip of the coadd that saw a star, the pixels within
-        ``TRAIL_REACH`` columns of it, from its own row to the last one read out.
+        ``TRAIL_REACH`` columns of it, from its own row to the last one read out,
+        which is the chip's top row or, from ``FIRST_CHIP_READ_FROM_THE_TOP`` on,
+        its bottom row.
         A coadd's mask lacks them, and where one visit made the coadd nothing
         rejects them: the search takes a trail for a string of galaxies that
         point along the column.
@@ -1347,9 +1354,11 @@ class HscCoadd:
             x, y = chip.wcs.sky_to_pixel(ra[near], dec[near])
             x_min, y_min, x_max, y_max = chip.bbox
             on = (x >= x_min) & (x <= x_max) & (y >= y_min) & (y <= y_max)
+            last = y_min if chip.ccd_id >= FIRST_CHIP_READ_FROM_THE_TOP else y_max
             for x_star, y_star in zip(x[on], y[on]):
                 cols, rows = np.meshgrid(
-                    x_star + across, np.arange(y_star, y_max, 0.5)
+                    x_star + across,
+                    np.arange(y_star, last, 0.5 if last > y_star else -0.5),
                 )
                 sky = chip.wcs.pixel_to_sky(cols.ravel(), rows.ravel())
                 col, row = np.rint(self.wcs.all_world2pix(*sky, 0)).astype(int)
