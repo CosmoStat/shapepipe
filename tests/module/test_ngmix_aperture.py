@@ -96,6 +96,51 @@ def test_masked_pixels_take_the_fitted_gaussian():
     assert masked[0] == pytest.approx(whole[0], rel=1e-6)
 
 
+@pytest.mark.parametrize("pixel", [0.168, 0.187])
+def test_the_narrowest_weight_is_sampled(pixel):
+    """A point source whose weight is just wide enough: the sum holds its light
+    wherever its centre lies on a pixel."""
+    sigma = np.sqrt(aperture.SIGMA**2 - 1.001 * aperture.MIN_VARIANCE)
+    phases = np.linspace(-0.5, 0.5, 5)
+    epochs = [(sigma, 0.0, pixel / SCALE, 1, (a, b)) for a in phases for b in phases]
+    images, jacs, offsets, irr = stamps(galsim.Gaussian(sigma=1e-3, flux=100.0), epochs)
+    for e in range(len(epochs)):
+        flux, _ = aperture.fluxes(
+            images[e:e + 1], np.ones((1, N, N)), jacs[e:e + 1], offsets[e:e + 1],
+            irr[e:e + 1], np.zeros(1, int), pars(1e-3, 0.0, 0.0, 100.0), np.zeros((6, 6)),
+        )
+        assert flux[0] == pytest.approx(100.0, rel=1e-4)
+
+
+@pytest.mark.parametrize("sigma", [0.64, 0.65, 0.70, 0.87])
+def test_an_epoch_of_too_wide_a_psf_takes_no_part(sigma):
+    """The PSF leaves a weight narrower than a pixel, or none: r is the light
+    of its other epochs, and a band that has no other is NaN."""
+    gal = galsim.Exponential(half_light_radius=0.4, flux=800.0)
+    images, jacs, offsets, irr = stamps(gal, [*EPOCHS, *2 * [(sigma, 0.0, 1.0, 1, (0.3, 0.2))]])
+    args = [images, np.ones_like(images), jacs, offsets, irr, np.array([0, 0, 0, 0, 1])]
+    p, cov = pars(0.3, 0.0, 0.0, 800.0, 800.0), np.zeros((7, 7))
+    with np.errstate(all="raise", under="ignore"):
+        flux, err = aperture.fluxes(*args, p, cov)
+    others = aperture.fluxes(*(a[:3] for a in args), p[:6], cov[:6, :6])
+    assert flux[0] == others[0][0] == pytest.approx(light(gal), rel=1e-4)
+    assert err[0] == others[1][0]
+    assert np.isnan(flux[1]) and np.isnan(err[1])
+
+
+def test_an_epoch_that_the_mask_hides_takes_no_part():
+    """Where the mask leaves less than a twentieth of the aperture the sum is
+    the fitted Gaussian's and its noise none: such an epoch gives no flux."""
+    gal = galsim.Gaussian(sigma=0.3, flux=200.0)
+    images, jacs, offsets, irr = stamps(gal, EPOCHS[:1])
+    p = pars(0.3, 0.0, 0.0, 200.0)
+    for first, seen in ((N // 2 + 4, True), (N // 2 + 5, False)):
+        weight = np.zeros_like(images)
+        weight[0, :, first:] = 1
+        flux, err = aperture.fluxes(images, weight, jacs, offsets, irr, np.zeros(1, int), p, np.zeros((6, 6)))
+        assert np.isfinite(flux[0]) == np.isfinite(err[0]) == seen
+
+
 def test_each_band_has_its_own_epochs():
     """A Subaru epoch gives its band's flux, and r keeps its own."""
     shape = galsim.Exponential(half_light_radius=0.4).shear(g1=-0.2, g2=0.1)

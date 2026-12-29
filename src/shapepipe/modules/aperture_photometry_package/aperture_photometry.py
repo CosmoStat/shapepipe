@@ -10,9 +10,10 @@ the shapes carry the same noise: bins cut on such an r get a false response as
 large as the one of bins made once on the tile. Metacalibration cancels this in
 its own images with added noise, so r is the light in the aperture summed on
 the metacalibrated epochs that the row's shape is fitted on
-(:mod:`shapepipe.modules.ngmix_package.aperture`), and so is z for the rows
-whose shape was fitted in r and z together. Noise in the other bands is
-independent of the shapes.
+(:mod:`shapepipe.modules.ngmix_package.aperture`), and so is Subaru's g or z
+for the rows whose shape was fitted in it too, but for those whose epoch gives
+no flux: they take the coadd's. Noise in the other bands is independent of the
+shapes.
 """
 
 from concurrent.futures import ThreadPoolExecutor
@@ -49,7 +50,7 @@ NEIGHBOR_RADIUS = 3.5
 def metacal_flux(cat, name, band="r"):
     """Flux and variance [counts] in the aperture on the metacalibrated
     epochs of each row's fit, in r or in a Subaru band of a joint fit; NaN for
-    a source without a fit."""
+    a source without a fit and where no epoch gives it."""
     suffix = "" if band == "r" else f"_{band.upper()}"
     return (
         cat[f"NGMIX_FLUX_AP{suffix}_{name}"],
@@ -91,12 +92,10 @@ def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
         else:
             measured = [np.full((2, n), np.nan)] * len(TYPES)
         if f"NGMIX_HSC_{band.upper()}_NOSHEAR" in cat:
+            fitted = [metacal_flux(cat, name.upper(), band) for name in TYPES]
             measured = [
-                np.where(
-                    cat[f"NGMIX_HSC_{band.upper()}_{name.upper()}"] == 1,
-                    metacal_flux(cat, name.upper(), band), coadd,
-                )
-                for name, coadd in zip(TYPES, measured)
+                np.where(np.isfinite(epochs[0]), epochs, coadd)
+                for epochs, coadd in zip(fitted, measured)
             ]
         flux, var = np.moveaxis(np.array(measured), 1, 0)
         scale = counts_to_ujy_factor(band, cat[f"EXTINCTION_{band}"])

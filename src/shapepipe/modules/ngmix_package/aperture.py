@@ -12,7 +12,9 @@ Weighting its pixels by the Gaussian of variance ``SIGMA^2 - s^2`` and peak
 flux for any profile (Kuijken 2008), as one linear sum. Pixels the fit leaves
 out (neighbours, defects, epochs the detection did not use) take the fitted
 Gaussian's value. A band's epochs are averaged with weights that the mask
-does not change.
+does not change. An epoch takes no part where its PSF is so wide that its pixels
+do not sample the weight (``MIN_VARIANCE``), or where the mask leaves almost
+nothing of the aperture (``MIN_LEFT``).
 
 The centre is the fit's, and the fit put it where the noise of these same
 pixels makes the sum largest: the sum there is too bright by ``F tr(A C)``
@@ -30,6 +32,13 @@ import numpy as np
 
 # Width [arcsec] of the aperture, in every band.
 SIGMA = 0.65
+
+# Variance [arcsec^2] of the narrowest weight that an epoch's pixels sample: the
+# sum is then right to 3e-5 wherever the centre lies on a pixel of 0.187 arcsec,
+# and at half of it wrong by up to 0.8%.
+MIN_VARIANCE = 0.0225
+# The least share of the aperture that a row's mask leaves of an epoch.
+MIN_LEFT = 0.05
 
 
 def gaussian_covariance(g1, g2, T):
@@ -70,8 +79,12 @@ def fluxes(image, weight, jac, offset, psf_irr, band, pars, cov):
     -------
     flux, err : numpy.ndarray
         One per band [the fit's flux units]; NaN for a band none of whose
-        epochs has a pixel of weight.
+        epochs takes part.
     """
+    sampled = SIGMA**2 - psf_irr > MIN_VARIANCE
+    image, weight, jac, offset, psf_irr, band = (
+        a[sampled] for a in (image, weight, jac, offset, psf_irr, band)
+    )
     n_e, ny, nx = image.shape
     rows = np.arange(ny)[:, None] - (ny - 1) / 2.0 - offset[:, 0, None, None]
     cols = np.arange(nx)[None, :] - (nx - 1) / 2.0 - offset[:, 1, None, None]
@@ -102,7 +115,7 @@ def fluxes(image, weight, jac, offset, psf_irr, band, pars, cov):
 
     n_band = len(pars) - 5
     out, err = np.full((2, n_band), np.nan)
-    keep = left > 0
+    keep = left > MIN_LEFT
     scale = 1.0 - centre_share(pars, cov)
     for b in range(n_band):
         e = keep & (band == b)

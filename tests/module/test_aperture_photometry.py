@@ -1,11 +1,17 @@
 """Tests of the apertures laid on a coadd for each metacalibrated image."""
 
+import pickle
+
 from astropy.wcs import WCS
 import galsim
 import numpy as np
 import pytest
 
-from shapepipe.modules.aperture_photometry_package import apertures, measure
+from shapepipe.modules.aperture_photometry_package import (
+    aperture_photometry,
+    apertures,
+    measure,
+)
 from shapepipe.modules.frostz_package.frostz import BANDS as FROSTZ_BANDS
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
 from shapepipe.modules.tractor_package import BANDS
@@ -200,6 +206,50 @@ def test_rows_are_measured_on_the_prepared_bands(tmp_path):
     threaded = measure(cat, tmp_path, bundle, n_workers=4)
     for key, values in out.items():
         np.testing.assert_array_equal(values, threaded[key])
+
+
+def subaru_z(tmp_path, monkeypatch, epochs, coadd):
+    """Flux and error [uJy] that :func:`measure` gives in Subaru's z on the five
+    images, ``(5, n)`` each, from the ``(5, 2, n)`` fluxes and variances of the
+    fit's epochs and of the coadd."""
+    n = epochs.shape[-1]
+    cat = {"NUMBER": np.arange(n)} | {f"EXTINCTION_{b}": np.zeros(n) for b in BANDS}
+    for name, (flux, var) in zip(map(str.upper, TYPES), epochs):
+        cat |= {
+            f"NGMIX_FLUX_AP_{name}": np.full(n, 100.0),
+            f"NGMIX_FLUX_AP_ERR_{name}": np.ones(n),
+            f"NGMIX_HSC_Z_{name}": np.ones(n, int),
+            f"NGMIX_FLUX_AP_Z_{name}": flux,
+            f"NGMIX_FLUX_AP_ERR_Z_{name}": np.sqrt(var),
+        }
+
+    class Bundle:
+        def fit(self, flux, *args, **kwargs):
+            return {"Z_PHOT": np.zeros(len(flux))}
+
+    monkeypatch.setattr(aperture_photometry, "load_bundle", lambda path: Bundle())
+    monkeypatch.setattr(aperture_photometry, "measure_band", lambda *args: coadd)
+    (tmp_path / "bands.pkl").write_bytes(pickle.dumps({"psf": {"z": None}}))
+    out = measure(cat, tmp_path, None)
+    return (
+        np.array([out[f"{kind}_AP_z_{name.upper()}"] for name in TYPES])
+        / counts_to_ujy_factor("z", 0.0)
+        for kind in ("FLUX", "FLUXERR")
+    )
+
+
+def test_a_fit_without_a_flux_takes_the_coadd_s(tmp_path, monkeypatch):
+    """A row whose shape was fitted in z too, on a coadd whose seeing leaves the
+    aperture no weight, has the coadd's flux, on each of the five images."""
+    epochs = np.stack([np.full((5, 4), 50.0), np.full((5, 4), 4.0)], axis=1)
+    coadd = np.stack([np.full((5, 4), 60.0), np.full((5, 4), 9.0)], axis=1)
+    epochs[:, :, 1] = np.nan
+    epochs[3, :, 2] = np.nan
+    flux, err = subaru_z(tmp_path, monkeypatch, epochs, coadd)
+    expected = np.full((5, 4), 50.0)
+    expected[:, 1] = expected[3, 2] = 60.0
+    np.testing.assert_allclose(flux, expected, rtol=1e-6)
+    np.testing.assert_allclose(err, np.where(expected == 60, 3.0, 2.0), rtol=1e-6)
 
 
 def test_neighbor_subtraction_is_exact_and_shear_equivariant_for_point_sources():
