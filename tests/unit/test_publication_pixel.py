@@ -6,6 +6,7 @@ import sys
 from pathlib import Path
 
 import h5py
+import hats
 import healsparse as hsp
 import numpy as np
 import pyarrow.parquet as pq
@@ -62,7 +63,11 @@ def test_pixel_rows_exact(patch):
                         tab['YWIN_WORLD'].to_pylist()))
     assert sorted(seen) == sorted(expected)
     builder.write_catalogue_metadata(root / 'hats', path, 'tiles', 'test')
-    assert 'hats_nrows' not in (root / 'hats/properties').read_text()
+    assert 'hats_nrows' not in (root / 'hats/hats.properties').read_text()
+    (root / 'hats/partition_info.csv').write_text(f'Norder,Npix\n5,{pixel}\n')
+    catalogue = hats.read_hats(root / 'hats')
+    assert [(p.order, p.pixel) for p in catalogue.get_healpix_pixels()] == [(5, pixel)]
+    assert catalogue.schema.names == tab.schema.names
     assert pq.read_schema(root / 'hats/dataset/_common_metadata').names == tab.schema.names
     with pytest.raises(FileExistsError):
         builder.write_catalogue_metadata(root / 'hats', path, 'tiles', 'test')
@@ -83,7 +88,7 @@ def test_a_row_of_per_image_detection_is_placed_at_its_own_position(patch):
         assert len(tab) and np.array_equal(own, tab['_healpix_29'].to_numpy())
         assert np.all(own >> 48 == pixel)
     builder.write_catalogue_metadata(root / 'own', path, 'tiles', 'test')
-    assert 'hats_col_ra=RA\n' in (root / 'own/properties').read_text()
+    assert 'hats_col_ra=RA\n' in (root / 'own/hats.properties').read_text()
 
 
 def test_primary_column_in_overlap_and_abandonment(tmp_path):

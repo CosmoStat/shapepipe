@@ -30,7 +30,7 @@ def publish(client, args):
         upload_once(client, sample, remote + '/' + sample.relative_to(catalogue).as_posix())
         with tempfile.TemporaryDirectory() as tmp:
             write_catalogue_metadata(tmp, sample, kind, name)
-            for relative in ('properties', 'dataset/_common_metadata'):
+            for relative in ('hats.properties', 'dataset/_common_metadata'):
                 uri = remote + '/' + relative
                 if not exists(client, uri):
                     upload_once(client, Path(tmp) / relative, uri)

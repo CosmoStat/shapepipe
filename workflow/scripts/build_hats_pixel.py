@@ -438,7 +438,7 @@ def write_catalogue_metadata(root, sample, kind, name):
              f'hats_col_ra={ra}\nhats_col_dec={dec}\nhats_col_healpix=_healpix_29\n'
              'hats_col_healpix_order=29\nhats_npix_suffix=.parquet\nhats_order=5\n')
     root = Path(root)
-    write_once(root / 'properties', lambda p: p.write_text(props))
+    write_once(root / 'hats.properties', lambda p: p.write_text(props))
     write_once(root / 'dataset' / '_common_metadata', lambda p: pq.write_metadata(schema, p))
 
 

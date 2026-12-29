@@ -163,7 +163,7 @@ def test_publish_chains_build_upload_index_and_maps(tmp_path, monkeypatch):
     def metadata(root, sample, kind, name):
         root = Path(root)
         (root / 'dataset').mkdir()
-        (root / 'properties').write_text(kind)
+        (root / 'hats.properties').write_text(kind)
         (root / 'dataset/_common_metadata').write_text(kind)
 
     def maps(pixel, source, products, run, output, sha, mask):
@@ -183,6 +183,7 @@ def test_publish_chains_build_upload_index_and_maps(tmp_path, monkeypatch):
     assert seen_star_tile_list == ['tiles']
     for name in ('galaxies', 'stars'):
         assert b'5,1' in client.files[f'vos:root/{name}/partition_info.csv']
+        assert f'vos:root/{name}/hats.properties' in client.files
     assert 'vos:root/exposures/by_pixel/Npix=1.parquet' in client.files
     # Per-pixel publish uploads only the write-once slice; flat rebuild runs via index_vos --exposures.
     assert 'vos:root/exposure_metadata.parquet' not in client.files
