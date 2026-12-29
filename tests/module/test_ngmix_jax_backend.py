@@ -1,9 +1,16 @@
 """The JAX backend reproduces the numba ngmix metacal fit on synthetic stamps."""
 
+import galsim
 import numpy as np
 import pytest
 
-from shapepipe.modules.ngmix_package.batches import FIT_FAILED, fit_one
+from shapepipe.modules.ngmix_package.batches import (
+    FIT_FAILED,
+    SHARP_PSF_SIGMA,
+    SHEAR_STEP,
+    fit_one,
+)
+from shapepipe.modules.ngmix_package.jax_metacal import _fitgauss_target_sigma_and_ok
 from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,
     ObjectJob,
@@ -12,6 +19,7 @@ from shapepipe.modules.ngmix_package.ngmix import (
     make_backend,
     stamp_pixel_scale,
 )
+from shapepipe.modules.ngmix_package.numba_metacal import psf_sigma
 from shapepipe.testing.simulate import make_data
 
 pytestmark = pytest.mark.usefixtures("small_jax_batches")
@@ -55,6 +63,26 @@ def test_jax_matches_numba():
         np.testing.assert_allclose(j_orig["T_psf"], r_orig["T_psf"], rtol=1e-6)
         np.testing.assert_allclose(j_orig["g_psf"], r_orig["g_psf"], atol=1e-6)
         assert j_reconv["n_epoch"] == r_reconv["n_epoch"]
+
+
+@pytest.mark.parametrize("fwhm, sigma", [(0.27, SHARP_PSF_SIGMA), (0.6, None)])
+def test_a_sharp_psf_has_a_target_and_a_broken_stamp_none(fwhm, sigma):
+    """A PSF of 0.36 arcsec, pixel included, takes the fixed width on both
+    engines and a broader one that of its moments; the same light in a ring, a
+    negative stamp and an empty one have no width."""
+    jmat = np.array([[-0.187, 0.0], [0.0, 0.187]])
+    psf = galsim.Moffat(beta=3.0, fwhm=fwhm).shear(g1=0.05).drawImage(
+        nx=51, ny=51, scale=0.187, dtype=float
+    ).array
+    ring = np.zeros((51, 51))
+    ring[15:36, [15, 35]] = ring[[15, 35], 15:36] = 1 / 80
+    for stamp in (psf, ring, -psf, 0 * psf):
+        found, ok = psf_sigma(stamp, jmat)
+        dilated, jax_ok = _fitgauss_target_sigma_and_ok(stamp, jmat)
+        assert ok == bool(jax_ok) == (stamp is psf)
+        if ok:
+            assert float(dilated) == pytest.approx(found * (1 + 2 * SHEAR_STEP))
+            assert (found == sigma) == (sigma is not None)
 
 
 def test_a_fit_that_does_not_converge_has_no_values():

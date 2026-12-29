@@ -172,7 +172,9 @@ decisions:
       METACAL_NOISE, the noise correction, is FusionFilter in the committed config (ngmix's
       own default is fixnoise with the noise image, which is sheared, turned a quarter turn
       and added, doubling the noise variance); METACAL_PSF, the reconvolution kernel, is
-      fitgauss and moves the response directly. Image simulations run the same scheme, so m
+      fitgauss and moves the response directly; a PSF too sharp for adaptive moments, under
+      about 0.37 arcsec on MegaCam's pixels, takes a fixed width (batches.py::SHARP_PSF_SIGMA
+      = 0.17 arcsec). Image simulations run the same scheme, so m
       calibrates it. No sheared-PSF types run, so the catalogue has no PSF response term.
       The noise image has the power spectrum of the image's own noise: white for an r exposure,
       correlated along rows and columns for a Subaru coadd (exposures.py::COADD_NOISE).

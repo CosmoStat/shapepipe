@@ -52,6 +52,8 @@ from .batches import (
     LM_STEP_PARS,
     PSF_DILATION_MAX,
     RETRY_T,
+    SHARP_PSF_SHARE,
+    SHARP_PSF_SIGMA,
     SHEAR_STEP,
     TYPES,
     assemble_fit_result,
@@ -1015,11 +1017,19 @@ def _psf_sigma_nb(psf_img, jmat, maxiter, etol, ttol, dilation_max):
 
 
 def psf_sigma(psf_img, jmat):
-    """Adaptive moments of the PSF stamp: the fitgauss reconvolution sigma
-    [arcsec] before its dilation by ``1 + 2 step``, and whether they converged."""
-    return _psf_sigma_nb(
+    """The reconvolution sigma [arcsec] for a PSF stamp before its dilation by
+    ``1 + 2 step``, and whether the stamp has one: from the adaptive moments,
+    or ``SHARP_PSF_SIGMA`` for a PSF too sharp to have them."""
+    sigma, ok = _psf_sigma_nb(
         psf_img, jmat, ADMOM_MAXITER, ADMOM_ETOL, ADMOM_TTOL, PSF_DILATION_MAX
     )
+    if not ok:
+        c = psf_img.shape[0] // 2
+        ok = bool(
+            psf_img[c - 1:c + 2, c - 1:c + 2].sum() > SHARP_PSF_SHARE * psf_img.sum() > 0
+        )
+        sigma = SHARP_PSF_SIGMA if ok else 0.0
+    return sigma, ok
 
 
 def _rfft2_shifted(src: np.ndarray, npad: int, dim: int, r: int, real, pad=None):

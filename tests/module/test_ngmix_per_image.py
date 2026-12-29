@@ -29,6 +29,8 @@ TILE = "-182-277"
 NX, NY = 620, 700
 SCALE = 0.187
 PSF = galsim.Moffat(beta=3.0, fwhm=0.7).shear(g1=0.08, g2=0.03)
+# 0.36 arcsec, pixel included
+SHARP_PSF = galsim.Moffat(beta=3.0, fwhm=0.27).shear(g1=0.05, g2=0.02)
 LOG = logging.getLogger("test")
 GRID = ex.PatchGrid(TILE)
 MID = (ex.N_SIDE // 2) * (ex.N_SIDE + 1)  # the patch at the tile's centre
@@ -302,6 +304,20 @@ def test_an_exposure_with_an_unusable_psf_leaves_the_sky_to_the_others(field, tm
         assert len(positions(rows)) == len(FIELD), t
         assert np.all(rows["n_epoch_model"] == 2), t
         assert np.all(rows["n_epoch_failed"] == 1), t
+
+
+@pytest.mark.parametrize("backend", ["numba", "jax"])
+def test_an_exposure_sharper_than_two_pixels_is_searched_and_fitted(
+    tmp_path, monkeypatch, small_jax_batches, backend,
+):
+    """The adaptive moments of a PSF of 0.36 arcsec don't converge on MegaCam's
+    pixels; its exposure alone still shows every galaxy, and each is fitted."""
+    monkeypatch.setitem(globals(), "PSF", SHARP_PSF)
+    galaxies = [g for g in FIELD if g not in PAIR]
+    root = draw(tmp_path / "exp", galaxies, n_exp=1)
+    for t, rows in run(root, [(0.0, 3.0)], backend=backend).items():
+        assert len(positions(rows)) == len(galaxies), t
+        assert np.all(rows["n_epoch_failed"] == 0), t
 
 
 def test_rows_do_not_depend_on_the_tile_catalogue(field):

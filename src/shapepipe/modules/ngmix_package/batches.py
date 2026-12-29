@@ -27,6 +27,13 @@ PSF_DILATION_MAX = 1.1
 ADMOM_MAXITER = 100
 ADMOM_ETOL = 1e-5
 ADMOM_TTOL = 1e-5
+# A PSF narrower than about 2 pixels (FWHM, pixel included) has no adaptive
+# moments: the weight shrinks onto one pixel. A stamp without moments that has
+# more than SHARP_PSF_SHARE of its light in its middle 3 x 3 pixels is such a
+# PSF, and its target is this wide [arcsec] before the dilation by the shear
+# step, a little wider than any PSF that fails.
+SHARP_PSF_SIGMA = 0.17
+SHARP_PSF_SHARE = 0.5
 # A fit's parameters are valid while |g| < G_MAX and every epoch's convolved
 # covariance is positive definite (det and trace above DET_MIN).
 G_MAX = 0.998

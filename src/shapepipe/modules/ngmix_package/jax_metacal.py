@@ -29,6 +29,8 @@ from .batches import (
     DECONV_FLOOR,
     LANCZOS15_KRANGE_PIX,
     PSF_DILATION_MAX,
+    SHARP_PSF_SHARE,
+    SHARP_PSF_SIGMA,
     SHEAR_STEP,
     TYPES,
     default_pad_and_npix,
@@ -440,9 +442,13 @@ def _fitgauss_target_sigma_and_ok(
     jmat: jax.Array,
     step: float = SHEAR_STEP,
 ) -> tuple[jax.Array, jax.Array]:
-    """Compute dilated fitgauss target PSF sigma [arcsec] and convergence flag."""
+    """The dilated target PSF sigma [arcsec] and whether the stamp has one, as
+    :func:`.numba_metacal.psf_sigma` and its dilation give them."""
     e1, e2, T, ok = admom_single_psf_jax(psf_img, jmat)
     psf_ok = ok & (T > 0.0)
+    c = psf_img.shape[0] // 2
+    core, light = jnp.sum(psf_img[c - 1:c + 2, c - 1:c + 2]), jnp.sum(psf_img)
+    sharp = ~psf_ok & (light > 0.0) & (core > SHARP_PSF_SHARE * light)
     det = jnp.abs(jmat[0, 0] * jmat[1, 1] - jmat[0, 1] * jmat[1, 0])
     T_safe = jnp.where(psf_ok, T, 4.0 * det)
     e1_s = jnp.where(psf_ok, e1, 0.0)
@@ -451,8 +457,10 @@ def _fitgauss_target_sigma_and_ok(
     e_mag = jnp.hypot(e1_s, e2_s)
     dilation = jnp.sqrt(1.0 + e_mag)
     dilation = jnp.minimum(1.0 + 2.0 * (dilation - 1.0), PSF_DILATION_MAX)
-    sigma_base = jnp.sqrt(0.5 * T_safe * dilation)
-    return sigma_base * (1.0 + 2.0 * step), psf_ok
+    sigma_base = jnp.where(
+        sharp, SHARP_PSF_SIGMA, jnp.sqrt(0.5 * T_safe * dilation)
+    )
+    return sigma_base * (1.0 + 2.0 * step), psf_ok | sharp
 
 
 def _metacal_single_epoch_impl(

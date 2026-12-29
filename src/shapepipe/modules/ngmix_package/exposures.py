@@ -423,9 +423,9 @@ class Exposures:
         Returns
         -------
         list of Postage_stamp
-            A CCD whose PSF has no adaptive moments at a position, which
-            metacalibration needs for its reconvolution, is left out there and
-            recorded in ``epoch_failures``.
+            A CCD whose PSF gives metacalibration no width for its
+            reconvolution at a position (:func:`.numba_metacal.psf_sigma`) is
+            left out there and recorded in ``epoch_failures``.
         """
         from shapepipe.modules.ngmix_package.ngmix import (
             Postage_stamp,
