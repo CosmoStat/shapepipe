@@ -19,6 +19,7 @@ import galsim
 import ngmix
 import numpy as np
 from astropy.io import fits
+from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_area
 from modopt.math.stats import sigma_mad
 from ngmix.observation import Observation, ObsList
@@ -664,6 +665,7 @@ class Ngmix:
     _backend = NGMIX_BACKEND
     _hsc_paths = {}
     _hsc_g_colour = False
+    _tile_labels = None
 
     def __init__(
         self,
@@ -680,6 +682,7 @@ class Ngmix:
         backend=NGMIX_BACKEND,
         hsc_paths=None,
         hsc_g_colour=False,
+        tile_labels=None,
     ):
         if weight_source not in WEIGHT_SOURCES:
             raise ValueError(
@@ -705,6 +708,7 @@ class Ngmix:
         self._backend = resolve_ngmix_backend(backend)
         self._hsc_paths = hsc_paths or {}
         self._hsc_g_colour = hsc_g_colour and sed is not None
+        self._tile_labels = tile_labels
 
         self._w_log.info(
             "Per-object RNG seeded from sky position (ngmix#796): results are"
@@ -1004,6 +1008,9 @@ class Ngmix:
         objects = cKDTree(grid.plane(tile_cat.ra, tile_cat.dec))
         patches = chunk_rows(N_PATCHES, self._id_obj_min, self._id_obj_max)
         hsc = self._open_hsc()
+        if self._tile_labels:
+            image, header = fits.getdata(self._tile_labels, header=True, memmap=True)
+            labels = image, WCS(header)
         for start in range(0, len(patches), PATCH_BATCH):
             batch = patches[start:start + PATCH_BATCH]
             ra, dec = grid.sky(grid.xy[batch])
@@ -1023,6 +1030,11 @@ class Ngmix:
                         stamp.hsc[band] = patch
 
             def owner(k):
+                if self._tile_labels:
+                    return tile_patch(
+                        ra[k], dec[k], tile_cat,
+                        grid.owns(batch[k], objects.data), *labels,
+                    )
                 return lambda uv: grid.owns(
                     batch[k], grid.plane(*offset_sky(ra[k], dec[k], *uv.T))
                 )
@@ -1112,6 +1124,26 @@ class Ngmix:
                     tile_cat.obj_id[i_tile], i_tile, stamp, prior, rng,
                     [row for row, _ in rows],
                 )
+
+
+def tile_patch(ra0, dec0, tile_cat, mine, labels, wcs):
+    """The :class:`.per_image_detection.TilePatch` of the tile objects ``mine``,
+    in a patch centred on ``(ra0, dec0)`` [deg]."""
+    from shapepipe.modules.ngmix_package.per_image_detection import TilePatch
+
+    def labels_at(u, v):
+        x, y = np.rint(wcs.all_world2pix(*offset_sky(ra0, dec0, u, v), 0)).astype(int)
+        ny, nx = labels.shape
+        on = (x >= 0) & (x < nx) & (y >= 0) & (y < ny)
+        out = np.zeros(u.shape, dtype=np.int32)
+        out[on] = labels[y[on], x[on]]
+        return out
+
+    return TilePatch(
+        tile_cat.obj_id[mine],
+        np.column_stack(sky_offset(ra0, dec0, tile_cat.ra[mine], tile_cat.dec[mine])),
+        labels_at,
+    )
 
 
 def _group_detections(pts, radius, max_offset=1.0):

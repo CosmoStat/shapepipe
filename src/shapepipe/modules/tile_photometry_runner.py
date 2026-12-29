@@ -101,6 +101,13 @@ def tile_photometry_runner(
         columns, labels, weight, image, float(header.get("SATURATE", np.inf)),
         cfis.get_tile_id(file_number_string), option("GAIA_STAR_CAT"), w_log,
     ))
+    if _opt("DETECTION") == "tile":
+        prepared = Path(option("PREPARED_DIR"))
+        prepared.mkdir(parents=True, exist_ok=True)
+        fits.writeto(
+            prepared / "labels.fits", labels.astype(np.int32),
+            WCS(header, naxis=2).to_header(), overwrite=True,
+        )
     del labels, filtered
     columns["N_EPOCH"], exp_hdus = epochs(
         columns["NUMBER"], columns["XWIN_WORLD"], columns["YWIN_WORLD"],

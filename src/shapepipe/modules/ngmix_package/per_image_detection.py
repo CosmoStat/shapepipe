@@ -91,7 +91,7 @@ from scipy.special import chdtrc
 from shapepipe.modules.detection_package import choice
 from shapepipe.utilities.hsc import psf_wrong_at
 
-from .batches import shear_matrices
+from .batches import TYPES, shear_matrices
 
 FWHM_TO_SIGMA = 1.0 / 2.3548200450309493
 
@@ -1238,6 +1238,46 @@ class Row(dict):
     """
 
 
+class TilePatch(NamedTuple):
+    """The tile's own detections on one patch, for ``DETECTION = tile``.
+
+    ``label`` and ``sky`` are the number and the centre ``(u, v)`` [arcsec] from
+    the patch's centre of each tile object in the patch's cell, and
+    ``labels_at(u, v)`` gives the tile's segmentation at offsets from it.
+    """
+
+    label: np.ndarray
+    sky: np.ndarray
+    labels_at: object
+
+
+def tile_rows(coadder, tile):
+    """The tile's objects as rows, the same on all five images.
+
+    A row has the tile's centre and the neighbour mask of the tile's
+    segmentation, on the same pixels of every image, and the r epochs that show
+    the centre on the unsheared image.
+    """
+    grid, rows = coadder.grid, []
+    labels = tile.labels_at(grid.u, grid.v)
+    seen = coadder.wmap[TYPES.index("noshear"), :coadder.n_r] > 0
+    for lab, uv in zip(tile.label, tile.sky):
+        c = uv[::-1] / grid.scale + grid.c
+        iy, ix = np.rint(c).astype(int)
+        epochs = np.flatnonzero(seen[:, iy, ix])
+        if len(epochs) == 0:
+            continue
+        near = window(labels, iy, ix, MASK_HALF)
+        for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
+            rows.append(Row(
+                type=t, sky=uv, unshear=unshear, status=choice.DET_OWN,
+                nu=np.nan, area=int((near == lab).sum()), scale=grid.scale,
+                mask=neighbour_mask(near, lab), frac=c - (iy, ix),
+                epochs=epochs,
+            ))
+    return rows
+
+
 def patch_rows(coadder, ims, owns):
     """The rows of a patch's five images.
 
@@ -1249,12 +1289,14 @@ def patch_rows(coadder, ims, owns):
         ``(5, E, N, N)`` metacalibrated images in ``METACAL_TYPES`` order.
     owns : callable
         Which of the unsheared offsets ``(n, 2)`` [arcsec] from the patch's
-        centre lie in its cell.
+        centre lie in its cell; or a :class:`TilePatch`, for :func:`tile_rows`.
 
     Returns
     -------
     list of Row
     """
+    if isinstance(owns, TilePatch):
+        return tile_rows(coadder, owns)
     grid, rows = coadder.grid, []
     for t, unshear in enumerate(np.linalg.inv(shear_matrices())):
         labels, status, nu, img = coadder.decisions(ims[t], t)

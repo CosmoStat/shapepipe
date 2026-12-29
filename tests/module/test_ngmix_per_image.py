@@ -172,7 +172,8 @@ def exposures(root, psfs=None):
     )
 
 
-def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None, z=None):
+def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None, z=None,
+        tile_labels=None):
     """Each image's catalogue of the module run on a range of patches."""
     ra, dec = GRID.sky(np.array(tile_rows, dtype=float))
     n = len(tile_rows)
@@ -190,7 +191,7 @@ def run(root, tile_rows, patches=(MID, MID + 1), backend="numba", psfs=None, z=N
         str(cat), str(out), TILE, 30.0, LOG,
         exposures=exposures(root, psfs),
         id_obj_min=patches[0] + 1, id_obj_max=patches[-1] + 1,
-        backend=backend, hsc_paths={"z": z} if z else None,
+        backend=backend, hsc_paths={"z": z} if z else None, tile_labels=tile_labels,
     )
     module.process()
     with fits.open(module.get_output_path(str(out))) as hdus:
@@ -315,6 +316,31 @@ def test_rows_do_not_depend_on_the_tile_catalogue(field):
         found = GRID.plane(b[t]["ra"], b[t]["dec"])
         pair_left = np.hypot(*(found - (-1.0, 3.0)).T) < 0.15
         assert b[t]["id"][pair_left].tolist() == [3]
+
+
+def test_one_detection_on_the_tile_serves_all_five_images(field, tmp_path):
+    """With DETECTION = tile every tile object is one row on each image, at the
+    tile's place."""
+    n, scale = 600, 0.1857
+    w = GRID.wcs.deepcopy()
+    w.wcs.crpix, w.wcs.cdelt = (n / 2, n / 2), np.array([-scale, scale]) / 3600
+    yy, xx = np.indices((n, n))
+    labels = np.zeros((n, n), dtype=np.int32)
+    tile_rows = [(x + 0.1, y) for x, y, *_ in PAIR]
+    for k, xy in enumerate(tile_rows, start=1):
+        x, y = w.all_world2pix(np.column_stack(GRID.sky(xy)), 0)[0]
+        labels[np.hypot(xx - x, yy - y) < 4] = k
+    path = tmp_path / "labels.fits"
+    fits.writeto(path, labels, w.to_header())
+
+    on = run(field, tile_rows, patches=(MID, MID), tile_labels=str(path))
+    for name, rows in on.items():
+        assert list(rows["id"]) == [1, 2], name
+        assert (rows["detected"] == 1).all() and (rows["flags"] == 0).all(), name
+        np.testing.assert_allclose(
+            np.column_stack(GRID.plane(rows["ra_stamp"], rows["dec_stamp"]).T),
+            tile_rows, atol=1e-3,
+        )
 
 
 def test_the_psf_model_is_given_one_based_pixels(field, monkeypatch):

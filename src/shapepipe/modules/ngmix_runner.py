@@ -183,6 +183,10 @@ def ngmix_runner(
         hsc_g_colour=config.getexpandedboolean(
             module_config_sec, "HSC_G_COLOUR", fallback=False
         ),
+        tile_labels=(
+            os.path.join(os.environ["SP_RUN"], "prepared", "labels.fits")
+            if config.getexpanded(module_config_sec, "DETECTION") == "tile" else None
+        ),
     )
 
     w_log.info("ngmix processing start")
