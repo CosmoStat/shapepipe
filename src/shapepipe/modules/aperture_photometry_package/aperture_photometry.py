@@ -46,6 +46,10 @@ MAX_MISSING = 0.15
 # the aperture is summed.
 NEIGHBOR_RADIUS = 3.5
 
+# A Subaru coadd's scale comes from rows above this S/N, and from no fewer.
+SCALE_SNR = 30
+SCALE_MIN_ROWS = 20
+
 
 def metacal_flux(cat, name, band="r"):
     """Flux and variance [counts] in the aperture on the metacalibrated
@@ -56,6 +60,22 @@ def metacal_flux(cat, name, band="r"):
         cat[f"NGMIX_FLUX_AP{suffix}_{name}"],
         cat[f"NGMIX_FLUX_AP_ERR{suffix}_{name}"] ** 2,
     )
+
+
+def coadd_scale(epochs, coadd):
+    """What brings a coadd's fluxes onto the scale of the metacalibrated epochs':
+    the median ratio over the rows bright in both, 1 where they are too few.
+
+    The fit's pixels are divided by the light that a star has beyond its PSF,
+    and the coadd's fluxes are multiplied by it, so that one zero point holds
+    for both only after this. ``epochs`` and ``coadd`` are the ``(flux,
+    variance)`` of the unsheared image."""
+    bright = np.all(
+        [flux > SCALE_SNR * np.sqrt(var) for flux, var in (epochs, coadd)], axis=0
+    )
+    if bright.sum() < SCALE_MIN_ROWS:
+        return 1.0
+    return np.median(epochs[0][bright] / coadd[0][bright])
 
 
 def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
@@ -93,8 +113,12 @@ def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
             measured = [np.full((2, n), np.nan)] * len(TYPES)
         if f"NGMIX_HSC_{band.upper()}_NOSHEAR" in cat:
             fitted = [metacal_flux(cat, name.upper(), band) for name in TYPES]
+            to_epochs = coadd_scale(fitted[0], measured[0])
             measured = [
-                np.where(np.isfinite(epochs[0]), epochs, coadd)
+                np.where(
+                    np.isfinite(epochs[0]), epochs,
+                    (coadd[0] * to_epochs, coadd[1] * to_epochs**2),
+                )
                 for epochs, coadd in zip(fitted, measured)
             ]
         flux, var = np.moveaxis(np.array(measured), 1, 0)

@@ -252,6 +252,23 @@ def test_a_fit_without_a_flux_takes_the_coadd_s(tmp_path, monkeypatch):
     np.testing.assert_allclose(err, np.where(expected == 60, 3.0, 2.0), rtol=1e-6)
 
 
+@pytest.mark.parametrize("n_both, factor", [(20, 0.98), (19, 1.0)])
+def test_the_coadd_comes_onto_the_scale_of_the_fit(tmp_path, monkeypatch, n_both, factor):
+    """The rows that the unsheared image measures in both ways at S/N above 30
+    give the coadd's scale, the same for the five images; too few give none."""
+    flux = np.linspace(100.0, 200.0, 60)
+    both, faint, alone = np.split(np.arange(60), [n_both, n_both + 10])
+    epochs = np.stack([np.tile(flux * 0.98, (5, 1)), np.full((5, 60), 4.0)], axis=1)
+    coadd = np.stack([np.tile(flux, (5, 1)), np.full((5, 60), 9.0)], axis=1)
+    epochs[1:, 0] *= 1.01
+    epochs[:, 0, faint], epochs[:, 1, faint] = 500.0, 400.0
+    epochs[:, :, alone] = np.nan
+    out, err = subaru_z(tmp_path, monkeypatch, epochs, coadd)
+    np.testing.assert_allclose(out[:, both], epochs[:, 0, both], rtol=1e-6)
+    np.testing.assert_allclose(out[:, alone], coadd[:, 0, alone] * factor, rtol=1e-6)
+    np.testing.assert_allclose(err[:, alone], 3.0 * factor, rtol=1e-6)
+
+
 def test_neighbor_subtraction_is_exact_and_shear_equivariant_for_point_sources():
     """Subtracting PSF-fitted neighbors removes a 3x brighter close neighbor
     across every metacalibration shear and leaves isolated rows untouched."""
