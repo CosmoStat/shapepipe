@@ -37,24 +37,21 @@ def _write_gaia_dr4_fixture(path: Path, ra, dec, g_mag, bp_rp, veto=None, blende
         h5.create_dataset("footprint_pix6", data=np.unique(pix_s).astype(np.int64))
 
 
-def test_recovers_injected_offsets_and_u_galb(tmp_path):
-    rng = np.random.default_rng(42)
-    n = 160
-    ra = 215.0 + rng.uniform(-0.2, 0.2, n)
-    dec = 52.0 + rng.uniform(-0.2, 0.2, n)
+D_TRUE = {"u": 0.025, "g": -0.030, "r": 0.0, "i": 0.020, "z": -0.015, "z2": 0.018}
+
+
+def _calibrate(tmp_path, rng, ra, dec, g0, bp0, abs_b, row=None):
+    """The factors and info of stars on the locus, each in its own row of the
+    tables or all in ``row``, whose bands are off by ``D_TRUE``."""
+    n = len(ra)
     ebv = np.full(n, 0.025)
-    g0 = rng.uniform(17.5, 19.6, n)
-    bp0 = rng.uniform(0.6, 2.6, n)
-    g_obs = g0 + gaia_zp.GAIA_A_G * ebv
-    bp_obs = bp0 + gaia_zp.GAIA_E_BPRP * ebv
-
     h5_path = tmp_path / "gaia_dr4.h5"
-    _write_gaia_dr4_fixture(h5_path, ra, dec, g_obs, bp_obs)
-
-    d_true = {"u": 0.025, "g": -0.030, "r": 0.0, "i": 0.020, "z": -0.015, "z2": 0.018}
-    abs_b = gaia_zp._abs_galactic_lat_deg(float(np.median(ra)), float(np.median(dec)))
+    _write_gaia_dr4_fixture(
+        h5_path, ra, dec, g0 + gaia_zp.GAIA_A_G * ebv, bp0 + gaia_zp.GAIA_E_BPRP * ebv)
     mr = g0 + 0.1
     g_bin = np.clip(np.digitize(g0, gaia_zp.G_EDGES) - 1, 0, len(gaia_zp.G_EDGES) - 2)
+    if row is not None:
+        g_bin[:] = row
 
     flux_by_band, err_by_band, ok_by_band = {}, {}, {}
     for b in BANDS:
@@ -63,7 +60,7 @@ def test_recovers_injected_offsets_and_u_galb(tmp_path):
         else:
             tbl = gaia_zp.LOCUS_TABLES[b]
             pred = np.array([np.interp(bp0[i], gaia_zp.BPRP_KNOTS, tbl[g_bin[i]]) for i in range(n)])
-            mb = mr + pred + d_true[b]
+            mb = mr + pred + D_TRUE[b]
             if b == "u":
                 mb = mb + float(np.polyval(gaia_zp.U_GALB_POLY, abs_b))
             mb = mb + rng.normal(0.0, 0.005, n)
@@ -72,15 +69,43 @@ def test_recovers_injected_offsets_and_u_galb(tmp_path):
         err_by_band[b] = 0.01 * fl
         ok_by_band[b] = np.ones(n, dtype=bool)
 
-    factors, info = gaia_zp.calibrate_gaia_zeropoints(
+    return gaia_zp.calibrate_gaia_zeropoints(
         ra, dec, flux_by_band, err_by_band, ok_by_band,
         np.ones(n, dtype=bool), ebv, gaia_cat=h5_path,
     )
+
+
+def _assert_recovered(factors):
     assert factors["r"] == 1.0
     for b in ("u", "g", "i", "z", "z2"):
         recovered = 2.5 * np.log10(factors[b])
-        assert abs(recovered - d_true[b]) < 0.0025, f"{b}: got {recovered}, want {d_true[b]}"
-        assert info[b]["n_stars"] == n
+        assert abs(recovered - D_TRUE[b]) < 0.0025, f"{b}: got {recovered}, want {D_TRUE[b]}"
+
+
+def test_recovers_injected_offsets_and_u_galb(tmp_path):
+    rng = np.random.default_rng(42)
+    n = 160
+    ra = 215.0 + rng.uniform(-0.2, 0.2, n)
+    dec = 52.0 + rng.uniform(-0.2, 0.2, n)
+    g0 = rng.uniform(17.5, 19.6, n)
+    bp0 = rng.uniform(0.6, 2.6, n)
+    factors, info = _calibrate(
+        tmp_path, rng, ra, dec, g0, bp0, gaia_zp._abs_galactic_lat_deg(215.0, 52.0))
+    _assert_recovered(factors)
+    assert all(info[b]["n_stars"] == n for b in BANDS)
+
+
+def test_bright_blue_stars_have_the_next_row_s_colors(tmp_path):
+    """Stars of 17.5 < G_0 < 17.8 and every color short of the red dwarfs': the
+    locus of the stars just fainter gives the zero points."""
+    rng = np.random.default_rng(43)
+    n = 160
+    ra = 215.0 + rng.uniform(-0.2, 0.2, n)
+    dec = 52.0 + rng.uniform(-0.2, 0.2, n)
+    factors, _ = _calibrate(
+        tmp_path, rng, ra, dec, rng.uniform(17.5, 17.79, n), rng.uniform(0.6, 2.1, n),
+        gaia_zp._abs_galactic_lat_deg(215.0, 52.0), row=1)
+    _assert_recovered(factors)
 
 
 def test_graceful_noop_for_non_dr4_and_few_stars(tmp_path):

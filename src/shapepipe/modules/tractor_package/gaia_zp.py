@@ -126,6 +126,11 @@ LOCUS_TABLES: dict[str, np.ndarray] = {
         dtype=np.float64,
     ),
 }
+# The row of the brightest stars has values of its own from the last of its equal
+# entries on, near (BP - RP)_0 = 2.2; bluer stars as bright have the next row's.
+for _table in LOCUS_TABLES.values():
+    _own = np.flatnonzero(_table[0] == _table[0, 0])[-1]
+    _table[0, :_own] = _table[1, :_own]
 
 
 def _unit_xyz(ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
