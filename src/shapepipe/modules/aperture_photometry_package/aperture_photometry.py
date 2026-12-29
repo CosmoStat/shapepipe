@@ -215,7 +215,7 @@ def measure_band(band, cat, prepared, coadds):
             psf_k, (SIGMA / PIX_SCALE) ** 2 * np.linalg.inv(shear.T @ shear)
         )
         f, v, missing = apertures.aperture_fluxes(
-            image, ivar, x, y, tile.cell_index(x, y, image.shape),
+            image, ivar, x, y, tile.cell_index(x, y, image.shape, coadds["cells"][band]),
             psf_k, weight_k,
             neighbor_radius=NEIGHBOR_RADIUS / PIX_SCALE,
             shear=shear,

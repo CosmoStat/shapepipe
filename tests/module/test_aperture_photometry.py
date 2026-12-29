@@ -18,6 +18,7 @@ from shapepipe.modules.tractor_package import BANDS
 from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
 from shapepipe.modules.tractor_package.tile import (
     PSF_CELLS,
+    STAR_PSF_CELLS,
     cell_index,
     nearest_star_psfs,
 )
@@ -121,7 +122,7 @@ def test_stars_keep_their_flux_where_the_seeing_changes():
     assert len(used) < 320  # a few faint ones lie beside a bright one
     psf_k = apertures.psf_transforms(psf)
     flux, _, _ = apertures.aperture_fluxes(
-        image, ivar, x, y, cell_index(x, y, image.shape, PSF_CELLS), psf_k,
+        image, ivar, x, y, cell_index(x, y, image.shape), psf_k,
         apertures.weight_transforms(psf_k, SIGMA**2 * np.eye(2)),
     )
     far = (true > 5) & (np.abs(x - side / 2) > 300)
@@ -154,7 +155,7 @@ def test_rows_are_measured_on_the_prepared_bands(tmp_path):
     psf = np.repeat(np.outer(stamp, stamp)[None], PSF_CELLS**2, axis=0)
     save_bands(tmp_path, wcs.to_header(), {
         "z2": (image, np.full_like(image, 400.0), psf, 1.02),
-    })
+    }, {"z2": STAR_PSF_CELLS})
 
     ra, dec = wcs.all_pix2world(x, y, 0)
     cat = {"NUMBER": np.arange(1, 4)}

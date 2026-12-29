@@ -17,7 +17,7 @@ from typing import Optional
 import numpy as np
 from astropy.io import fits
 from astropy.wcs import WCS
-from scipy.ndimage import gaussian_filter, map_coordinates
+from scipy.ndimage import distance_transform_edt, gaussian_filter, map_coordinates
 from scipy.spatial import cKDTree
 from sqlitedict import SqliteDict
 
@@ -1019,6 +1019,22 @@ class HscCoaddPsf:
         ra, dec = self.wcs.all_pix2world(x, y, 0)
         return float(ra), float(dec)
 
+    def _cross_on_sky(self, x, y):
+        """RA and Dec of coadd pixel ``(x, y)`` and of half a pixel to its right, its
+        left, above and below."""
+        return self.wcs.all_pix2world(
+            x + np.array([0.0, 0.5, -0.5, 0.0, 0.0]), y + np.array([0.0, 0.0, 0.0, 0.5, -0.5]), 0
+        )
+
+    def _project(self, ei, ra, dec):
+        """Entry ``ei``, where the middle of :meth:`_cross_on_sky` falls on its chip,
+        and the local Jacobian."""
+        x, y = self.entries[ei].wcs.sky_to_pixel(ra, dec)
+        return (
+            ei, self.entries[ei], float(x[0]), float(y[0]),
+            x[1] - x[2], y[1] - y[2], x[3] - x[4], y[3] - y[4],
+        )
+
     def _project_covering_entries(self, x, y):
         """Return covering entries and local Jacobians at coadd pixel ``(x, y)``."""
         candidates = [
@@ -1030,15 +1046,12 @@ class HscCoaddPsf:
         if not candidates:
             return []
 
-        eps = 0.5
-        xs_fd = np.array([x, x + eps, x - eps, x, x], dtype=np.float64)
-        ys_fd = np.array([y, y, y, y + eps, y - eps], dtype=np.float64)
-        ras_fd, decs_fd = self.wcs.all_pix2world(xs_fd, ys_fd, 0)
+        ras_fd, decs_fd = self._cross_on_sky(x, y)
 
         covering = []
         for ei, entry in candidates:
-            xc_arr, yc_arr = entry.wcs.sky_to_pixel(ras_fd, decs_fd)
-            xc, yc = float(xc_arr[0]), float(yc_arr[0])
+            projected = self._project(ei, ras_fd, decs_fd)
+            _, _, xc, yc, *_ = projected
             if not (
                 entry.bbox[0] <= xc <= entry.bbox[2]
                 and entry.bbox[1] <= yc <= entry.bbox[3]
@@ -1048,11 +1061,7 @@ class HscCoaddPsf:
                 xc, yc, entry.polygon
             ):
                 continue
-            dxc_dx = (xc_arr[1] - xc_arr[2]) / (2.0 * eps)
-            dyc_dx = (yc_arr[1] - yc_arr[2]) / (2.0 * eps)
-            dxc_dy = (xc_arr[3] - xc_arr[4]) / (2.0 * eps)
-            dyc_dy = (yc_arr[3] - yc_arr[4]) / (2.0 * eps)
-            covering.append((ei, entry, xc, yc, dxc_dx, dyc_dx, dxc_dy, dyc_dy))
+            covering.append(projected)
         return covering
 
     def entry_weight(self, entry, poly=None):
@@ -1270,6 +1279,8 @@ class HscCoadd:
         self._variance = None
         self._plane_stem = None
         self.offset = None
+        # Arcsec from a source's place in the r coadd to that in this one.
+        self.r_offset = (0.0, 0.0)
         self.missing_light = np.zeros(len(MISSING_LIGHT_RINGS) - 1)
 
         if fitsio is not None:
@@ -1497,23 +1508,11 @@ class HscCoadd:
 
         # Weight of the visits that each cell holds for certain, and the cells on
         # each amplifier that may be dead.
-        centers = [np.arange(n) * step + (step - 1) / 2.0 for n in (gx_n, gy_n)]
-        gra, gdec = self.wcs.all_pix2world(*np.meshgrid(*centers), 0)
         weight = np.zeros((gy_n, gx_n))
         entries, dead = self.psf.entries, {}
-        for ei, entry in enumerate(entries):
-            x0, x1, y0, y1 = (int(edge // step) for edge in entry.coadd_bbox)
-            near = tuple(
-                slice(max(low, 0), max(high + 2, 0)) for low, high in ((y0, y1), (x0, x1))
-            )
-            x, y = entry.wcs.sky_to_pixel(gra[near], gdec[near])
-            on = (
-                (x >= entry.bbox[0]) & (x <= entry.bbox[2])
-                & (y >= entry.bbox[1]) & (y <= entry.bbox[3])
-                & ~model.lacks(ei, x, y)
-            )
-            if entry.polygon is not None:
-                on[on] = _points_in_polygon(x[on], y[on], entry.polygon)
+        for ei, near, x, y, on in self._chips_on_cells(step):
+            entry = entries[ei]
+            on &= ~model.lacks(ei, x, y)
             for amp in range(4):
                 if (entry.ccd_id, amp) in _KNOWN_DEAD_AMPS:
                     of_amp = on & (x // 512 == amp)
@@ -1562,6 +1561,98 @@ class HscCoadd:
         good = enough & (weight > 0)
         model.c_clean_grid = smooth(good)
         return model
+
+    def _chips_on_cells(self, step):
+        """Yield for each entry of the PSF its number, the cells of ``step`` pixels
+        near its chip, where their middles lie on the chip, and which are on it."""
+        rows, cols = (side // step for side in self.shape)
+        middles = [np.arange(n) * step + (step - 1) / 2.0 for n in (cols, rows)]
+        ra, dec = self.wcs.all_pix2world(*np.meshgrid(*middles), 0)
+        for ei, entry in enumerate(self.psf.entries):
+            x0, x1, y0, y1 = (int(edge // step) for edge in entry.coadd_bbox)
+            near = tuple(
+                slice(max(low, 0), max(high + 2, 0)) for low, high in ((y0, y1), (x0, x1))
+            )
+            x, y = entry.wcs.sky_to_pixel(ra[near], dec[near])
+            on = (
+                (x >= entry.bbox[0]) & (x <= entry.bbox[2])
+                & (y >= entry.bbox[1]) & (y <= entry.bbox[3])
+            )
+            if entry.polygon is not None:
+                on[on] = _points_in_polygon(x[on], y[on], entry.polygon)
+            yield ei, near, x, y, on
+
+    @property
+    def has_psf(self):
+        """Whether the file holds the PSFs of its visits."""
+        return "AR_HDU" in self._h0 and "PSF_ID" in self._h0
+
+    def psf_map(self, size, n_cell=10, step=16):
+        """The PSF all over the coadd, of the chips that it holds at each place.
+
+        Cells of ``step`` pixels with the same chips share a PSF within each of
+        ``n_cell`` x ``n_cell`` parts of the coadd: the weighted mean of those of
+        the chips, each taken in the middle of what it covers of the part. A PSF is
+        centred where a source at its place in the r coadd appears here
+        (:attr:`r_offset`), and has the light that the coadd's stars have beyond it
+        (:func:`missing_light`).
+
+        Returns
+        -------
+        psf : numpy.ndarray
+            ``(n, size, size)``, each of unit sum within ``size // 2 + 0.5`` pixels.
+        index : numpy.ndarray
+            Which of them each cell has, ``(rows, columns)``; the nearest one's
+            where no chip is.
+        """
+        shape = rows, cols = tuple(side // step for side in self.shape)
+        chip, held = np.zeros((2, len(self.psf.entries), rows, cols), dtype=bool)
+        for ei, near, x, y, on in self._chips_on_cells(step):
+            chip[ei][near] = on
+            held[ei][near] = on & ~self.defect_model.lacks(ei, x, y)
+        held |= chip & ~held.any(axis=0)
+        covered = held.any(axis=0)
+
+        ra, dec = apply_astrometric_offset(
+            *self.wcs.all_pix2world(self.shape[1] / 2, self.shape[0] / 2, 0), self.r_offset
+        )
+        offset = np.subtract(self.wcs.all_world2pix(ra, dec, 0), np.array(self.shape[::-1]) / 2)
+        inside = np.hypot(*(np.indices((size, size)) - size // 2)) < size // 2 + 0.5
+        beyond = with_missing_light(
+            np.zeros((size, size)), self.missing_light, size, offset[::-1]
+        )
+
+        psf, index = [], np.zeros(shape, dtype=np.int32)
+        weight = np.array([self.psf.entry_weight(entry) for entry in self.psf.entries])
+        for part in np.ndindex(n_cell, n_cell):
+            box = tuple(
+                slice(i * side // n_cell, (i + 1) * side // n_cell)
+                for i, side in zip(part, shape)
+            )
+            row, col = np.nonzero(covered[box])
+            here = held[:, box[0], box[1]][:, row, col]
+            chips = np.flatnonzero(here.any(axis=1))
+            if not len(chips):
+                continue
+            stamps = []
+            for ei in chips:
+                r, c = row[here[ei]], col[here[ei]]
+                i = np.argmin((r - np.median(r)) ** 2 + (c - np.median(c)) ** 2)
+                y, x = (
+                    (edge.start + n) * step + (step - 1) / 2.0
+                    for edge, n in zip(box, (r[i], c[i]))
+                )
+                middle = self.psf._project(ei, *self.psf._cross_on_sky(x, y))
+                stamps.append(self.psf._render_from_covering([middle], size, offset))
+            sets, which = np.unique(here[chips], axis=1, return_inverse=True)
+            share = sets.T * weight[chips]
+            mean = np.tensordot(share / share.sum(axis=1, keepdims=True), stamps, axes=1)
+            index[box][row, col] = sum(map(len, psf)) + which.ravel()
+            psf.append(((mean + beyond) * inside).astype(np.float32))
+        psf = np.concatenate(psf)
+        psf /= psf.sum(axis=(1, 2), keepdims=True)
+        nearest = distance_transform_edt(~covered, return_distances=False, return_indices=True)
+        return psf, index[tuple(nearest)]
 
     def _psf_of_visits_there(self, x, y, offset, image, mask, variance):
         """The PSF at coadd pixel ``(x, y)`` of the visits that the coadd holds

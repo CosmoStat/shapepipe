@@ -30,16 +30,23 @@ from scipy.ndimage import (
     binary_closing, gaussian_filter, label, maximum_filter, median_filter,
 )
 from scipy.spatial import cKDTree
+from scipy.spatial.distance import cdist
 
 from shapepipe.utilities.hsc import wishes_z_names
 from shapepipe.utilities.stellar_locus import local_star_size
 
 from .constants import BANDS, EXT_COEFF, NPSF, PIX_SCALE
 
-# The PSF map of a coadd (:func:`nearest_star_psfs`).
-PSF_CELLS: int = 10
+# The PSF map of a coadd (:func:`nearest_star_psfs`): cells per side; the star
+# whose distance is the sigma of the Gaussian that weighs a cell's stars; the share
+# of its flux by which one star's image differs from another's beyond the noise.
+PSF_CELLS: int = 16
+PSF_NEAR: int = 6
+PSF_STAR_SPREAD: float = 0.01
 PSF_STARS: int = 12
 PSF_SNR: float = 30.0
+# Which of these PSFs each cell has (:func:`cell_index`).
+STAR_PSF_CELLS: np.ndarray = np.arange(PSF_CELLS**2, dtype=np.int32).reshape(PSF_CELLS, -1)
 
 # Light that one band alone sees (:func:`lone_light_masks`): the bands it is
 # looked for in, the other-telescope reference bands checked for each, the
@@ -932,6 +939,42 @@ def subtract_star_radial_sky(
     return (img - model_full).astype(np.float32)
 
 
+# The sky around each place (:func:`subtract_local_sky`): the Gaussian it is
+# averaged over [pixels], and the share of clear pixels under it below which it fades.
+LOCAL_SKY_SIGMA: float = 45.0
+LOCAL_SKY_MIN_SEEN: float = 0.2
+
+
+def subtract_local_sky(
+    img: np.ndarray,
+    ivar: np.ndarray,
+    clear: np.ndarray,
+    sigma: float = LOCAL_SKY_SIGMA,
+    stride: int = 4,
+) -> None:
+    """Take the mean light of the clear pixels around each place off, in place.
+
+    The sky of a coadd varies within a cell of :func:`calibrate_band`'s mesh,
+    and two overlapping tiles place their cells differently. The mean weighs
+    the pixels of ``clear`` within four times their noise by a Gaussian of
+    ``sigma`` pixels and all alike: ``ivar`` of a coadd whose variance holds
+    the pixels' own light is larger where they are dark. Pixels without data
+    (``ivar`` zero) stay as they are.
+    """
+    height, width = (side // stride for side in img.shape)
+
+    def around(a):
+        a = a[: height * stride, : width * stride]
+        a = a.reshape(height, stride, width, stride).mean(axis=(1, 3), dtype=np.float32)
+        return gaussian_filter(a, sigma / stride, mode="constant", truncate=3.0)
+
+    data = ivar > 0.0
+    seen = data & clear & (img * img * ivar < 16.0)
+    light = around(np.where(seen, img, np.float32(0.0)))
+    sky = light / np.maximum(around(seen), LOCAL_SKY_MIN_SEEN)
+    np.subtract(img, _upsample_cell_centers(sky, img.shape, stride), out=img, where=data)
+
+
 def calibrate_band(
     img: np.ndarray,
     ivar: np.ndarray | None,
@@ -1452,14 +1495,14 @@ def without_own_motion(stamps: np.ndarray, x: np.ndarray, y: np.ndarray) -> np.n
     )
 
 
-def stack_stars(stamps: np.ndarray) -> np.ndarray:
-    """Clipped mean of :func:`star_stamps`, of unit sum within the stamp."""
+def stack_stars(stamps: np.ndarray, weight: np.ndarray) -> np.ndarray:
+    """Clipped weighted mean of :func:`star_stamps`, of unit sum within the stamp."""
     size = stamps.shape[-1]
     rr = np.hypot(*(np.indices((size, size)) - size // 2))
     med = np.median(stamps, axis=0)
     sd = 1.4826 * np.median(np.abs(stamps - med), axis=0) + 1e-12
-    wt = np.abs(stamps - med) < 3.0 * sd
-    out = (stamps * wt).sum(axis=0) / np.maximum(wt.sum(axis=0), 1)
+    wt = weight[:, None, None] * (np.abs(stamps - med) < 3.0 * sd)
+    out = (stamps * wt).sum(axis=0) / np.maximum(wt.sum(axis=0), 1e-30)
     out = np.where(rr < size // 2 + 0.5, out, 0.0)
     return out / np.sum(out)
 
@@ -1485,10 +1528,11 @@ def nearest_star_psfs(
     """PSF of each cell of a coadd, the positions of the stars used, and how
     well the PSF gives their fluxes.
 
-    A coadd's PSF changes where one of its exposures ends. Each of
-    ``PSF_CELLS`` x ``PSF_CELLS`` cells (:func:`cell_index`) has the stack of
-    the ``PSF_STARS`` stars nearest to its middle whose light in the band is
-    above ``PSF_SNR``, or of the tile's brightest where fewer are.
+    Each of ``PSF_CELLS`` x ``PSF_CELLS`` cells (:func:`cell_index`) has the
+    mean of the stars whose light in the band is above ``PSF_SNR``, or of the
+    tile's brightest where fewer than ``PSF_STARS`` are, weighed by their noise
+    and by a Gaussian around the cell's middle, as wide as the ``PSF_NEAR``-th
+    nearest star is away.
 
     Parameters
     ----------
@@ -1520,30 +1564,19 @@ def nearest_star_psfs(
     stamps = without_own_motion(stamps, x, y)
     row, col = np.indices((PSF_CELLS, PSF_CELLS)).reshape(2, -1) + 0.5
     middles = np.column_stack([col, row]) * img.shape[::-1] / PSF_CELLS
-    k_pool = (
-        min(3 * PSF_STARS, len(x))
-        if clipped.any()
-        else min(PSF_STARS, len(x))
-    )
-    _, pool = cKDTree(np.column_stack([x, y])).query(
-        middles, np.arange(1, k_pool + 1)
-    )
-    min_unclipped = max(4, PSF_STARS // 3)
-    near = []
-    for stars in pool:
-        unc = stars[~clipped[stars]]
-        near.append(
-            unc[:PSF_STARS]
-            if len(unc) >= min_unclipped
-            else stars[: min(PSF_STARS, len(stars))]
+    pool = np.flatnonzero(~clipped) if (~clipped).sum() >= PSF_STARS else np.arange(len(x))
+    dist = cdist(middles, np.column_stack([x, y])[pool])
+    nth = min(PSF_NEAR, len(pool)) - 1
+    reach = np.partition(dist, nth, axis=1)[:, nth]
+    psf = np.empty((len(middles), *stamps.shape[1:]), dtype=np.float32)
+    for cell, (apart, scale) in enumerate(zip(dist, reach)):
+        near = apart < 3.0 * scale
+        own = stamps[pool[near]]
+        weight = np.exp(-0.5 * (apart[near] / scale) ** 2) / (
+            snr[pool[near]] ** -2.0 + PSF_STAR_SPREAD**2
         )
-    psf = np.array(
-        [
-            stack_stars(own[typical_stars(own)])
-            for own in (stamps[stars] for stars in near)
-        ],
-        dtype=np.float32,
-    )
+        typical = typical_stars(own)
+        psf[cell] = stack_stars(own[typical], weight[typical])
 
     use = snr >= min(100.0, *np.sort(snr)[-PSF_STARS:])
     if (use & ~clipped).sum() >= PSF_STARS:
@@ -1691,13 +1724,14 @@ def cell_index(
     x_pix: np.ndarray,
     y_pix: np.ndarray,
     shape: tuple[int, int],
-    ncell: int = PSF_CELLS,
+    cells: np.ndarray = STAR_PSF_CELLS,
 ) -> np.ndarray:
-    """Assign each ``(x, y)`` pixel position to a flat ``ncell x ncell`` id."""
-    height, width = shape
-    cx = np.clip((x_pix / width * ncell).astype(int), 0, ncell - 1)
-    cy = np.clip((y_pix / height * ncell).astype(int), 0, ncell - 1)
-    return cy * ncell + cx
+    """What ``cells``, a map over an image of ``shape``, holds at each ``(x, y)``."""
+    row, col = (
+        np.clip((at / side * n).astype(int), 0, n - 1)
+        for at, side, n in zip((y_pix, x_pix), shape, cells.shape)
+    )
+    return cells[row, col]
 
 
 def lookup_ebv(

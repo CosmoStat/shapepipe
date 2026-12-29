@@ -8,8 +8,8 @@ Key optimizations over the initial prototype:
   (eliminates ``jax.jacfwd`` graph overhead and redundant primal FFTs).
 - Zero-``fftshift`` stamp indexing (sources placed directly on ``[0:S, 0:S]``
   of the periodic ``2S x 2S`` FFT grid with identical wrap-around margin).
-- Precomputed per-cell PSF spectra ``psf_k (C, B, F, F // 2 + 1)`` shared
-  across all scenes in a tile and reused by the GAaP estimator.
+- Each scene's PSF spectra ``psf_k (B, F, F // 2 + 1)`` made once from its own
+  stamps and reused by the GAaP estimator.
 - Exact Schur-complement shape-marginalized total-flux variance
   (``flux_var_tot``) alongside fixed-shape marginal Fisher inverse variance
   (``flux_ivar``) and fixed-shape sky significance (``skysig``).
@@ -393,7 +393,7 @@ def _bound_hit_target(theta0):
 class Scene(NamedTuple):
     """What a fit is given: the stamps, and the K sources on them."""
 
-    psf_index: jax.Array  # the PSF's cell
+    psf_k: jax.Array  # (B, F, F // 2 + 1), the PSF's transforms
     x0: jax.Array  # (K,), where detection put the sources
     y0: jax.Array
     theta0: jax.Array  # (K, 6), the centres of the priors
@@ -814,9 +814,9 @@ def _finish(state, scene, psf_k, tables, sky, sig_floor, raw_ivar=None):
 
 
 @jax.jit
-def _fit_alone(theta, scene, raw_ivar, n_iter, sig_floor, psf_k, tables, sky):
+def _fit_alone(theta, scene, raw_ivar, n_iter, sig_floor, tables, sky):
     """Fit one scene from start to finish, as a CPU does."""
-    shared = psf_k[scene.psf_index], tables, sky
+    shared = scene.psf_k, tables, sky
 
     def step(state):
         state = _trial(state, scene, *shared, one_by_one=True)
@@ -839,9 +839,9 @@ def _on_rows(work):
 
     Rows past the last scene fill up a batch.
     """
-    def run(states, scenes, rows, psf_k, *shared):
+    def run(states, scenes, rows, *shared):
         def one(state, scene):
-            return work(state, scene, psf_k[scene.psf_index], *shared)
+            return work(state, scene, scene.psf_k, *shared)
 
         return jax.vmap(one)(*jax.tree.map(
             lambda x: jnp.take(x, rows, axis=0, mode="clip"), (states, scenes)
@@ -869,9 +869,9 @@ _slopes_rows = _updated(_slopes)
 
 
 @jax.jit
-def _finish_rows(states, scenes, raw_ivars, rows, psf_k, *shared):
+def _finish_rows(states, scenes, raw_ivars, rows, *shared):
     def one(state, scene, raw_ivar):
-        return _finish(state, scene, psf_k[scene.psf_index], *shared, raw_ivar)
+        return _finish(state, scene, scene.psf_k, *shared, raw_ivar)
 
     return jax.vmap(one)(*jax.tree.map(
         lambda x: jnp.take(x, rows, axis=0, mode="clip"),
@@ -1016,11 +1016,18 @@ def _apply_model_error_impl(data, ivar, frac):
 _apply_model_error = jax.jit(_apply_model_error_impl)
 
 
+@partial(jax.jit, static_argnums=(1, 2))
+def _psf_transforms(psf, fft_n, bin_factor):
+    """:func:`precompute_psf_k` of the stamps of many scenes, some at a time."""
+    return jax.lax.map(
+        lambda one: precompute_psf_k(one, fft_n, bin_factor), psf, batch_size=64
+    )
+
+
 def fit_scenes(
     data: np.ndarray,
     ivar: np.ndarray,
-    psf_k: jax.Array,
-    psf_index: np.ndarray,
+    psf: np.ndarray,
     x0: np.ndarray,
     y0: np.ndarray,
     theta0: np.ndarray,
@@ -1036,8 +1043,12 @@ def fit_scenes(
     start: np.ndarray | None = None,
     model_err: np.ndarray | float = 0.0,
     pix_scale: float = PIX_SCALE,
+    bin_factor: int = 1,
 ) -> dict[str, np.ndarray]:
     """Fit ``N`` multi-band scenes of ``K`` sources on a GPU or a CPU.
+
+    ``psf`` holds each scene's PSF in each band, ``(N, B, P, P)``, in the coadd's
+    pixels, of which a pixel of ``data`` holds ``bin_factor`` a side.
 
     Each scene is fitted until it converges, in at most ``n_iter`` steps from
     ``start`` (by default ``theta0``, the centre of the priors); ``converged``
@@ -1062,7 +1073,7 @@ def fit_scenes(
 
     theta = np.asarray(theta0 if start is None else start, np.float32)
     scenes = Scene(
-        psf_index=np.asarray(psf_index, np.int32),
+        psf_k=np.asarray(psf, np.float32),  # its stamps, until they are on the device
         x0=np.asarray(x0, np.float32),
         y0=np.asarray(y0, np.float32),
         theta0=np.asarray(theta0, np.float32),
@@ -1080,7 +1091,6 @@ def fit_scenes(
         on_device(hankel_table()["spline"], np.float32),
     )
     shared = (
-        jax.device_put(psf_k, dev),
         jax.device_put(tables, dev),
         on_device(sky, bool),
     )
@@ -1089,18 +1099,25 @@ def fit_scenes(
     )
     sig_floor = on_device(sig_floor_val, np.float32)
 
-    psf_tag = f"p{psf_k.shape[0]}" if psf_k.ndim == 3 else f"{psf_k.shape[0]}"
+    def with_transforms(scenes):
+        n_here = len(scenes.psf_k)
+        key = f"psf_{dev.platform}_{n_bands}_{stamp_s}_{bin_factor}_{n_here}"
+        with _compile_lock(key):
+            return scenes._replace(
+                psf_k=_psf_transforms(scenes.psf_k, fft_size(stamp_s), bin_factor)
+            )
+
     if chunk == 1:
         me_key = f"model_err_{dev.platform}_{n_bands}_{stamp_s}"
         fit_key = (
-            f"fit_{dev.platform}_{psf_tag}_{n_bands}"
-            f"_{stamp_s}_{x0.shape[1]}"
+            f"fit_{dev.platform}_{n_bands}_{stamp_s}_{x0.shape[1]}"
         )
         fits = []
         for i in range(n_scenes):
             th_i, sc_i = jax.device_put(
-                jax.tree.map(lambda x: x[i], (theta, scenes)), dev
+                jax.tree.map(lambda x: x[i : i + 1], (theta, scenes)), dev
             )
+            th_i, sc_i = jax.tree.map(lambda x: x[0], (th_i, with_transforms(sc_i)))
             raw_iv_i = sc_i.ivar
             if model_err[i] > 0.0:
                 with _compile_lock(me_key):
@@ -1121,8 +1138,7 @@ def fit_scenes(
         room = room_for(chunk)
         me_key = f"model_err_bat_{dev.platform}_{n_bands}_{stamp_s}_{room}"
         fit_key = (
-            f"fit_bat_{dev.platform}_{psf_tag}_{n_bands}"
-            f"_{stamp_s}_{x0.shape[1]}_{chunk}"
+            f"fit_bat_{dev.platform}_{n_bands}_{stamp_s}_{x0.shape[1]}_{chunk}"
         )
         fits = []
         for first in range(0, n_scenes, room):
@@ -1133,6 +1149,7 @@ def fit_scenes(
                 return jax.device_put(full, dev)
 
             th_b, sc_b = jax.tree.map(fill, (theta, scenes))
+            sc_b = with_transforms(sc_b)
             raw_iv_b = sc_b.ivar
             if model_err.any():
                 with _compile_lock(me_key):

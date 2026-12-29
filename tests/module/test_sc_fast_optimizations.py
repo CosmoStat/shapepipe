@@ -327,13 +327,11 @@ def test_tractor_jax_unified_sky_cache():
     yy, xx = np.mgrid[:21, :21] - 10.0
     psf = np.exp(-0.5 * (xx**2 + yy**2) / 1.8**2).astype(np.float32)
     psf /= psf.sum()
-    psf_stack = np.broadcast_to(psf[None, None], (1, n_bands, 21, 21)).copy()
-    psf_k = jax_backend.precompute_psf_k(psf_stack, jax_backend.fft_size(s))
+    psfs = np.broadcast_to(psf, (n_scenes, n_bands, 21, 21))
 
     data = rng.normal(0.0, 0.1, size=(n_scenes, n_bands, s, s)).astype(np.float32)
     data[:, :, 14:19, 14:19] += 5.0
     ivar = np.full((n_scenes, n_bands, s, s), 100.0, dtype=np.float32)
-    psf_idx = np.zeros(n_scenes, dtype=np.int32)
     x0 = np.full((n_scenes, 1), 16.0, dtype=np.float32)
     y0 = np.full((n_scenes, 1), 16.0, dtype=np.float32)
     theta0 = np.tile(np.array([0.0, 0.0, 0.3, 1.0, 0.0, 0.0], np.float32), (n_scenes, 1, 1))
@@ -342,13 +340,13 @@ def test_tractor_jax_unified_sky_cache():
     sig_w = np.full(n_scenes, 3.0, dtype=np.float32)
 
     r_nosky = jax_backend.fit_scenes(
-        data, ivar, psf_k, psf_idx, x0, y0, theta0, point, active,
+        data, ivar, psfs, x0, y0, theta0, point, active,
         n_iter=8, chunk=8, sky=False, sig_w=sig_w,
     )
     n_compiled_after_nosky = jax_backend._trial_rows._cache_size()
     sky_pedestal = 0.25
     r_sky = jax_backend.fit_scenes(
-        data + sky_pedestal, ivar, psf_k, psf_idx, x0, y0, theta0, point, active,
+        data + sky_pedestal, ivar, psfs, x0, y0, theta0, point, active,
         n_iter=8, chunk=8, sky=True, sig_w=sig_w,
     )
     # sky=True must reuse the exact same compiled XLA executable and recover

@@ -1325,6 +1325,23 @@ def test_psf_leaves_out_visits_that_the_coadd_lacks(tmp_path, band, right, reach
             psf, coadd.psf.evaluate(x, y, exclude_entries=lacks), atol=1e-9
         )
 
+    # The map of the PSFs has the same visits at each place, centred where the r
+    # coadd's sources appear.
+    coadd.r_offset = (0.1, -0.05)
+    psf, index = coadd.psf_map(41)
+    ra, dec = coadd.wcs.all_pix2world(n / 2, n / 2, 0)
+    moved = hsc.apply_astrometric_offset(ra, dec, coadd.r_offset)
+    shift = np.array(coadd.wcs.all_world2pix(*moved, 0)) - n / 2
+    inside = np.hypot(*(np.indices((41, 41)) - 20)) < 20.5
+    for k, lacks in ((0, {0}), (2, set())):
+        x, y = at[k]
+        there = inside * coadd.psf.evaluate(
+            x, y, stamp_size=41, offset=shift, exclude_entries=lacks
+        )
+        np.testing.assert_allclose(
+            psf[index[int(y) // 16, int(x) // 16]], there / there.sum(), atol=1e-5
+        )
+
     coadd, at, b, wrong = stamps({}, 0 * mask)
     assert not any(wrong)
     for (x, y), psf in zip(at, b.psf):

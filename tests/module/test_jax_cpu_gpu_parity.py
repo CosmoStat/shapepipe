@@ -212,18 +212,17 @@ def _tractor_scenes(seed, n_scenes=4, brighter=1):
     start = np.zeros((n_scenes, n_src, NPAR), np.float32)
     start[..., 2], start[..., 3] = np.log(1.8), 1.2
     return psfs, dict(
-        data=data, ivar=ivar, psf_index=np.zeros(n_scenes, np.int32), x0=x0,
+        data=data, ivar=ivar, x0=x0,
         y0=y0, theta0=start, point=np.zeros_like(active), active=active)
 
 
 def _fit_scenes(engine, psfs, scenes, **kwargs):
     """``fit_scenes`` and the aperture fluxes, PSF spectra included, on ``engine``."""
-    size = scenes["data"].shape[-1]
     sig_w = np.full(len(scenes["data"]), 4.0, np.float32)
     with jax.default_device(_device(engine)):
-        psf_k = jax_backend.precompute_psf_k(psfs, jax_backend.fft_size(size))
         return jax_backend.fit_scenes(
-            psf_k=psf_k, sig_w=sig_w, device=_device(engine), **scenes, **kwargs)
+            psf=np.repeat(psfs, len(sig_w), axis=0), sig_w=sig_w,
+            device=_device(engine), **scenes, **kwargs)
 
 
 def _objective(psfs, scenes, i, theta, sky):
@@ -234,8 +233,9 @@ def _objective(psfs, scenes, i, theta, sky):
     one = {k: v[i] for k, v in scenes.items()}
     scene = jax_backend.Scene(
         **{k: v.astype(float) if v.dtype == np.float32 else v
-           for k, v in one.items()}, free=one["active"], sig_w=0.0)
-    given = (scene, jax_backend.precompute_psf_k(psfs, fft_n)[0],
+           for k, v in one.items()}, free=one["active"], sig_w=0.0,
+        psf_k=jax_backend.precompute_psf_k(psfs, fft_n)[0])
+    given = (scene, scene.psf_k,
              (*jax_backend.kgrid(fft_n),
               jax.numpy.asarray(jax_backend.hankel_table()["spline"])), sky)
     state = jax_backend._start_state(
@@ -386,26 +386,33 @@ def test_tractor_on_a_tile(pair, monkeypatch):
         img[:, iy:iy + 21, ix:ix + 21] += flux * psfs
 
     def stage(name):
-        transform, spectra = jax_backend.precompute_psf_k, []
+        transform, spectra = jax_backend._psf_transforms, []
 
-        def precompute_psf_k(*args):
-            spectra.append(transform(*args))
-            return spectra[-1]
+        def transforms(psf, *args):
+            out = transform(psf, *args)
+            real = np.asarray(psf).any(axis=(1, 2, 3))
+            spectra.append((out, np.asarray(out)[real]))
+            return out
 
         with monkeypatch.context() as patch:
-            patch.setattr(jax_backend, "precompute_psf_k", precompute_psf_k)
+            patch.setattr(jax_backend, "_psf_transforms", transforms)
             raw, label = fit_tile_arrays(
-                img, np.ones_like(img), psfs[None], np.zeros(4, dtype=np.int64),
+                img, np.ones_like(img), psfs, np.tile(np.arange(n_bands), (4, 1)),
                 x, y, np.full(4, 21.5), np.full(4, 2.5), fr_star=1.8,
                 noise_corr=np.ones(n_bands, dtype=np.float32), backend=name,
                 n_iter=0)
         assert label == f"jax_{name}"
-        assert all(s.devices() == {_device(name)} for s in spectra)
-        return raw, [np.asarray(s) for s in spectra]
+        assert all(s.devices() == {_device(name)} for s, _ in spectra)
+        by_shape = {}
+        for _, real in spectra:
+            by_shape.setdefault(real.shape[1:], []).append(real)
+        return raw, {k: np.concatenate(v, axis=0) for k, v in by_shape.items()}
 
     (a, spectra_a), (b, spectra_b) = (stage(name) for name in pair)
-    for one, other in zip(spectra_a, spectra_b, strict=True):
-        _within("PSF spectra, of peak", np.abs(other - one), 8 * EPS32)
+    assert spectra_a.keys() == spectra_b.keys()
+    for shape in spectra_a:
+        _within("PSF spectra, of peak",
+                np.abs(spectra_b[shape] - spectra_a[shape]), 8 * EPS32)
     assert a["ok"].all()
     np.testing.assert_array_equal(b["ok"], a["ok"])
     np.testing.assert_array_equal(b["flags"], a["flags"])

@@ -10,7 +10,6 @@ and contract-compliant Parquet output.
 from __future__ import annotations
 
 import contextlib
-import functools
 import logging
 import multiprocessing
 import os
@@ -44,6 +43,8 @@ from .constants import (
 )
 
 LOGGER = logging.getLogger(__name__)
+# Least sigma of the Gaussian aperture of the colors, ``FLUX_SW`` [arcsec].
+SW_FLOOR_ARCSEC: float = 0.6
 
 
 def _select_backend(backend: str, cpu_threads: int | None = None):
@@ -184,33 +185,21 @@ def load_detection_catalogue(
     return catalogue_from_dict(raw, tile_id)
 
 
-def _start_worker(psf):
-    """Make this process a single-threaded JAX-CPU worker with the tile's PSFs."""
-    global _worker_psf_k
+def _start_worker():
+    """Make this process a single-threaded JAX-CPU worker."""
     os.environ["JAX_PLATFORMS"] = "cpu"
     os.environ["OMP_NUM_THREADS"] = "1"
     os.environ["OPENBLAS_NUM_THREADS"] = "1"
     os.environ["MKL_NUM_THREADS"] = "1"
     os.environ["NUMBA_NUM_THREADS"] = "1"
-    from . import jax_backend
-
     threads.start_jax_on_cpu(1)
-    _worker_psf_k = functools.cache(
-        lambda stamp_s, bin_factor=1: jax_backend.precompute_psf_k(
-            psf, jax_backend.fft_size(stamp_s), bin_factor=bin_factor
-        )
-    )
 
 
 def _fit_in_worker(arguments):
     """Fit some scenes of one bucket in a worker."""
     from . import jax_backend
 
-    args = dict(arguments)
-    bin_factor = args.pop("bin_factor", 1)
-    return jax_backend.fit_scenes(
-        psf_k=_worker_psf_k(args["data"].shape[-1], bin_factor), **args
-    )
+    return jax_backend.fit_scenes(**arguments)
 
 
 def fit_tile_arrays(
@@ -249,9 +238,9 @@ def fit_tile_arrays(
     img, ivar : numpy.ndarray
         Calibrated tile stacks of shape ``(B, H, W)`` float32.
     psf : numpy.ndarray
-        Empirical pixel PSF stack of shape ``(C, B, P, P)`` float32.
+        The tile's pixel PSFs, ``(n_psf, P, P)`` float32.
     cells : numpy.ndarray
-        PSF cell index per catalogue object, shape ``(N_cat,)``.
+        Which of them each catalogue object has in each band, ``(N_cat, B)``.
     x, y : numpy.ndarray
         0-indexed pixel positions of all catalogue objects.
     rmag, flux_radius : numpy.ndarray
@@ -323,21 +312,17 @@ def fit_tile_arrays(
         point | (fr_clean < 1.15 * star_size), 0.0, model_err
     )
 
-    # Dynamic minimum PSF-matching floor across all loaded bands so
-    # shape-weighted Fourier deconvolution stays strictly damped.
+    # The color aperture is wider than every band's PSF, so that no band's
+    # noise and PSF errors are blown up to match it.
     if sig_floor is None or sig_floor <= 0.0:
         band_sig_med = []
         for bi in range(n_bands):
-            if psf.ndim == 4:
-                stamps_b = psf[:, bi]
-            else:
-                stamps_b = psf[np.unique(cells[:, bi])]
-            fwhms = [tile.psf_fwhm_pix(p) for p in stamps_b]
+            fwhms = [tile.psf_fwhm_pix(p) for p in psf[np.unique(cells[:, bi])]]
             fwhms = [f for f in fwhms if np.isfinite(f) and f > 0.0]
             if fwhms:
                 band_sig_med.append(float(np.median(fwhms)) / 2.35482005)
         sig_psf_max = max(band_sig_med) if band_sig_med else (0.7 / pix_scale)
-        sw_sig_floor = float(max(1.15 * sig_psf_max, 0.5 / pix_scale))
+        sw_sig_floor = float(max(1.15 * sig_psf_max, SW_FLOOR_ARCSEC / pix_scale))
     else:
         sw_sig_floor = float(sig_floor)
 
@@ -409,11 +394,6 @@ def fit_tile_arrays(
     ]
     fitted = [theta.copy() for theta in theta0]
 
-    @functools.cache
-    def psf_k(stamp_s, bin_factor=1):
-        with eng.jax.default_device(jax_dev):
-            return eng.precompute_psf_k(psf, eng.fft_size(stamp_s), bin_factor)
-
     def _chunk(bucket):
         return eng.chunk_for(
             bucket.S, bucket.K, n_bands, budget=budget,
@@ -437,7 +417,8 @@ def fit_tile_arrays(
         return dict(
             data=data,
             ivar=iv,
-            psf_index=cells[idx],
+            psf=psf[cells[idx]],
+            bin_factor=m,
             x0=bucket.x0[part],
             y0=bucket.y0[part],
             theta0=theta0[b][part],
@@ -488,15 +469,10 @@ def fit_tile_arrays(
             parts = first_per_bucket + rest
 
         def _fit_part(p):
-            bucket = buckets[p[0]]
             arguments = _arguments(*p, sky)
             if use_mp:
-                return pool.submit(
-                    _fit_in_worker, {**arguments, "bin_factor": bucket.bin}
-                ).result()
-            return eng.fit_scenes(
-                psf_k=psf_k(bucket.S, bucket.bin), device=jax_dev, **arguments
-            )
+                return pool.submit(_fit_in_worker, arguments).result()
+            return eng.fit_scenes(device=jax_dev, **arguments)
 
         # A thread for each part in flight: no more stamps are cut than that.
         results = feeders.map(_fit_part, parts) if use_mp else map(_fit_part, parts)
@@ -581,7 +557,6 @@ def fit_tile_arrays(
                 n_workers,
                 mp_context=multiprocessing.get_context("spawn"),
                 initializer=_start_worker,
-                initargs=(psf,),
             ))
             feeders = stack.enter_context(ThreadPoolExecutor(n_workers + 1))
         _fit([np.arange(len(bucket.idx)) for bucket in buckets], sky, _store)
@@ -673,13 +648,16 @@ def prepare_hsc(
             bright_star = g_mag < TRAIL_GMAX
             coadd.mask_star_trails(ra_star[bright_star], dec_star[bright_star])
         ra_ref, dec_ref = cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
+        shift = 0.0, 0.0
         if headers_path is not None and len(ra_ref):
             from shapepipe.utilities.wcs_refine import wcs_repair_shift
 
             da_mas, dd_mas = wcs_repair_shift(ra_ref, dec_ref, headers_path)
+            shift = np.median(da_mas) / 1e3, np.median(dd_mas) / 1e3
             ra_ref = (ra_ref - da_mas / (3.6e6 * np.cos(np.deg2rad(dec_ref)))) % 360.0
             dec_ref = dec_ref - dd_mas / 3.6e6
         offset = galaxy_astrometric_offset(coadd, ra_ref, dec_ref)
+        coadd.r_offset = offset.dra_arcsec - shift[0], offset.ddec_arcsec - shift[1]
         coadd.missing_light = missing_light(
             coadd, cat["XWIN_WORLD"][star], cat["YWIN_WORLD"][star],
             cat["XWIN_WORLD"], cat["YWIN_WORLD"],
@@ -713,20 +691,24 @@ def load_r_psf(path: str | Path) -> dict[str, np.ndarray]:
         }
 
 
-def save_bands(prepared_dir, header, bands):
+def save_bands(prepared_dir, header, bands, cells):
     """Write the calibrated bands that the photometry of each metacalibrated
     image reads (:mod:`shapepipe.modules.aperture_photometry_package`).
 
-    ``bands`` maps a band to its image, inverse variance, PSF stamps by cell
-    and wing correction. The planes go to ``<band>_image.npy`` and
-    ``<band>_ivar.npy`` [counts, counts^-2], the rest to ``bands.pkl``.
+    ``bands`` maps a band to its image, inverse variance, PSF stamps and wing
+    correction, ``cells`` to the map of the stamps (:func:`.tile.cell_index`).
+    The planes go to ``<band>_image.npy`` and ``<band>_ivar.npy`` [counts,
+    counts^-2], the rest to ``bands.pkl``.
     """
     psf, wings = {}, {}
     for band, (image, ivar, psf[band], wings[band]) in bands.items():
         np.save(Path(prepared_dir) / f"{band}_image.npy", image)
         np.save(Path(prepared_dir) / f"{band}_ivar.npy", ivar)
     Path(prepared_dir, "bands.pkl").write_bytes(
-        pickle.dumps({"header": header, "psf": psf, "wings": wings})
+        pickle.dumps({
+            "header": header, "psf": psf, "wings": wings,
+            "cells": {band: cells[band] for band in psf},
+        })
     )
 
 
@@ -959,6 +941,16 @@ class TractorPhotometry:
             else (load_r_psf(self.r_psf_path) if self.r_psf_path is not None else None)
         )
 
+        # The PSF stamps of Subaru's coadds, and for each band where they hold.
+        hsc_psf: dict[str, np.ndarray] = {}
+        psf_cells = {b: tile.STAR_PSF_CELLS for b in self.bands}
+
+        def psf_index(b):
+            """Which of band ``b``'s PSFs each object has."""
+            if band_info[b]["psf_source"] == "exposure_psf":
+                return r_psf["index"]
+            return tile.cell_index(x_pix, y_pix, (height, width), psf_cells[b])
+
         def _build_psf_for_band(b, img_c, iv_c, inf):
             if psf_override is not None and b in psf_override:
                 psf_b = np.asarray(psf_override[b], dtype=np.float32)
@@ -984,8 +976,20 @@ class TractorPhotometry:
                     inf["psf_flux_scatter"] = tile.psf_star_scatter(
                         img_c, iv_c, x_pix[stars], y_pix[stars], psf_b, idx_r[stars]
                     )
+            elif b in hsc_psf and np.any(stars):
+                psf_b = hsc_psf[b]
+                fw = np.array([tile.psf_fwhm_pix(p) * pix_scale for p in psf_b])
+                inf["psf_source"] = "visits"
+                inf["psf_groups"] = len(psf_b)
+                inf["psf_flux_scatter"] = tile.psf_star_scatter(
+                    img_c, iv_c, x_pix[stars], y_pix[stars], psf_b, psf_index(b)[stars]
+                )
+                inf["psf_wing_corr"] = tile.psf_wing_correction(
+                    img_c, iv_c, x_pix[stars], y_pix[stars]
+                )
             elif not np.any(stars):
                 psf_b = np.zeros((tile.PSF_CELLS**2, NPSF, NPSF), np.float32)
+                psf_cells[b] = tile.STAR_PSF_CELLS
                 fw = np.array([np.nan])
                 inf["psf_source"] = "none"
             else:
@@ -1054,6 +1058,8 @@ class TractorPhotometry:
             if bn in coadds:
                 # The shape fit cuts its stamps from the same clean image.
                 coadds[bn].write_prepared_image(ic, good_b)
+                if coadds[bn].has_psf and bn not in (psf_override or {}):
+                    hsc_psf[bn], psf_cells[bn] = coadds[bn].psf_map(NPSF)
             ic[~good_b] = 0.0
             del good_b
             img_stack[slot] = ic
@@ -1071,16 +1077,26 @@ class TractorPhotometry:
                 bn, infb = _load_into_slot(slot)
                 band_info[bn] = infb
 
-        del clear, star_sky
+        del star_sky
         prepared_bands = tuple(coadds)
         del coadds
         lone_masks = tile.lone_light_masks(
             dict(zip(bands_loaded, zip(img_stack, ivar_stack))),
             n_workers=n_io_workers,
         )
-        for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
+
+        def _finish_slot(slot: int):
+            """The colours' own sky; the shape fit keeps the image written above."""
+            bn = bands_loaded[slot]
             if bn in lone_masks:
-                tile.apply_lone_light_mask(lone_masks[bn], ivb, img=ib)
+                tile.apply_lone_light_mask(
+                    lone_masks[bn], ivar_stack[slot], img=img_stack[slot]
+                )
+            tile.subtract_local_sky(img_stack[slot], ivar_stack[slot], clear)
+
+        with ThreadPoolExecutor(max_workers=n_io_workers) as pool:
+            list(pool.map(_finish_slot, range(n_avail)))
+        del clear
         if prepared_bands:
             from shapepipe.utilities.hsc import HscCoadd
 
@@ -1151,34 +1167,17 @@ class TractorPhotometry:
                 for b, image, ivar, psf
                 in zip(bands_loaded, img_stack, ivar_stack, psfs)
                 if b != "r" and band_info[b]["psf_source"] != "none"
-            })
-        r_used_exp = (
-            "r" in bands_loaded
-            and band_info["r"].get("psf_source") == "exposure_psf"
+            }, psf_cells)
+        psf_stack = np.concatenate(psfs)
+        starts = np.cumsum([0, *(len(p) for p in psfs[:-1])])
+        cells = np.stack([
+            start + psf_index(bn) for start, bn in zip(starts, bands_loaded)
+        ], axis=1).astype(np.int32)
+        r_wing_scale = (
+            r_psf["wing_scale"][r_psf["index"]]
+            if "r" in bands_loaded and band_info["r"]["psf_source"] == "exposure_psf"
+            else None
         )
-        cell10 = tile.cell_index(x_pix, y_pix, (height, width))
-        if r_used_exp:
-            total_c = sum(len(p) for p in psfs)
-            c_pad = 256
-            while c_pad < total_c:
-                c_pad *= 2
-            p_side = psfs[0].shape[-1]
-            psf_stack = np.empty((c_pad, p_side, p_side), dtype=np.float32)
-            cells = np.empty((n_cat, len(bands_loaded)), dtype=np.int32)
-            idx_r = np.asarray(r_psf["index"], dtype=np.int32)
-            offset = 0
-            for bi, (bn, pb) in enumerate(zip(bands_loaded, psfs)):
-                nc = len(pb)
-                psf_stack[offset : offset + nc] = pb
-                cells[:, bi] = offset + (idx_r if bn == "r" else cell10)
-                offset += nc
-            if offset < c_pad:
-                psf_stack[offset:] = psf_stack[0]
-            r_wing_scale = np.asarray(r_psf["wing_scale"], dtype=np.float32)[idx_r]
-        else:
-            psf_stack = np.stack(psfs, axis=1)
-            cells = cell10
-            r_wing_scale = None
         del psfs
 
         load_sec = time.perf_counter() - t_all
