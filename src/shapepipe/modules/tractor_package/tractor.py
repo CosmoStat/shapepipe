@@ -1014,6 +1014,10 @@ class TractorPhotometry:
         n_avail = len(bands_loaded)
         img_stack = np.empty((n_avail, height, width), dtype=np.float32)
         ivar_stack = np.empty((n_avail, height, width), dtype=np.float32)
+        # A star whose core the r coadd has lost is known by its wings alone. Where
+        # more than MAX_FRACMASKED of its light is masked, some G < 16 in r, that
+        # band has no flux.
+        point = np.zeros(n_cat, dtype=bool)
 
         def _load_into_slot(slot: int):
             bn = bands_loaded[slot]
@@ -1035,6 +1039,10 @@ class TractorPhotometry:
                 raise ValueError(
                     f"Band {bn} WCS grid differs from {bands_loaded[0]}"
                 )
+            if bn in tile.SATURATED:
+                lost = tile.mask_saturated(img_b, iv_b, good_b, bn, x_pix, y_pix)
+                if bn == "r":
+                    point[:] = lost & cat.get("GAIA_STAR", False)
             ic, ivc, infb = tile.calibrate_band(
                 img_b, iv_b, good_b, inplace=True, clear=clear
             )
@@ -1172,15 +1180,6 @@ class TractorPhotometry:
             r_wing_scale = None
         del psfs
 
-        # A star whose core the r coadd has lost is known by its wings alone. Where
-        # more than MAX_FRACMASKED of its light is masked, some G < 16 in r, that
-        # band has no flux.
-        point = np.zeros(n_cat, dtype=bool)
-        for bn, ib, ivb in zip(bands_loaded, img_stack, ivar_stack):
-            if bn in tile.SATURATED:
-                lost = tile.mask_saturated(ib, ivb, bn, x_pix, y_pix)
-                if bn == "r":
-                    point = lost & cat.get("GAIA_STAR", False)
         load_sec = time.perf_counter() - t_all
 
         if self.dust_map_path is not None:

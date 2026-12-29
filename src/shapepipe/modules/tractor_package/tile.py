@@ -26,7 +26,9 @@ from astropy.coordinates import SkyCoord
 from astropy.io import fits
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
-from scipy.ndimage import binary_closing, gaussian_filter, label, median_filter
+from scipy.ndimage import (
+    binary_closing, gaussian_filter, label, maximum_filter, median_filter,
+)
 from scipy.spatial import cKDTree
 
 from shapepipe.utilities.hsc import wishes_z_names
@@ -60,11 +62,14 @@ LONE_MASK_PLANE: str = "LONE_LIGHT"
 
 # Counts above which a pixel no longer follows the light (:func:`mask_saturated`).
 # The cores of bright stars level off at 7,400 to 11,300 in the r coadds of 30
-# tiles, well below their headers' SATURATE; Pan-STARRS fills saturated pixels
-# with some 4e5 in i and 3e5 in z. Subaru's mask planes have a bit for them, and u
-# saturates only for stars brighter than G = 12.5.
+# tiles, well below their headers' SATURATE. Pan-STARRS's coadds with RESAMPT1
+# LANCZOS3 fill saturated pixels with 2e5 to 6e6 and ring around them, down to
+# -1e6, within SATURATED_MARGIN pixels along each axis; those with BILINEAR level
+# off at one value each, from 5.8e4 in i and 1.25e5 in z. Subaru's mask planes have
+# a bit for saturated pixels, and u saturates only for stars brighter than G = 12.5.
 # @sc [decision:detection.saturation_level]
-SATURATED: dict[str, float] = {"r": 5500.0, "i": 1e5, "z2": 1.5e5}
+SATURATED: dict[str, float] = {"r": 5500.0, "i": 5e4, "z2": 1.2e5}
+SATURATED_MARGIN: dict[str, int] = {"r": 0, "i": 5, "z2": 5}
 
 HSC_BAD_PLANES: tuple[str, ...] = (
     "BAD",
@@ -1130,13 +1135,17 @@ def apply_lone_light_mask(
         img[:rows, :cols][mask] = 0.0
 
 
-def mask_saturated(img, ivar, band, x, y) -> np.ndarray:
-    """Give a band's saturated pixels zero weight, in place.
+def mask_saturated(img, ivar, good, band, x, y) -> np.ndarray:
+    """Take a band's saturated pixels, and the margin around them, out of ``good``
+    and of ``ivar``, where the band has one, in place.
 
     Returns which of the positions have one within a pixel of their centre.
     """
     over = img > SATURATED[band]
-    ivar[over] = 0.0
+    bad = maximum_filter(over, 2 * SATURATED_MARGIN[band] + 1)
+    good[bad] = False
+    if ivar is not None:
+        ivar[bad] = 0.0
     height, width = img.shape
     ix = np.clip(np.nan_to_num(np.round(x)), 1, width - 2).astype(int)
     iy = np.clip(np.nan_to_num(np.round(y)), 1, height - 2).astype(int)

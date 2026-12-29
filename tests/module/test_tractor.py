@@ -12,6 +12,7 @@ import numpy as np
 import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
+from scipy.ndimage import maximum_filter
 
 from shapepipe.modules.tractor_package import (
     BAND_ZP,
@@ -2353,9 +2354,11 @@ def test_a_saturated_star_is_measured_by_its_wings():
     ivar = np.full_like(img, 1 / 25.0)
     stamp = (1 + (np.hypot(*np.mgrid[-20:21, -20:21]) / 3.0) ** 2) ** -3.0
     x, y = np.array([100.3]), np.array([99.8])
-    lost = tile.mask_saturated(img[0], ivar[0], "r", x, y)
+    good = np.ones(img[0].shape, dtype=bool)
+    lost = tile.mask_saturated(img[0], ivar[0], good, "r", x, y)
     assert lost[0] and (ivar == 0).any()
-    assert not tile.mask_saturated(img[0], ivar[0].copy(), "r", x + 40, y)[0]
+    np.testing.assert_array_equal(good, ivar[0] > 0)
+    assert not tile.mask_saturated(img[0], None, good, "r", x + 40, y)[0]
     fit = dict(
         img=img, ivar=ivar, psf=(stamp / stamp.sum()).astype(np.float32)[None, None],
         cells=np.zeros(1, int), x=x, y=y, rmag=np.array([16.7]),
@@ -2364,6 +2367,60 @@ def test_a_saturated_star_is_measured_by_its_wings():
     star, _ = fit_tile_arrays(**fit, point=lost)
     assert star["re_arcsec"][0] == 0.0
     np.testing.assert_allclose(star["flux"][0, 0], 2e5, rtol=0.02)
+
+
+@pytest.mark.parametrize("fill, rings", [(5e5, True), (7e4, False)])
+def test_saturated_pixels_are_masked_before_the_bands_are_read(
+    tmp_path, monkeypatch, fill, rings
+):
+    """A star's saturated i pixels, and the ringing around them, are in neither the
+    halo model nor the planes of the aperture photometry; a Gaia star that r has
+    lost is a point."""
+    pytest.importorskip("pyarrow")
+    monkeypatch.setenv("SP_THREADS", "1")
+    rng = np.random.default_rng(9)
+    size = 600
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [size / 2.0, size / 2.0]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.diag([-PIX_SCALE, PIX_SCALE]) / 3600.0
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    unit = np.ones((size, size), dtype=np.float32)
+    hdr = fits.PrimaryHDU(unit, wcs.to_header()).header
+
+    yy, xx = np.mgrid[:size, :size]
+    r_img, i_img = rng.normal(size=(2, size, size)).astype(np.float32)
+    # The bright star at the centre, and a fill alone in empty sky.
+    lost = (np.hypot(xx - 300, yy - 300) < 35) | (np.hypot(xx - 80, yy - 500) < 3)
+    near = maximum_filter(lost, 11)
+    if rings:
+        i_img[maximum_filter(lost, 9)] = -5e4
+    i_img[lost] = fill
+    r_img += 9e3 * np.exp(-((xx - 300) ** 2 + (yy - 300) ** 2) / (2 * 2.5**2))
+    ra, dec = wcs.all_pix2world([300.0, 450.0], [300.0, 420.0], 0)
+    np.savez(
+        tmp_path / "det.npz", NUMBER=np.array([1, 2]), XWIN_WORLD=ra, YWIN_WORLD=dec,
+        MAG_AUTO=np.array([17.0, 22.0]), FLUX_RADIUS=np.full(2, 3.0),
+        FLAGS=np.array([4, 0]), GAIA_STAR=np.array([True, False]),
+    )
+    np.savez(tmp_path / "gaia.npz", ra=ra[:1], dec=dec[:1], phot_g_mean_mag=[17.0])
+    psf = np.broadcast_to(_gaussian_psf(21, 2.5), (tile.PSF_CELLS**2, 21, 21))
+    TractorPhotometry(
+        tmp_path / "det.npz", "123.456", [], tmp_path / "out.parquet",
+        bands=("r", "i"), backend="cpu", prepared_dir=tmp_path,
+        gaia_cat=tmp_path / "gaia.npz",
+        preloaded={"r": (r_img, unit, hdr), "i": (i_img, unit, hdr)},
+    ).process(psf_override={"r": psf, "i": psf})
+
+    image, ivar = (np.load(tmp_path / f"i_{k}.npy") for k in ("image", "ivar"))
+    assert not ivar[lost].any()
+    if rings:
+        assert not ivar[near].any()
+    seen = ivar > 0.0
+    assert seen[~maximum_filter(near, 21)].all()
+    assert np.abs(image[seen]).max() < 10.0
+    table, _ = calibration.read_tractor_parquet(tmp_path / "out.parquet")
+    assert table["TRACTOR_RE"][0] == 0.0
 
 
 def test_pixel_scale_from_coadd_header_and_fallback(tmp_path):
