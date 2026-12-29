@@ -459,18 +459,22 @@ def test_archive_outage_or_expired_proxy_does_not_refuse_files(
         stage_cadc.fetch(files, "cert", connections=2)
 
 
-def test_whole_round_http_500_does_not_refuse_files(tmp_path, archive, monkeypatch):
-    """When every file in a round fails with HTTP 500 and nothing arrived, treat
-    the archive as down rather than refusing every file in the shard."""
-    archive.files.update({"/a": b"data", "/b": b"data"})
-    archive.errors.update({"/a": 500, "/b": 500})
+@pytest.mark.parametrize("names", ["ab", "abc"])
+def test_whole_round_http_500_does_not_refuse_files(tmp_path, archive, monkeypatch, names):
+    """When every file that a connection asked for fails with HTTP 500 and nothing
+    arrived, treat the archive as down rather than refusing every file in the shard,
+    also where the shard has more files than there are connections."""
+    archive.files.update({f"/{n}": b"data" for n in names})
+    archive.errors.update({f"/{n}": 500 for n in names})
     monkeypatch.setattr(stage_cadc, "SILENCE_S", 0.1)
     wait = asyncio.wait
     monkeypatch.setattr(stage_cadc.asyncio, "wait",
                         lambda tasks, timeout, **kw: wait(tasks, timeout=0.05, **kw))
-    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in ("a", "b")}
+    files = {tmp_path / n: f"{stage_cadc.VAULT}/{n}" for n in names}
+    refused = {}
     with pytest.raises(SystemExit, match="nothing came from the archive"):
-        stage_cadc.fetch(files, "cert", connections=2)
+        asyncio.run(stage_cadc._fetch_round(files, "cert", 2, {}, refused))
+    assert not refused
 
 
 def test_transient_io_errors_in_ftruncate_and_finish_recover(

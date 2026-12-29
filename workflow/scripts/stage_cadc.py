@@ -674,7 +674,7 @@ async def _fetch_round(files, cert, connections, md5s, refused):
                 # except archive-wide outages where nothing has come in this round.
                 pending = [d for d in downloads if d.dest not in refused]
                 failing = {d.dest: d.answer for d in pending if d.answer}
-                if failing and (came > 0 or len(failing) < len(pending)):
+                if failing and (came > 0 or len(failing) < min(len(pending), connections)):
                     refused.update(failing)
                     break
                 sys.exit(f"sp: nothing came from the archive for {SILENCE_S} s. Run it "
