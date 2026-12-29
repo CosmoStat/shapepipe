@@ -266,7 +266,9 @@ def calibrate_gaia_zeropoints(
         return factors, info
 
     info["r"] = {"d_mag": 0.0, "n_stars": n_r}
-    abs_b = _abs_galactic_lat_deg(float(np.median(ra_s)), float(np.median(dec_s)))
+    # right ascensions about the first star's: a tile may lie across 0
+    ra_mid = ra_s[0] + np.median((ra_s - ra_s[0] + 180.0) % 360.0 - 180.0)
+    abs_b = _abs_galactic_lat_deg(float(ra_mid), float(np.median(dec_s)))
     g_bin = np.clip(np.digitize(g0, G_EDGES) - 1, 0, len(G_EDGES) - 2)
 
     for b in ("u", "g", "i", "z", "z2"):

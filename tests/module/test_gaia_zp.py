@@ -108,6 +108,18 @@ def test_bright_blue_stars_have_the_next_row_s_colors(tmp_path):
     _assert_recovered(factors)
 
 
+def test_a_tile_across_right_ascension_zero(tmp_path):
+    """Half the stars on either side of 0: u's metallicity term is that of the
+    tile's own Galactic latitude."""
+    rng = np.random.default_rng(44)
+    n = 160
+    ra = np.tile([-1.0, 1.0], n // 2) * rng.uniform(0.01, 0.2, n) % 360
+    factors, _ = _calibrate(
+        tmp_path, rng, ra, 30.0 + rng.uniform(-0.2, 0.2, n), rng.uniform(18.0, 19.6, n),
+        rng.uniform(0.6, 2.6, n), gaia_zp._abs_galactic_lat_deg(0.0, 30.0))
+    _assert_recovered(factors)
+
+
 def test_graceful_noop_for_non_dr4_and_few_stars(tmp_path):
     ra = np.array([215.0, 215.1])
     dec = np.array([52.0, 52.1])
