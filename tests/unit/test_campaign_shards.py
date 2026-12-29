@@ -649,6 +649,20 @@ def test_two_machines_share_the_shards_of_one_list(stream, vault):
         f"cfis/c/{x}": f"{s.claims.me} done" for name, s in names.items() for x in s.done}
 
 
+def test_a_machine_begins_where_its_config_says_and_goes_round(stream, vault):
+    """Without a word it begins with the first shard, as the test of the first tiles of a
+    survey needs it."""
+    share = {"claims": "cfis/c", "ahead": 2, "images_gb": 100}
+    one = stream.start("one", shards=share)
+    two = stream.start("two", shards={**share, "begin": 5541, "ahead": 1})
+    one.step()
+    two.step()
+    assert list(one.fetching) == [A, B] and list(two.fetching) == [D]
+    three = stream.start("three", shards={**share, "begin": 5541})
+    three.step()
+    assert list(three.fetching) == [C]
+
+
 def test_a_shard_that_fails_on_one_machine_goes_to_the_other(stream, vault):
     """Each has one that fails there. Neither waits for the other forever."""
     share = {"shards": {"claims": "cfis/c", "images_gb": 100}}

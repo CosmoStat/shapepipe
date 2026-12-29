@@ -61,7 +61,8 @@ deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
   and the same `shards.claims`, a directory of the archive's vault. A machine claims each
   shard there before it fetches it, and puts its products there, one tar a shard. A
   shard that fails twice on one goes to the others, and so do the unfinished shards of a
-  machine not seen for a day. To take a machine out, stop its `sp stream` and give
+  machine not seen for a day. All begin with the first shard; `shards.begin` sends one whose
+  jobs wait long to another part of the sky. To take a machine out, stop its `sp stream` and give
   `sp stream --leave`: the others have its shards within the hour.
 - **Retries:** a shard that fails twice is set aside and named at the end; re-running tries it again.
 - **Safe with existing files:** images already in `inputs.tiles`, `inputs.exposures`, or

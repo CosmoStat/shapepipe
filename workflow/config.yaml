@@ -70,6 +70,10 @@ shards:
   # `sp stream` on any number of machines that name the same one, with the same tile list,
   # shares the shards out, and puts the products of each there.
   claims:
+  # The pixel at which this machine begins, going round the list; unset, the first. A machine
+  # whose jobs wait for days begins far from the sky that is wanted first, because it holds
+  # what it has claimed; and machines far from each other share few exposures.
+  begin:
   # Also keep the products of each exposure, its PSF models and validation catalogues (persist_exp.py).
   publish_exp:
 

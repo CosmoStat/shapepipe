@@ -51,6 +51,8 @@ last, key by key:
     images_gb        stream: disk for images
     claims           stream: a directory of the archive's vault that several machines share
                      to run one campaign together (claims.py)
+    begin            stream: the pixel to begin with, going round the list; empty begins
+                     with the first
     publish_exp      also publish the products of each exposure (exp/)
 
 `status` reads each shard's published STATUS.json and the queue, and the
@@ -73,7 +75,6 @@ import signal
 import subprocess
 import sys
 import time
-import zlib
 from pathlib import Path
 
 import yaml
@@ -391,10 +392,10 @@ class Stream:
     `inputs.exposures` or `inputs.compressed` hold are links, so nothing else is ever
     deleted.
 
-    With `shards.claims` it fetches only shards that it has claimed, starts at a place in
-    the list that follows from its name, so that machines work far from each other, and
-    puts each complete shard into its claim. A shard that it sets aside is free for the
-    others. It ends when every other shard is done, here or elsewhere.
+    It goes through the shards in the order of their pixels, from `begin` and round to it.
+    With `shards.claims` it fetches only shards that it has claimed, and puts each complete
+    shard into its claim. A shard that it sets aside is free for the others. It ends when
+    every other shard is done, here or elsewhere.
     """
 
     FETCHES = 2
@@ -412,11 +413,11 @@ class Stream:
         self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
                          for path in stage_cadc.tile_files(t, c.cfg["inputs"], run_config.BANDS)}
         self.claims = c.claims
-        self.order, self.claims_read = list(c.shards), 0
+        begin = f"shard_{int(c.spec.get('begin') or 0):05d}"
+        self.order = sorted(c.shards, key=lambda s: s < begin)
+        self.claims_read = 0
         if self.claims:
             self.claims.seen()  # before a job starts on a shard that another machine has
-            start = zlib.crc32(self.claims.me.encode()) % len(self.order)
-            self.order = self.order[start:] + self.order[:start]
         self.done = set()
         self.taken = {}        # {shard: the job that has it}
         self.ready = set()
