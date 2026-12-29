@@ -30,9 +30,8 @@ def spval_group(campaign: str) -> str:
     """The hdf5 group the campaign's per-tile datasets live under.
 
     @sc [label:schema] final-merge-spval-group-path
-    Keep ``patches/<campaign>`` as the group path required by sp_validation's
-    reader. CosmoStat/sp_validation#340 tracks the reader migration; ``patches``
-    is a file-schema key, not a workflow unit.
+    Keep ``patches/<campaign>`` as the group path read by sp_validation;
+    ``patches`` is a file-schema key, not a workflow unit.
     """
     return f"patches/{campaign}"
 

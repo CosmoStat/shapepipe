@@ -6,7 +6,7 @@ The Snakemake workflow's configs read the galaxy PSF from
 ``${SP_PSF_RUNNER}`` (``fake_interp_runner`` for ``psf_model: fake``,
 ``psfex_interp_runner`` for ``psf_model: fitted``). It writes the same
 ``galaxy_psf`` SqliteDict, taken from the simulation's PSF dictionary instead
-of a fitted model. Bash job scripts use the equivalent ``fake_psf_runner``.
+of a fitted model.
 
 :Author: Martin Kilbinger <martin.kilbinger@cea.fr>
 

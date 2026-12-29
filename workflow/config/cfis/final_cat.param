@@ -8,13 +8,12 @@ YWIN_WORLD
 # @sc [decision:catalogue_assembly.tile_overlap_handling]
 TILE_ID
 
-# Object number within the tile, the UNIONS catalogue's under tile_detection:
-# unions_catalogue: sp_validation's extraction joins on it, and the per-tile
-# catalogue always carries it.
+# Object number within the tile; sp_validation's extraction joins on it, and
+# the per-tile catalogue always carries it.
 NUMBER
 
-# Survey-wide object ID, tile_id * 10**6 + NUMBER (make_cat, both
-# tile_detection modes): the join key to other catalogues.
+# Survey-wide object ID, tile_id * 10**6 + NUMBER (make_cat): the join key to
+# other catalogues.
 TILE_UNIQUE_ID
 
 # flags
@@ -271,9 +270,6 @@ FWHM_WORLD
 
 # PSF size measured on original image
 NGMIX_T_PSF_ORIG_NOSHEAR
-
-# PSF size measured on reconvolved image
-# NGMIX_T_PSF_RECONV_NOSHEAR
 
 # ngmix metacalibration type failure flag
 NGMIX_MCAL_TYPES_FAIL

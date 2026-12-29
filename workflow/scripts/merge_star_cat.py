@@ -4,9 +4,8 @@
 ``<products_dir>/full_starcat_<run>.hdf5``:
 one dataset per exposure at ``exposures/<exp>``, holding that exposure's every
 CCD's ``validation_psf-<exp>-<ccd>.fits`` rows stacked, with a ``CCD_NB`` column
-recording which CCD each row came from. It is the input to the rho/tau
-statistics. sp_validation reads it once CosmoStat/sp_validation#340 lands;
-until then it opens the flat ``full_starcat-0000000.fits``.
+recording which CCD each row came from. It is the input to ``sp_validation``'s
+rho/tau statistics.
 
 Each row of ``exposures/<exp>`` is a validation star with the HSM moments of
 the star (``HSM_*_STAR``), of the PSF model fitted without the held-out reserve

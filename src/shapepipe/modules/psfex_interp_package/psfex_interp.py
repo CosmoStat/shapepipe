@@ -1729,39 +1729,6 @@ class PSFExInterpolator(object):
             )
         return galsim.AstropyWCS(header=header)
 
-    def _get_psfexcatdict(self, psfex_cat_path):
-        """Get PSFEx Catalogue Dictionary.
-
-        Get data from PSFEx ``.cat`` file.
-
-        Parameters
-        ----------
-        psfex_cat_path : str
-            Path to the ``.cat`` file from PSFEx
-
-        Returns
-        -------
-        dict
-            Dictionary containing information from the PFSEx ``.cat`` file
-
-        """
-        psfex_cat = file_io.FITSCatalogue(psfex_cat_path, SEx_catalogue=True)
-        psfex_cat.open()
-
-        psfex_cat_dict = {}
-        psfex_cat_dict["SOURCE_NUMBER"] = np.copy(
-            psfex_cat.get_data()["SOURCE_NUMBER"]
-        )
-        psfex_cat_dict["DELTAX_IMAGE"] = np.copy(
-            psfex_cat.get_data()["DELTAX_IMAGE"]
-        )
-        psfex_cat_dict["DELTAY_IMAGE"] = np.copy(
-            psfex_cat.get_data()["DELTAY_IMAGE"]
-        )
-        psfex_cat_dict["CHI2_PSF"] = np.copy(psfex_cat.get_data()["CHI2_PSF"])
-
-        return psfex_cat_dict
-
     def _write_output_validation(self, star_dict):
         """Write Output Validation.
 

@@ -158,7 +158,7 @@ def _precompute_ccd_lanczos(
     return jax.vmap(_ccd_mats)(offsets_c)
 
 
-@partial(jax.jit, static_argnums=(20,))
+@partial(jax.jit, static_argnums=(16,))
 def _solve_joint_40ccd_pcg(
     res_c: jnp.ndarray,
     w_eff_c: jnp.ndarray,
@@ -168,12 +168,8 @@ def _solve_joint_40ccd_pcg(
     ky_c: jnp.ndarray,
     V_sh: jnp.ndarray,
     lam_sh_sp: jnp.ndarray,
-    d_inv_sh: jnp.ndarray,
-    U_sh: jnp.ndarray,
     V_sz: jnp.ndarray,
     lam_sz_sp: jnp.ndarray,
-    d_inv_sz: jnp.ndarray,
-    U_sz: jnp.ndarray,
     W_env: jnp.ndarray,
     s_shape: float,
     s_size: float,
@@ -187,8 +183,8 @@ def _solve_joint_40ccd_pcg(
     """Exact Kronecker-Fourier preconditioned CG for the joint 40-CCD non-affine pixel field.
 
     Uses the centered orthonormal real DFT ``Q_dft`` (avoiding prime-length FFTs), fused
-    spin-2/non-spin-2 splitting, low-rank Woodbury spatial precision in ``_matvec``,
-    precomputed CCD Lanczos matrices, and dynamic ``maxiter`` for single XLA compilation.
+    spin-2/non-spin-2 splitting, spectral spatial precision in ``_matvec``, precomputed
+    CCD Lanczos matrices, and dynamic ``maxiter`` for single XLA compilation.
     """
     inv_f = jnp.where(f_c > 1.0, 1.0 / jnp.maximum(f_c, 1.0), 0.0)
     w_res_c = w_eff_c * (inv_f[:, :, None, None] * res_c)
@@ -282,7 +278,7 @@ def _get_spatial_prior_eig(
     ccd_rms_size: tuple,
     fp_poly_rms: float,
 ):
-    """Precompute and cache eigendecompositions and Woodbury factors of 240x240 spatial priors."""
+    """Precompute and cache eigendecompositions of the 240x240 spatial priors."""
     key = (tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms))
     if key in _SPATIAL_PRIOR_CACHE:
         return _SPATIAL_PRIOR_CACHE[key]
@@ -299,25 +295,17 @@ def _get_spatial_prior_eig(
     Phi = np.concatenate(modes, axis=0) * float(fp_poly_rms)
     K_fp = Phi @ Phi.T
 
-    def _eig_and_woodbury(ccd_rms):
+    def _eig(ccd_rms):
         c0, l0, q0 = ccd_rms
         d_diag = np.tile([c0, l0, l0, q0, q0, q0], N_CCDS_FULL) ** 2 + 1e-10
         P = K_fp + np.diag(d_diag)
         w, V = np.linalg.eigh(0.5 * (P + P.T))
-        # Exact Woodbury: (D + Phi Phi^T)^{-1} = D^{-1} - U U^T with U = D^{-1} Phi L_W^{-T}
-        d_inv = 1.0 / d_diag
-        Dinv_Phi = d_inv[:, None] * Phi
-        W_mat = np.eye(Phi.shape[1], dtype=np.float64) + Phi.T @ Dinv_Phi
-        L_w = np.linalg.cholesky(0.5 * (W_mat + W_mat.T))
-        U = np.linalg.solve(L_w, Dinv_Phi.T).T
         return (
             jnp.asarray(V, dtype=jnp.float64),
             jnp.asarray(1.0 / np.maximum(w, 1e-12), dtype=jnp.float64),
-            jnp.asarray(d_inv, dtype=jnp.float64),
-            jnp.asarray(U, dtype=jnp.float64),
         )
 
-    out = (*_eig_and_woodbury(ccd_rms_shape), *_eig_and_woodbury(ccd_rms_size))
+    out = (*_eig(ccd_rms_shape), *_eig(ccd_rms_size))
     _SPATIAL_PRIOR_CACHE[key] = out
     return out
 
@@ -645,7 +633,7 @@ def fit_rung2_stage1(
     W_env, s_sh, s_sz, W_base_real, Q_dft, par = _calibrate_pixel_priors(
         P0_np[v_start:v_end, v_start:v_end], sigma_psf_nat, cfg
     )
-    V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz = _get_spatial_prior_eig(
+    V_sh, lam_sh_sp, V_sz, lam_sz_sp = _get_spatial_prior_eig(
         cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms
     )
 
@@ -662,7 +650,7 @@ def fit_rung2_stage1(
     u_zero = jnp.zeros((N_CCDS_FULL, 6, n_v, n_v), dtype=jnp.float64)
     dL_1, u_1, rel_res_1 = _solve_joint_40ccd_pcg(
         res_c, w_eff_c, f_c, psi_c, kx_c, ky_c,
-        V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz,
+        V_sh, lam_sh_sp, V_sz, lam_sz_sp,
         W_env, s_sh, s_sz, W_base_real, Q_dft, par, n_v, u_zero, cfg.n_pcg_pass1,
     )
 
@@ -702,7 +690,7 @@ def fit_rung2_stage1(
     )
     dL_2, _, rel_res_2 = _solve_joint_40ccd_pcg(
         res_c2, w_eff_c2, f_c2, psi_c2, kx_c, ky_c,
-        V_sh, lam_sh_sp, d_inv_sh, U_sh, V_sz, lam_sz_sp, d_inv_sz, U_sz,
+        V_sh, lam_sh_sp, V_sz, lam_sz_sp,
         W_env, s_sh, s_sz, W_base_real, Q_dft, par, n_v, u_1_warm, cfg.n_pcg_pass2,
     )
 
