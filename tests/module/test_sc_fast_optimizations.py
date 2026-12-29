@@ -446,10 +446,6 @@ def test_completeness_dynamic_counts(tmp_path, monkeypatch):
     sx_out.mkdir(parents=True)
     for i in range(80):
         (sx_out / f"f{i}.fits").write_bytes(b"x")
-    mq_out = exp_dir / "mask_query_runner" / "output"
-    mq_out.mkdir(parents=True)
-    for i in range(40):
-        (mq_out / f"m{i}.fits").write_bytes(b"x")
     pr_out = exp_dir / "psfex_reg_runner" / "output"
     pr_out.mkdir(parents=True)
     (pr_out / "reg.json").write_bytes(b"{}")

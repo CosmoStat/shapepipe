@@ -472,7 +472,6 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
     stage_dir = exp_dir / "output" / "run_sp_exp_SxSePsf"
     for sub in (
         "detection_runner/output",
-        "mask_query_runner/output",
         "setools_runner/output/rand_split",
         "psfex_runner/output",
         "psfex_reg_runner/output",
@@ -482,8 +481,6 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
         (stage_dir / sub).mkdir(parents=True, exist_ok=True)
     for i in range(120):
         (stage_dir / "detection_runner/output" / f"f{i}").write_bytes(b"")
-    for i in range(40):
-        (stage_dir / "mask_query_runner/output" / f"m{i}").write_bytes(b"")
 
     rng = np.random.default_rng(19)
     train_paths, reserve_paths = [], []

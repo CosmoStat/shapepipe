@@ -21,7 +21,7 @@ SCRIPTS = REPO / "workflow" / "scripts"
 CONFIG = REPO / "workflow" / "config" / "cfis"
 DECLINED, GOOD, TILE = "2236653", "2236654", "254.289"
 AFTER_SELECTION = "psfex_reg_runner, psfex_interp_runner"
-AFTER_DETECTION = f"mask_query_runner, setools_runner, {AFTER_SELECTION}"
+AFTER_DETECTION = f"setools_runner, {AFTER_SELECTION}"
 
 
 def _detections(path, ccd, n_stars):
@@ -32,7 +32,8 @@ def _detections(path, ccd, n_stars):
             fits.Column(name=name, format=form, array=np.full(n_stars, value))
             for name, form, value in (
                 ("FWHM_IMAGE", "E", 4.7), ("FWHM_WORLD", "E", 2.44e-4), ("X2WIN_IMAGE", "D", 4.0),
-                ("Y2WIN_IMAGE", "D", 4.0), ("FLAGS", "I", 0), ("IMAFLAGS_ISO", "I", 0))])
+                ("Y2WIN_IMAGE", "D", 4.0), ("FLAGS", "I", 0), ("IMAFLAGS_ISO", "I", 0),
+                ("MASK_EXT", "J", 0))])
         objects = fits.BinTableHDU.from_columns(hdus[2].columns + columns, name="LDAC_OBJECTS")
         fits.HDUList([hdus[0].copy(), hdus[1].copy(), objects]).writeto(path, overwrite=True)
 
@@ -90,10 +91,9 @@ def test_an_exposure_without_psf_stars_is_declined_and_its_tile_goes_on(
     assert (not list(stage.glob("setools_runner/output/rand_split/*"))) is no_split
     assert (not list(stage.glob("psfex_runner/output/*"))) is no_split
 
-    # The verdict of the stage, given the other CCDs' detection and mask files.
-    for runner, n in (("detection_runner", 120), ("mask_query_runner", 40)):
-        for i in range(n - 3):
-            (stage / runner / "output" / f"f{i}").touch()
+    # The verdict of the stage, given the other CCDs' detection files.
+    for i in range(120 - 3):
+        (stage / "detection_runner" / "output" / f"f{i}").touch()
     monkeypatch.setenv("SP_PSF", "fitted")
     monkeypatch.setenv("SP_RUN", str(exp))
     monkeypatch.setenv("SP_PSFEX_REG_PRIOR", "stack5")

@@ -28,7 +28,7 @@ def _completeness():
 
 def _exposure(tmp_path, n_ccd, reg=1):
     """An exp_psf run dir whose per-CCD runners produced n_ccd CCDs."""
-    counts = {"detection_runner": (120, ""), "mask_query_runner": (40, ""),
+    counts = {"detection_runner": (120, ""),
               "setools_runner": (2 * n_ccd, "rand_split"),
               "psfex_runner": (2 * n_ccd, ""), "psfex_reg_runner": (reg, ""),
               "psfex_interp_runner": (n_ccd, "")}

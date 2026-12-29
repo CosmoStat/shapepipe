@@ -385,3 +385,81 @@ def test_flag_positions_uses_sentinel_and_coverage_not_sign(tmp_path):
     npt.assert_array_equal(
         mask_query_util.flag_positions([pos_path], RA, DEC), [4, 8, 0, 0]
     )
+
+
+def test_detection_runner_mask_paths_matches_mask_query(tmp_path):
+    """detection_runner with MASK_PATHS writes the same MASK_EXT as MaskQuery."""
+    from astropy.wcs import WCS
+    from shapepipe.modules.detection_runner import detection_runner
+    from shapepipe.pipeline.config import CustomParser
+
+    ny, nx = 128, 128
+    yy, xx = np.mgrid[:ny, :nx]
+    rng = np.random.default_rng(7)
+    img = (100.0 + rng.normal(0.0, 2.0, (ny, nx))).astype(np.float32)
+    for cy, cx in ((40, 40), (90, 90)):
+        img += (400.0 * np.exp(-0.5 * ((xx - cx) ** 2 + (yy - cy) ** 2) / 3.0)).astype(
+            np.float32
+        )
+    w = WCS(naxis=2)
+    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    w.wcs.crval = [180.0, 30.0]
+    w.wcs.crpix = [64.0, 64.0]
+    w.wcs.cdelt = [-0.187 / 3600.0, 0.187 / 3600.0]
+    hdr = w.to_header()
+    hdr["GAIN"] = 1.6
+    hdr["SATURATE"] = 60000.0
+    hdr["PHOTZP"] = 30.0
+
+    img_p = tmp_path / "image-1-0.fits"
+    wgt_p = tmp_path / "weight-1-0.fits"
+    flg_p = tmp_path / "flag-1-0.fits"
+    fits.PrimaryHDU(img, header=hdr).writeto(img_p)
+    fits.PrimaryHDU(np.ones((ny, nx), np.float32), header=hdr).writeto(wgt_p)
+    fits.PrimaryHDU(np.zeros((ny, nx), np.int16), header=hdr).writeto(flg_p)
+    conv = tmp_path / "k.conv"
+    conv.write_text("1 2 1\n2 4 2\n1 2 1\n")
+
+    # Mask the first source's sky position.
+    ra0, dec0 = w.all_pix2world([40.0], [40.0], 0)
+    hmap = healsparse.HealSparseMap.make_empty(
+        NSIDE_COVERAGE, NSIDE_SPARSE, np.int16, sentinel=0
+    )
+    hmap.update_values_pos(ra0, dec0, np.array([8], dtype=np.int16), lonlat=True)
+    map_p = tmp_path / "manual.hsp"
+    hmap.write(str(map_p))
+
+    out_direct = tmp_path / "direct"
+    out_plain = tmp_path / "plain"
+    out_direct.mkdir()
+    out_plain.mkdir()
+    base_cfg = {
+        "KERNEL_FILE": str(conv),
+        "THRESHOLD": "4.0",
+        "MIN_AREA": "5",
+        "SKY_MESH": "64",
+        "SKY_FILTER": "3",
+        "STAMP_SIZE": "15",
+        "ZP_KEY": "PHOTZP",
+        "MAPS": "BACKGROUND",
+    }
+    for out_dir, mask_val in ((out_direct, str(map_p)), (out_plain, "")):
+        cfg = CustomParser()
+        cfg.read_dict({"DETECTION_RUNNER": {**base_cfg, "MASK_PATHS": mask_val}})
+        detection_runner(
+            [str(img_p), str(wgt_p), str(flg_p)],
+            {"output": str(out_dir)},
+            "-1-0",
+            cfg,
+            "DETECTION_RUNNER",
+            _NullLogger(),
+        )
+
+    mq_out = tmp_path / "sexcat_ext-1-0.fits"
+    MaskQuery(str(out_plain / "sexcat-1-0.fits"), str(mq_out), [str(map_p)]).process()
+
+    with fits.open(out_direct / "sexcat-1-0.fits") as a, fits.open(mq_out) as b:
+        assert "MASK_EXT" in a[2].columns.names
+        npt.assert_array_equal(a[2].data["MASK_EXT"], b[2].data["MASK_EXT"])
+        assert np.count_nonzero(a[2].data["MASK_EXT"]) == 1
+

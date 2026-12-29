@@ -10,6 +10,7 @@ from astropy.io import fits
 
 from shapepipe.modules.detection_package import detection
 from shapepipe.modules.module_decorator import module_runner
+from shapepipe.utilities import mask_query as mask_query_util
 
 
 @module_runner(
@@ -55,6 +56,33 @@ def detection_runner(
         zero_point=float(header[option("ZP_KEY")]),
         faint_nsigma=3.0 if "BACKGROUND" in map_names else None,
     )
+    mask_value = (
+        option("MASK_PATHS").strip()
+        if config.has_option(module_config_sec, "MASK_PATHS")
+        else ""
+    )
+    if mask_value:
+        unmasked = mask_value.lower() == "none"
+        mask_paths = (
+            [] if unmasked else mask_query_util.parse_map_paths(mask_value)
+        )
+        bits = (
+            config.getint(module_config_sec, "MASK_BITS")
+            if config.has_option(module_config_sec, "MASK_BITS")
+            else None
+        )
+        flag_ext = mask_query_util.flag_positions(
+            mask_paths,
+            columns["XWIN_WORLD"],
+            columns["YWIN_WORLD"],
+            bits=bits,
+            w_log=w_log,
+        ).astype(np.int32)
+        columns["MASK_EXT"] = flag_ext
+        if mask_paths:
+            w_log.info(
+                f"MASK_EXT nonzero for {int(np.count_nonzero(flag_ext))} objects"
+            )
     out = f"{run_dirs['output']}/{{}}{file_number_string}.fits".format
     detection.ldac(columns, header).writeto(out("sexcat"))
     sky = level

@@ -89,7 +89,7 @@ if EXPOSURE_MASKING == "weightmask":
             )
 
 
-# detection -> mask_query -> setools, per CCD, then one PSF fit to
+# detection (with manual-mask query) -> setools, per CCD, then one PSF fit to
 # the pixels of all CCDs' stars -> psfex_interp at the held-out stars. For the
 # fake PSF, this stage only detects. Failure policy lives in
 # completeness.py's COMPLETENESS table.
@@ -143,8 +143,7 @@ rule exp_psf:
             "exp_psf", _EXP_PSF_CONFIG,
             post=RELEASE_RESERVED + (
                 'if [ $rc -eq 0 ]; then\n'
-                '  rm -f "$SP_RUN/output/run_sp_exp_SxSePsf/detection_runner/output"/sexcat-*.fits'
-                ' "$SP_RUN/output/run_sp_exp_SxSePsf/mask_query_runner/output"/sexcat_ext-*.fits\n'
+                '  rm -f "$SP_RUN/output/run_sp_exp_SxSePsf/detection_runner/output"/sexcat-*.fits\n'
                 'fi\n'
                 if config["clean"] else ""
             ),

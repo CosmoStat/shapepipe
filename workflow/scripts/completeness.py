@@ -74,13 +74,12 @@ COMPLETENESS = {
     "exp_get_images": {"get_images_runner": dict(expect=3)},
     "exp_split":      {"split_exp_runner":  dict(expect=121)},
     "exp_weightmask": {"weightmask_runner": dict(expect=80)},
-    # detection writes sexcat plus each configured sky map per CCD (default
-    # 120 with BACKGROUND + BACKGROUND_RMS, or 80 when SP_EXP_MAPS
-    # selects BACKGROUND only). mask_query writes one sexcat_ext per CCD.
+    # detection writes sexcat (with MASK_EXT when MASK_PATHS is set) plus each
+    # configured sky map per CCD (120 with BACKGROUND + BACKGROUND_RMS, or 80
+    # when SP_EXP_MAPS selects BACKGROUND only).
     "exp_psf": {
         "fitted": {
             "detection_runner":  dict(expect=120),
-            "mask_query_runner":   dict(expect=40),
             # A CCD whose star split leaves either sample empty writes neither
             # file and has no model downstream; the exposure keeps its other CCDs.
             "setools_runner":      dict(expect=80, warn=True, subpath="rand_split"),
