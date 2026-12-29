@@ -167,10 +167,11 @@ def hsc_columns(band):
 
     Per metacal type whether the fit had the band, and the band's S/N, flux,
     and flux in the aperture (:mod:`.aperture`); and the band's PSF shape and
-    size, original and reconvolved, in the names that contain ``psf``. All but
-    the first are NaN where the fit did not have the band. ``s2n_r``, the S/N
-    of the r epochs alone, joins them once (``s2n`` is that of all fitted
-    bands).
+    size, original and reconvolved, in the names that contain ``psf``. The PSF
+    is the stamp's, the same for every type, and NaN where the stamp has none
+    in the band; the S/N and fluxes are NaN where the fit did not have the
+    band. ``s2n_r``, the S/N of the r epochs alone, joins them once (``s2n``
+    is that of all fitted bands).
     """
     keys = ("hsc", "s2n", "flux", "flux_err", "flux_ap", "flux_ap_err")
     return [f"{key}_{band}" for key in keys] + [
@@ -783,8 +784,10 @@ class Ngmix:
                     joint = fit.get(f"hsc_{band}", 0)
                     out[f"hsc_{band}"].append(joint)
                     for col in hsc_columns(band)[1:]:
-                        source = row if "psf" in col else fit
-                        out[col].append(source.get(col, np.nan) if joint else np.nan)
+                        if "psf" in col:
+                            out[col].append(row[col])
+                        else:
+                            out[col].append(fit.get(col, np.nan) if joint else np.nan)
 
         return output_dict
 

@@ -839,8 +839,9 @@ class SaveCatalogue:
         # Columns of a fit joint with Subaru's coadds (ngmix HSC_Z_DIR and
         # HSC_G_DIR): NGMIX_SNR_R, and for each band NGMIX_HSC_<B>,
         # NGMIX_SNR_<B> and NGMIX_FLUX[_ERR]_<B> per metacal type, and the
-        # object's PSF in it from the noshear table. Rows whose fit did not
-        # take the band have HSC_<B> 0 and NaN elsewhere.
+        # PSF in it on the row's stamp, which every table holds alike. A fit
+        # that did not take the band has HSC_<B> 0 and NaN S/N and flux; the
+        # PSF is NaN only where the stamp has none in the band.
         bands = [band for band in HSC_BANDS if f"hsc_{band}" in first]
         for key in self._key_ends if bands else ():
             data = tables[key]

@@ -391,19 +391,28 @@ def test_save_ngmix_data_matches_module_serialised_catalogue(tmp_path):
     )
 
 
-def test_subaru_psf_is_blank_where_the_fit_did_not_take_the_band(tmp_path):
-    """Two galaxies on one stamp share its z PSF; one of them is fitted without z."""
-    results = [_metacal_result(oid) for oid in (5, 7)]
-    for res, joint in zip(results, (1, 0)):
-        res.update({c: 0.1 for c in hsc_columns("z") if "psf" in c})
+def test_a_row_has_the_subaru_psf_of_its_stamp_whatever_its_fits_took(tmp_path):
+    """Rows fitted with z on every image, on 1P alone (where alone the galaxy is
+    found), and on none; and one whose stamp has no z. ``NGMIX_HSC_Z_<TYPE>``
+    says which fit had z, the PSF columns what z's PSF is there."""
+    ids = [5, 7, 8, 9]
+    results = [_metacal_result(oid) for oid in ids]
+    fitted_with_z = [SHEAR_EXTS_LOWER, ["1p"], [], []]
+    psf_cols = [c for c in hsc_columns("z") if "psf" in c]
+    for res, joint, psf in zip(results, fitted_with_z, (0.1, 0.2, 0.3, np.nan)):
+        res.update(dict.fromkeys(psf_cols, psf))
         for name in SHEAR_EXTS_LOWER:
-            res[name]["hsc_z"] = joint
-            if joint:
+            res[name]["hsc_z"] = int(name in joint)
+            if name in joint:
                 res[name].update(s2n_z=8.0, flux_z=3.0, flux_err_z=0.4)
-    out = _serialise_then_merge(tmp_path, results, [5, 7], hsc_paths={"z": ""})
-    npt.assert_array_equal(out["NGMIX_HSC_Z_NOSHEAR"], [1, 0])
-    for col in (c for c in hsc_columns("z") if "psf" in c):
-        npt.assert_allclose(out[f"NGMIX_{col.upper()}"], [0.1, np.nan])
+    for name in set(SHEAR_EXTS_LOWER) - {"1p"}:
+        results[1][name] = {}
+    out = _serialise_then_merge(tmp_path, results, ids, hsc_paths={"z": ""})
+    npt.assert_array_equal(out["NGMIX_HSC_Z_NOSHEAR"], [1, 0, 0, 0])
+    npt.assert_array_equal(out["NGMIX_HSC_Z_1P"], [1, 1, 0, 0])
+    npt.assert_allclose(out["NGMIX_FLUX_Z_1P"], [3.0, 3.0, np.nan, np.nan])
+    for col in psf_cols:
+        npt.assert_allclose(out[f"NGMIX_{col.upper()}"], [0.1, 0.2, 0.3, np.nan])
 
 
 # --- _save_psf_data: EXP_ID_n / CCD_n alignment with HSM_*_PSF_n (#890) ---

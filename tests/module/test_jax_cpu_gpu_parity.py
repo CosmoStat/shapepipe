@@ -713,9 +713,11 @@ def _same_rows(a, b, with_z=False):
             assert np.isnan(other["flux_z"][~joint]).all(), t
             assert np.isnan(other["flux_err_z"][~joint]).all(), t
             assert np.isnan(other["flux_ap_z"][~joint]).all(), t
+            on_z = np.isfinite(one["T_psf_orig_z"])
+            assert on_z[joint].all() and not on_z.all(), t
             for key in ("g1_psf_orig_z", "g2_psf_orig_z", "T_psf_orig_z", "T_psf_reconv_z"):
-                _within(f"{t} {key}", other[key][joint] - one[key][joint], 10 * EPS32)
-                assert np.isnan(other[key][~joint]).all(), (t, key)
+                _within(f"{t} {key}", other[key][on_z] - one[key][on_z], 10 * EPS32)
+                assert np.isnan(other[key][~on_z]).all(), (t, key)
 
 
 @functools.cache

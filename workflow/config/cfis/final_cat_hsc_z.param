@@ -28,7 +28,8 @@ NGMIX_FLUX_ERR_Z_2M
 NGMIX_FLUX_ERR_Z_2P
 NGMIX_FLUX_ERR_Z_NOSHEAR
 
-# z band PSF on the coadd and after reconvolution
+# z band PSF on the coadd and after reconvolution, of the row's stamp: NaN where it
+# has none in z. NGMIX_HSC_Z_<TYPE> says whether a fit had the band.
 NGMIX_G1_PSF_ORIG_Z
 NGMIX_G2_PSF_ORIG_Z
 NGMIX_T_PSF_ORIG_Z
