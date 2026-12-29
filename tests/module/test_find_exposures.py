@@ -96,3 +96,41 @@ def test_get_exposure_list_strips_configured_prefix(tmp_path):
     )
 
     assert find_exp.get_exposure_list() == ["000-000"]
+
+
+def test_get_exposure_list_is_sorted_and_hash_seed_independent(tmp_path):
+    """Deduplicated exposure names are sorted regardless of PYTHONHASHSEED."""
+    import os
+    import subprocess
+    import sys
+
+    tile_path = tmp_path / "tile.fits"
+    _write_tile(
+        tile_path,
+        history_lines=[
+            "input image 2496121p.fits 6 extension(s)",
+            "input image 2284971p.fits 6 extension(s)",
+            "input image 2496121p.fits 6 extension(s)",
+            "input image 2100001p.fits 6 extension(s)",
+            "input image 2350000p.fits 6 extension(s)",
+        ],
+    )
+    expected = ["2100001p", "2284971p", "2350000p", "2496121p"]
+    assert _make_find_exposures(tmp_path, colnum=2).get_exposure_list() == expected
+
+    outputs = []
+    for seed in ("1", "2"):
+        out_path = tmp_path / f"exp_{seed}.txt"
+        code = (
+            "import logging; "
+            "from shapepipe.modules.find_exposures_package.find_exposures "
+            "import FindExposures; "
+            f"FindExposures({str(tile_path)!r}, {str(out_path)!r}, "
+            "logging.getLogger('t'), 2, '').process()"
+        )
+        env = dict(os.environ, PYTHONHASHSEED=seed)
+        subprocess.run([sys.executable, "-c", code], check=True, env=env)
+        outputs.append(out_path.read_text().splitlines())
+
+    assert outputs[0] == expected
+    assert outputs[0] == outputs[1]

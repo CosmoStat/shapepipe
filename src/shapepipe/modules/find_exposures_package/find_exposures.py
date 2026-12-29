@@ -118,8 +118,8 @@ class FindExposures:
 
             exp_list.append(exp_name)
 
-        # Remove potential duplicates
-        exp_list_uniq = list(set(exp_list))
+        # Remove duplicates in deterministic order independent of PYTHONHASHSEED
+        exp_list_uniq = sorted(set(exp_list))
 
         # For log output
         n_exp_uniq = len(exp_list_uniq)
