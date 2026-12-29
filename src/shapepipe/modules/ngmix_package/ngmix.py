@@ -1290,7 +1290,9 @@ def prepare_ngmix_weights(
     @sc [decision:masking.pixel_mask_source,decision:shape_measurement.defect_fill,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.defect_weighting]
     @sc [decision:shape_measurement.defect_weighting,label:physics] noise-image-in-the-fixnoise-frame
     Short defect runs are Clough-Tocher interpolated identically in the galaxy
-    image and the quarter-turned noise image; wider defects are noise-filled.
+    image and the quarter-turned noise image; wider defects are noise-filled, and
+    so are pixels of a short run that the interpolant does not reach, which are
+    taken out of ``interpolated`` in place.
     """
     if defect_weighting not in DEFECT_WEIGHTINGS:
         raise ValueError(
@@ -1346,17 +1348,14 @@ def prepare_ngmix_weights(
     if interpolated is None:
         interpolated = interpolated_defects(defect, flag)
     if interpolated.any():
+        turned = np.rot90(noise_img, k=noise_rot_k)
+        filled = interpolate_defects([gal, turned], defect, interpolated)
+        interpolated &= np.isfinite(filled[1])
         fill, zero = defect_weighting_masks(interpolated, defect_weighting)
-        filled = interpolate_defects(
-            [gal, np.rot90(noise_img, k=noise_rot_k)], ~clean | fill, fill
-        )
-        if not np.all(np.isfinite(filled[:, fill])):
-            raise RuntimeError(
-                "The defect interpolant is not finite on pixels"
-                + " defect_weighting_masks selected."
-            )
+        if not np.all(np.isfinite(filled[0, fill])):
+            raise RuntimeError("The image is not finite beside a defect.")
         gal_filled[fill] = filled[0, fill]
-        noise_img = np.rot90(filled[1], k=-noise_rot_k)
+        noise_img = np.rot90(np.where(fill, filled[1], turned), k=-noise_rot_k)
         weight_map[zero] = 0.0
 
     return gal_filled, weight_map, noise_img
@@ -1395,8 +1394,6 @@ def make_ngmix_observation(
     flag = grown_cosmic_rays(flag)
     defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
     interpolated = interpolated_defects(defect, flag)
-    bmask = np.where(interpolated, INTERPOLATED, MISSING * defect).astype(np.int32)
-
     gal_masked, weight_map, noise_img = prepare_ngmix_weights(
         gal, weight, flag, rng, bkg_rms=bkg_rms,
         defect_weighting=defect_weighting,
@@ -1406,6 +1403,7 @@ def make_ngmix_observation(
         defect=defect,
         interpolated=interpolated,
     )
+    bmask = np.where(interpolated, INTERPOLATED, MISSING * defect).astype(np.int32)
 
     gal_jacob = ngmix.Jacobian(
         row=(gal.shape[0] - 1) / 2 + float(offset[0]) - psf_row,

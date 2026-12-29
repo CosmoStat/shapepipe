@@ -16,6 +16,8 @@ from shapepipe.modules.ngmix_package.defect_interpolation import (
 from shapepipe.modules.ngmix_package.ngmix import (
     COSMIC_RAY,
     DEFECT_WEIGHTINGS,
+    INTERPOLATED,
+    MISSING,
     Postage_stamp,
     defect_mask,
     interpolated_defects,
@@ -107,6 +109,32 @@ def test_interpolated_fill_and_its_weights(defect_weighting):
     turned = np.rot90(noise_out)
     refilled = interpolate_defects(turned[None], defect, target)[0]
     npt.assert_allclose(turned[target], refilled[target], atol=1e-5)
+
+
+@pytest.mark.parametrize("support, mark", [(1, MISSING), (2, INTERPOLATED)])
+def test_a_short_run_that_the_interpolant_does_not_reach_takes_noise(support, mark):
+    """Two bad pixels at a coadd's edge with clean pixels at both ends: where
+    these are one column there is no triangle to interpolate in, and the two
+    are filled and marked as a wide defect is; two columns interpolate them."""
+    gal = 5 + 0.1 * np.random.RandomState(1).normal(size=(N_STAMP, N_STAMP))
+    flag = np.zeros((N_STAMP, N_STAMP), dtype=np.int32)
+    flag[:, support:20] = 1
+    flag[24:26, 0] = 1
+    gal[flag != 0] = 1e5
+    psf = galsim.Gaussian(fwhm=0.7).drawImage(nx=N_STAMP, ny=N_STAMP, scale=0.187).array
+    obs = make_ngmix_observation(
+        gal, np.full((N_STAMP, N_STAMP), 100.0), flag, psf,
+        galsim.PixelScale(0.187).jacobian(), np.random.RandomState(4),
+        offset=np.zeros(2), weight_source="exposure_weight", defect_weighting="hole",
+    )
+    expected = np.where(flag != 0, MISSING, 0)
+    expected[24:26, 0] = mark
+    npt.assert_array_equal(obs.bmask, expected)
+    npt.assert_array_equal(obs.weight == 0, flag != 0)
+    npt.assert_allclose(
+        obs.image[24:26, 0], 0 if mark == MISSING else 5, atol=0.5
+    )
+    assert np.all(np.isfinite(obs.noise)) and np.all(np.abs(obs.noise) < 0.5)
 
 
 def test_defect_diagnostics_summarise_epochs():

@@ -92,11 +92,7 @@ def test_the_interpolant_reaches_every_interpolable_pixel(
     n, density, removed_density, seed,
 ):
     """Each selected pixel lies between two support pixels, so the
-    interpolant is finite there; prepare_ngmix_weights relies on this to
-    fill every selected pixel.
-
-    Failure mode: a selected pixel falls outside the support's hull and gets
-    NaN, making the ngmix observation invalid.
+    interpolant is finite there, unless all support near it lies on one line.
     """
     rng = np.random.RandomState(seed)
     defect = rng.uniform(size=(n, n)) < density

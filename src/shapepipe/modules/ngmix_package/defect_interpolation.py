@@ -83,7 +83,8 @@ def interpolable_defects(defect, removed=None, max_run=MAX_INTERPOLATED_RUN):
     Wider holes, edge bands and runs that end on a removed pixel are
     noise-filled.
     Each interpolated pixel lies between two support pixels, so the
-    interpolant reaches it. The rule reads only the masks and commutes with
+    interpolant reaches it unless all the support near it lies on one line,
+    where it is noise-filled too. The rule reads only the masks and commutes with
     quarter turns of the stamp.
 
     Parameters
