@@ -37,7 +37,10 @@ SIGMA = 0.65
 
 # Variance [arcsec^2] of the narrowest weight that an epoch's pixels sample: the
 # sum is then right to 3e-5 wherever the centre lies on a pixel of 0.187 arcsec,
-# and at half of it wrong by up to 0.8%.
+# and at half of it wrong by up to 0.8%. A coadd's flux in g is the less noisy one
+# already from T_PSF_RECONV_G = 0.65 arcsec^2, a weight of 0.1, and by 2.2 times at
+# this limit of 0.80. But its noise is the shape's, unsheared: two bins cut on such a
+# g - r have m = -0.03 and +0.04, and with the epochs' flux none within 0.01.
 MIN_VARIANCE = 0.0225
 # The least share of the aperture that the mask and the stamp leave of an epoch.
 MIN_LEFT = 0.05
