@@ -369,3 +369,13 @@ def test_mixed_band_tile_list_sets_per_tile_photometry_and_hsc_z(tmp_path, resol
     with pytest.raises(WorkflowError, match="tile 123.220:.*unknown y"):
         with resolve_dag(campaign):
             pytest.fail("unknown per-tile band must fail at parse time")
+
+
+def test_tile_ngmix_does_not_wait_on_tile_vignets(campaign, dag):
+    """tile_ngmix evaluates its own PSF stamps and runs alongside tile_vignets."""
+    for job in dag.jobs_for("tile_ngmix"):
+        inputs = [str(p) for p in job.input]
+        assert not any("tile_vignets" in p for p in inputs)
+        assert any("tile_photometry" in p for p in inputs)
+        assert any("exp_forest" in p for p in inputs)
+

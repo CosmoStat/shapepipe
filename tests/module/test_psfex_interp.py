@@ -725,3 +725,30 @@ def test_judge_reserve_prefers_certain_single_stars_when_five_available(tmp_path
     header = fits.getheader(dotpsf, 1)
     assert header["RSV_N"] == 9
     assert header["RSV_OK"] is True
+
+
+def test_eval_ccd_task_save_stamps_false_keeps_exact_shapes_without_stamps(
+    tmp_path,
+):
+    """SAVE_STAMPS=False omits VIGNET/OFFSET while keeping identical HSM shapes."""
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crval, wcs.wcs.crpix = [200.0, 50.0], [1000.0, 2000.0]
+    wcs.wcs.cdelt = [-5e-5, 5e-5]
+    xwin = np.array([[500.25, 1000.5], [1000.75, 2000.25]])
+    basis = np.zeros((6, 51, 51))
+    basis[0] = _model_grid(1.0, 51)
+    dotpsf = tmp_path / "model.psf"
+    _write_dotpsf(dotpsf, basis, 1.0)
+
+    world = np.column_stack(wcs.all_pix2world(*xwin.T, 1))
+    task = ("2086769", 22, str(dotpsf), np.arange(2), wcs)
+    base_ctx = (np.arange(2), world, None, True, 22, 2, True, False)
+
+    full = _eval_ccd_task(task, base_ctx + (True,))
+    slim = _eval_ccd_task(task, base_ctx + (False,))
+
+    assert full[4] is not None and full[6] is not None
+    assert slim[4] is None and slim[6] is None
+    npt.assert_array_equal(slim[5], full[5])
+

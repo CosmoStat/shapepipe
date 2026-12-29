@@ -1,8 +1,7 @@
 """One tile, from its exposures to its catalogue:
 
-    tile_exp_forest -> tile_merge_headers -> tile_photometry
-                                          -> tile_vignets -> tile_ngmix x N
-                                                          -> tile_make_cat
+    tile_exp_forest -> tile_merge_headers -> tile_photometry -> tile_vignets -> tile_make_cat
+                                                             -> tile_ngmix x N -> tile_make_cat
 
 tile_photometry detects on the r coadd, prepares the planes that later steps read
 ($SP_RUN/prepared/) and, with photometry.bands, fits Tractor photometry and photo-z.
@@ -210,8 +209,11 @@ rule tile_vignets:
 # chunks 1 to N from the path of the first.
 rule tile_ngmix:
     input:
-        vignets  = rules.tile_vignets.output.manifest,
-        ph       = rules.tile_photometry.output.manifest,
+        ph     = rules.tile_photometry.output.manifest,
+        forest = rules.tile_exp_forest.output.forest,
+        split  = tile_exp_split,
+        psf    = tile_exp_psf,
+        fe     = f"{TILE_DIR}/manifests/tile_find_exposures.json",
     output:
         manifest = f"{TILE_DIR}/manifests/tile_ngmix_{{chunk}}.json",
         chunkdir = temp(directory(f"{TILE_DIR}/output/run_sp_tile_ngmix_Ng{{chunk}}u")),

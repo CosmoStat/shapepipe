@@ -1143,6 +1143,7 @@ class PSFExInterpolator(object):
         galaxies_held_out=False,
         chromatic_psf=False,
         dust_map=None,
+        save_stamps=True,
     ):
 
         # Path to PSFEx output file
@@ -1176,6 +1177,7 @@ class PSFExInterpolator(object):
         self._galaxies_held_out = galaxies_held_out
         self._chromatic_psf = bool(chromatic_psf)
         self._dust_map = dust_map or None
+        self._save_stamps = bool(save_stamps)
 
         # Logging
         self._w_log = w_log
@@ -1984,6 +1986,7 @@ class PSFExInterpolator(object):
             self._chi2_thresh,
             self._compute_shape,
             self._galaxies_held_out,
+            self._save_stamps,
         )
 
         n_workers = min(8, threads.claimed())
@@ -2062,7 +2065,9 @@ class PSFExInterpolator(object):
             exp_meta[exp_name]["n_psf"] += len(obj_id)
             key = f"{exp_name}-{ccd}"
             for k in range(len(obj_id)):
-                entry = {"VIGNET": psfs[k]}
+                entry = {}
+                if psfs is not None:
+                    entry["VIGNET"] = psfs[k]
                 if off_rc is not None:
                     entry["OFFSET"] = off_rc[k]
                 if shapes is not None:
@@ -2141,7 +2146,9 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         chi2_thresh,
         compute_shape,
         galaxies_held_out,
+        *extra,
     ) = ctx_data
+    save_stamps = extra[0] if extra else True
     exp_name, ccd, dot_psf_path, ind_obj, wcs_obj = task
     obj_id = all_id[ind_obj]
     gal_pos = np.array(
@@ -2190,6 +2197,8 @@ def _eval_ccd_task(task, ctx_data, w_log=None):
         if compute_shape
         else None
     )
+    if not save_stamps:
+        return (exp_name, ccd, dot_psf_path, obj_id, None, shapes, None, msgs)
     off_rc = stamp_off[:, ::-1] if stamp_off is not None else None
     return (exp_name, ccd, dot_psf_path, obj_id, psfs, shapes, off_rc, msgs)
 

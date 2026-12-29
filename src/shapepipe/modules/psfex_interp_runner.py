@@ -41,6 +41,9 @@ def psfex_interp_runner(
     galaxies_held_out = config.getexpandedboolean(
         module_config_sec, "GALAXIES_HELD_OUT", fallback=False
     )
+    save_stamps = config.getexpandedboolean(
+        module_config_sec, "SAVE_STAMPS", fallback=True
+    )
     frostz_sed = (
         config.getexpanded(module_config_sec, "FROSTZ_SED").strip()
         if config.has_option(module_config_sec, "FROSTZ_SED")
@@ -135,6 +138,7 @@ def psfex_interp_runner(
             galaxies_held_out=galaxies_held_out,
             chromatic_psf=chromatic_psf,
             dust_map=dust_map,
+            save_stamps=save_stamps,
         )
 
         # Process inputs multi-epoch

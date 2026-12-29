@@ -34,9 +34,18 @@ def fake_interp_runner(
     """Define The Fake Interp Runner."""
     sexcat_path = input_file_list[0]
     psf_dict_path = config.getexpanded(module_config_sec, "PSF_DICT_PATH")
+    save_stamps = config.getexpandedboolean(
+        module_config_sec, "SAVE_STAMPS", fallback=True
+    )
     output_path = f'{run_dirs["output"]}/galaxy_psf{file_number_string}.sqlite'
 
-    inst = fake_psf.FakePsf(sexcat_path, psf_dict_path, output_path, w_log)
+    inst = fake_psf.FakePsf(
+        sexcat_path,
+        psf_dict_path,
+        output_path,
+        w_log,
+        save_stamps=save_stamps,
+    )
     inst.process()
 
     return None, None

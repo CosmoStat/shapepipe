@@ -49,11 +49,14 @@ class FakePsf:
         Pipeline logger.
     """
 
-    def __init__(self, sexcat_path, psf_dict_path, output_path, w_log):
+    def __init__(
+        self, sexcat_path, psf_dict_path, output_path, w_log, save_stamps=True
+    ):
         self._sexcat_path = sexcat_path
         self._psf_dict_path = psf_dict_path
         self._output_path = output_path
         self._w_log = w_log
+        self._save_stamps = bool(save_stamps)
 
     def process(self):
         """Run fake PSF creation."""
@@ -123,10 +126,12 @@ class FakePsf:
                     )
                     continue
                 entry = psf_dict[exp_ccd]
-                gal_dict[exp_ccd] = {
-                    **entry,
-                    "SHAPES": _galaxy_psf_shapes(entry["SHAPES"]),
-                }
+                shapes = _galaxy_psf_shapes(entry["SHAPES"])
+                gal_dict[exp_ccd] = (
+                    {**entry, "SHAPES": shapes}
+                    if self._save_stamps
+                    else {"SHAPES": shapes}
+                )
             output_file[str(galaxy_number)] = gal_dict
 
         output_file.commit()
