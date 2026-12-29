@@ -11,8 +11,10 @@ Weighting its pixels by the Gaussian of variance ``SIGMA^2 - s^2`` and peak
 ``SIGMA^2 / (SIGMA^2 - s^2)``, centred where the fit put the row, gives that
 flux for any profile (Kuijken 2008), as one linear sum. Pixels the fit leaves
 out (neighbours, defects, epochs the detection did not use) take the fitted
-Gaussian's value. A band's epochs are averaged with weights that the mask
-does not change. An epoch takes no part where its PSF is so wide that its pixels
+Gaussian's value. That Gaussian has the noise of the pixels it was fitted to,
+so a band's error is that of the sum on its pixels over the share of the
+aperture that they cover. A band's epochs are averaged with weights that the
+mask does not change. An epoch takes no part where its PSF is so wide that its pixels
 do not sample the weight (``MIN_VARIANCE``), or where the mask leaves almost
 nothing of the aperture (``MIN_LEFT``).
 
@@ -37,7 +39,7 @@ SIGMA = 0.65
 # sum is then right to 3e-5 wherever the centre lies on a pixel of 0.187 arcsec,
 # and at half of it wrong by up to 0.8%.
 MIN_VARIANCE = 0.0225
-# The least share of the aperture that a row's mask leaves of an epoch.
+# The least share of the aperture that the mask and the stamp leave of an epoch.
 MIN_LEFT = 0.05
 
 
@@ -109,9 +111,9 @@ def fluxes(image, weight, jac, offset, psf_irr, band, pars, cov):
     seen = weight > 0
     flux = np.sum(aperture * np.where(seen, image, model), axis=(1, 2))
     var = np.sum(aperture**2 / np.where(seen, weight, np.inf), axis=(1, 2))
-    # each epoch's share of the aperture that the mask leaves: var / left is
-    # the variance it would have without the mask
-    left = np.sum(aperture**2 * seen, axis=(1, 2)) / np.sum(aperture**2, axis=(1, 2))
+    # each epoch's share of the aperture that the mask and the stamp's edge
+    # leave: var / left is the variance it would have without them
+    left = np.sum(aperture**2 * seen, axis=(1, 2)) * area * s_w[:, 0, 0] / (np.pi * SIGMA**4)
 
     n_band = len(pars) - 5
     out, err = np.full((2, n_band), np.nan)
@@ -124,7 +126,7 @@ def fluxes(image, weight, jac, offset, psf_irr, band, pars, cov):
         w = left[e] / var[e]
         w /= w.sum()
         out[b] = scale * np.sum(w * flux[e])
-        err[b] = scale * np.sqrt(np.sum(w**2 * var[e]))
+        err[b] = scale * np.sqrt(np.sum(w**2 * var[e])) / np.sum(w * left[e])
     return out, err
 
 

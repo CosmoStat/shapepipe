@@ -11,7 +11,8 @@ import galsim
 import numpy as np
 import pytest
 
-from shapepipe.modules.ngmix_package import aperture
+from shapepipe.modules.ngmix_package import aperture, numba_metacal
+from shapepipe.modules.ngmix_package.ngmix import get_prior
 
 SCALE = 0.187
 N = 51
@@ -164,7 +165,7 @@ def test_each_band_has_its_own_epochs():
     assert aperture.columns(images, None, None, None, None, band, {"flags": 32}, ["z"]) == {}
 
 
-def test_the_error_is_the_scatter_and_a_mask_does_not_reweight_the_epochs():
+def test_a_mask_does_not_reweight_the_epochs():
     """White noise of a different level on each epoch: the stated error is the
     scatter, and masking most of one epoch leaves the mean where it was."""
     gal = galsim.Gaussian(sigma=0.3, flux=200.0).shear(g1=0.1, g2=0.0)
@@ -184,8 +185,66 @@ def test_the_error_is_the_scatter_and_a_mask_does_not_reweight_the_epochs():
     truth = light(gal)
     for key, d in draws.items():
         f, e = np.array(d).T
-        assert np.std(f) / e[0] == pytest.approx(1, abs=0.04), key
+        if key == "whole":
+            assert np.std(f) / e[0] == pytest.approx(1, abs=0.04)
         assert abs(np.mean(f) - truth) < 4 * e[0] / np.sqrt(len(f)), key
+
+
+@pytest.mark.parametrize("hlr", [0.15, 0.6])
+@pytest.mark.parametrize("masked", [[0, 1], [1]])
+def test_the_error_under_a_mask_is_the_scatter(hlr, masked):
+    """A half-plane beside a galaxy's centre is masked on both metacalibrated
+    epochs, as a neighbour's is, or on one, as a chip's edge is. The Gaussian
+    that fills it is fitted to the same noisy pixels, and the stated error is
+    the scatter."""
+    jac = jacobian(0.3, 1.0, -1)
+    wcs = galsim.JacobianWCS(*jac.ravel())
+    draw = dict(nx=N, ny=N, wcs=wcs, dtype=float)
+    psfs = [galsim.Moffat(beta=3.0, fwhm=f).shear(g1=0.03) for f in (0.7, 0.6)]
+    gal = galsim.Exponential(half_light_radius=hlr).shear(g1=0.1, g2=0.0)
+    images = np.array([galsim.Convolve(gal, p).drawImage(**draw).array for p in psfs])
+    psfs = [p.drawImage(**draw).array for p in psfs]
+    images *= 12 / np.sqrt(np.sum(images**2))
+    grid = np.arange(N) - N // 2
+    u, v = np.tensordot(jac, np.meshgrid(grid, grid), 1)
+    mask = np.zeros(images.shape, bool)
+    mask[masked] = u > 0.15
+    prior = get_prior(SCALE, np.random.RandomState(1))
+    rng = np.random.default_rng(4)
+    draws = []
+    for _ in range(600):
+        noise = rng.standard_normal((2, *images.shape))
+        epochs = [
+            numba_metacal.metacal_epoch(image + a, b, psf, jac)
+            for image, a, b, psf in zip(images, *noise, psfs)
+        ]
+        noshear = np.array([e[0][0] for e in epochs])
+        irr = np.array([e[1] ** 2 for e in epochs])
+        weight = ~mask / np.array([e[2] for e in epochs])[:, None, None]
+        fit = numba_metacal.fit_cold(
+            noshear, weight, np.array([v, v]), np.array([u, u]),
+            np.full(2, SCALE**2), 2 * irr, prior,
+        )
+        if fit["flags"] == 0:
+            draws.append(np.ravel(aperture.fluxes(
+                noshear, weight, np.array([jac, jac]), np.zeros((2, 2)), irr,
+                np.zeros(2, int), fit["pars"], fit["pars_cov"],
+            )))
+    flux, err = np.array(draws).T
+    scatter = np.subtract(*np.percentile(flux, [84, 16])) / 2
+    assert scatter / np.median(err) == pytest.approx(1, abs=0.12)
+
+
+def test_a_centre_beyond_the_stamp_gives_no_flux():
+    """Only the aperture's tail lies on the pixels: no flux, whose error would
+    be next to nothing."""
+    images, jacs, offsets, irr = stamps(galsim.Gaussian(sigma=0.3, flux=200.0), EPOCHS[:1])
+    p = pars(0.3, 0.0, 0.0, 200.0)
+    p[1] = 0.187 * N / 2 + 1.0
+    flux, err = aperture.fluxes(
+        images, np.ones_like(images), jacs, offsets, irr, np.zeros(1, int), p, np.zeros((6, 6))
+    )
+    assert np.isnan(flux[0]) and np.isnan(err[0])
 
 
 def test_the_centre_s_share_comes_off():
