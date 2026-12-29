@@ -1224,6 +1224,63 @@ def test_hsc_coadd_leaves_sensor_edge_unknown_amp_and_var_mismatch_wrong(tmp_pat
     assert b_se.valid[0] and hsc.psf_wrong_at(b_se.psf_wrong[0], 20.0, 20.0)
 
 
+@pytest.mark.parametrize("band, right, reach", (("g", 2013.5, 13.5), ("z", 2025.0, 0.0)))
+def test_psf_leaves_out_visits_that_the_coadd_lacks(tmp_path, band, right, reach):
+    """A visit doesn't count in the PSF on a dead amplifier and beyond the last
+    column that enters a coadd, though only z's mask says that it is missing there.
+    Where the inverse variance lacks one for another reason the PSF is marked wrong,
+    and without a REJECTED plane, on a simulated coadd, every visit counts."""
+    n = 256
+    planes = {"DETECTED": 5, "REJECTED": 10, "CLIPPED": 14}
+    outline = [[14.5, 14.5], [14.5, 4160.5], [2032.5, 4160.5], [2032.5, 14.5]]
+    chips = [
+        {"detector": detector, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168,
+         "cx": cx, "cy": 2000.0, "polygon": outline,
+         "basis": _gaussian_stamp_grid(81, sigma_px=sigma, pixstep=0.5)[None]}
+        for detector, cx, sigma in ((94, 1536.0, 1.6), (10, 1930.0, 2.2), (11, 1300.0, 3.0))
+    ]
+    path = tmp_path / "coadd.fits"
+    _write_synthetic_hsc_coadd(path, chips, shape=(n, n), band=band)
+    coadd = hsc.HscCoadd(path)
+    row, col = np.mgrid[:n, :n]
+    sky = coadd.wcs.all_pix2world(col.astype(float), row.astype(float), 0)
+    x94, x10, x11 = (e.wcs.sky_to_pixel(*sky)[0] for e in coadd.psf.entries)
+    hole = (np.abs(x94 - 1590) < 13) & (row < 90)
+    missing = np.stack([x94 < 1535.5 + reach, (x10 > right) & (x10 < 2032.5), hole])
+    weight = 2.0 * ((x10 < 2032.5) + 2.0 - missing.sum(axis=0))
+    mask = np.where(missing.any(axis=0) & (band == "z"), 1 << planes["REJECTED"], 0)
+
+    def stamps(extra_mask_bits, mask):
+        _write_synthetic_hsc_coadd(
+            path, chips, shape=(n, n), band=band, image=np.zeros((n, n), np.float32),
+            mask=mask.astype(np.int32), variance=(1 / weight).astype(np.float32),
+            extra_mask_bits=extra_mask_bits,
+        )
+        coadd = hsc.HscCoadd(path)
+        at = [
+            np.argmin(np.hypot(x - place, row - y))
+            for x, place, y in (
+                (x94, 1500, 128), (x94, 1535 + reach - 4, 128), (x94, 1580, 170),
+                (x10, right + 4, 128), (x94, 1590, 45),
+            )
+        ]
+        at = np.column_stack([col.flat[at], row.flat[at]]).astype(float)
+        b = coadd.extract_stamps(*coadd.wcs.all_pix2world(at, 0).T)
+        return coadd, at, b, [hsc.psf_wrong_at(w, 25, 25) for w in b.psf_wrong]
+
+    coadd, at, b, wrong = stamps(planes, mask)
+    assert wrong == [False, False, False, False, True]
+    for (x, y), psf, lacks in zip(at, b.psf, ({0}, {0}, set(), {1})):
+        np.testing.assert_allclose(
+            psf, coadd.psf.evaluate(x, y, exclude_entries=lacks), atol=1e-9
+        )
+
+    coadd, at, b, wrong = stamps({}, 0 * mask)
+    assert not any(wrong)
+    for (x, y), psf in zip(at, b.psf):
+        np.testing.assert_allclose(psf, coadd.psf.evaluate(x, y), atol=1e-9)
+
+
 @pytest.mark.parametrize("band", ("z", "g"))
 def test_prepared_hsc_lone_light_bit_masks_ghost_and_keeps_clean(tmp_path, band):
     """Adding LONE_LIGHT to a prepared HSC z or g coadd via add_prepared_mask_plane
