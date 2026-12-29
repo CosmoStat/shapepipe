@@ -674,37 +674,44 @@ def test_coadd_psf_degree2_spatial_variation_and_header_filter(tmp_path):
     assert m_v.observed_shape.e1 > m_c.observed_shape.e1 + 0.08
 
 
-def test_a_psf_model_that_runs_off_is_held_where_it_last_held(tmp_path):
-    """Beyond a chip's stars its polynomial takes the PSF's light through zero;
-    the coadd's PSF there is the one at the last place where the light held."""
+@pytest.mark.parametrize("what, limit", [("light", hsc.PSF_RUNOFF), ("size", hsc.PSF_CHANGE)])
+def test_a_psf_model_that_runs_off_is_held_where_it_last_held(tmp_path, what, limit):
+    """Beyond a chip's stars its polynomial takes the PSF's light through zero, or
+    doubles its size at the same light; the coadd's PSF there is the one at the last
+    place where the model held."""
     b_star = _gaussian_stamp_grid(81, 2.2)
+    change = {
+        "light": -0.9 * np.roll(b_star, 6, axis=1),
+        "size": 0.9 * (_gaussian_stamp_grid(81, 4.4) - b_star),
+    }[what]
     path = tmp_path / "runoff.fits"
     _write_synthetic_hsc_coadd(path, [{
         "detector": 10, "weight": 2.0, "rot_deg": 0.0, "ccd_scale": 0.168,
         "polygon": [[100, 100], [1900, 100], [1900, 1900], [100, 1900]],
-        "basis": np.stack([b_star, -0.9 * np.roll(b_star, 6, axis=1), 0 * b_star]),
+        "basis": np.stack([b_star, change, 0 * b_star]),
         "degree": 1,
     }], coadd_scale=0.18577, band="g")
     psf = hsc.HscCoaddPsf(path)
     e = psf.entries[0]
-    sums = e.basis.sum(axis=(1, 2))
-    for u in (-0.05, 0.0, 0.11):  # the light changes by 0.9 u: held
+    for u in (-0.05, 0.0, 0.11):  # the model changes by at most 0.9 u: held
         np.testing.assert_array_equal(
-            hsc.held_monomials(u, 0.3, 1, sums), hsc._psfex_monomials(u, 0.3, 1)
+            hsc.held_monomials(u, 0.3, 1, e.basis), hsc._psfex_monomials(u, 0.3, 1)
         )
     for u in (0.5, 1.1, 3.0, -2.0):
-        held = hsc.held_monomials(u, 0.3, 1, sums)
-        assert 0.05 < abs(sums @ held / sums[0] - 1) <= hsc.PSF_RUNOFF
+        held = hsc.held_monomials(u, 0.3, 1, e.basis)
+        apart = np.linalg.norm(held @ e.basis.reshape(3, -1) - b_star.ravel())
+        assert 0.5 * limit < apart / np.linalg.norm(b_star) <= limit
         assert held[2] / held[1] == pytest.approx(0.3 / u)  # on the way to the middle
 
     def stamp(u):
         covering = [(0, e, e.ctx_offset[0] + u * e.ctx_scale[0], e.ctx_offset[1], 1.0, 0.0, 0.0, 1.0)]
         return psf._render_from_covering(covering, 51, (0.0, 0.0))
 
-    middle, edge = stamp(0.0), stamp(1.1)  # unheld, the light at 1.1 is 0.01 of the middle's
+    # Unheld, the model at 1.1 has 0.01 of the light of the middle's, or twice its size.
+    middle, edge = stamp(0.0), stamp(1.1)
     assert edge.min() > -0.2 * edge.max()
     sigma = [galsim.hsm.FindAdaptiveMom(galsim.ImageD(s)).moments_sigma for s in (middle, edge)]
-    assert sigma[1] == pytest.approx(sigma[0], rel=0.1)
+    assert sigma[1] == pytest.approx(sigma[0], rel=0.15)
 
 
 def test_astrometric_offset_recovery_and_ra_wrap():

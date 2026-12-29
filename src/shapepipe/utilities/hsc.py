@@ -76,11 +76,15 @@ FIRST_CHIP_READ_FROM_THE_TOP = 100
 # the band (``EPOCH_MASKED_FRACTION_CUT``).
 TRAIL_REACH = 2
 
-# A visit's PSFEx model holds where its total light is within this share of that
-# at the middle of the chip's stars. Against the sizes of 25,048 stars on 130
-# coadds, that of the coadd's PSF scatters by 1.7% where every visit holds, and is
-# off by more than 10% for two stars in three where one has run off by half.
+# A visit's PSFEx model holds where its total light is within PSF_RUNOFF of that at
+# the middle of the chip's stars, and its image within PSF_CHANGE, by the root of the
+# summed squares of the pixels. For 10,673 stars with a visit at |u| or |v| > 0.75, on
+# 1,076 coadds, the coadd's PSF is then off by more than 5% in area or 0.02 in
+# ellipticity in 28.7% of the cases: in 30.0% without the second limit, and in 38.8%
+# with every visit kept inside its stars' range instead. Where all visits are inside
+# that range it is in 5.8%.
 PSF_RUNOFF = 0.1
+PSF_CHANGE = 0.25
 
 # Hardware-dead HSC amplifiers, (chip, amplifier of 512 columns): a coadd holds
 # nothing of most visits there, though its PSF counts them.
@@ -619,21 +623,27 @@ def _psfex_monomials(u, v, degree):
     return np.array(terms, dtype=np.float64)
 
 
-def held_monomials(u, v, degree, sums):
+def held_monomials(u, v, degree, basis):
     """PSFEx monomials at ``(u, v)``, or where the chip's model has run off
-    there, at the first place on the straight way to the middle of its stars,
+    there, at the last place on the straight way from the middle of its stars,
     ``(0, 0)``, where it holds.
 
     A chip's stars span -0.5 to 0.5 in ``u`` and ``v``, and beyond them, or
-    between too few of them, its polynomial can take the PSF anywhere, through
-    a total light of zero too. A model counts as run off where its total light,
-    ``sums @ monomials``, is more than ``PSF_RUNOFF`` from that at the middle.
+    between too few of them, its polynomial can take the PSF anywhere: through
+    a total light of zero, or at the same light to twice the size. A model
+    counts as run off where its light is more than ``PSF_RUNOFF``, or its image
+    more than ``PSF_CHANGE``, from that at the middle.
     """
-    way = np.linspace(1.0, 0.0, 51)
+    way = np.linspace(0.0, 1.0, 51)
     monomials = _psfex_monomials(way * u, way * v, degree)
-    light = sums @ monomials
-    held = np.abs(light - light[-1]) <= PSF_RUNOFF * light[-1]
-    return monomials[:, np.argmax(held)]
+    moved = monomials - monomials[:, :1]
+    pixels = basis.reshape(len(basis), -1)
+    light = pixels.sum(axis=1)
+    products = pixels @ pixels.T
+    run_off = np.abs(light @ moved) > PSF_RUNOFF * light[0]
+    run_off |= np.sum(moved * (products @ moved), axis=0) > PSF_CHANGE**2 * products[0, 0]
+    # The place before the first run-off; the last place of all where there is none.
+    return monomials[:, np.argmax(run_off) - 1]
 
 
 def ap12_mask_for(ny, nx, pixstep):
@@ -1077,7 +1087,7 @@ class HscCoaddPsf:
 
             u = (xc - entry.ctx_offset[0]) / entry.ctx_scale[0]
             v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
-            poly = held_monomials(u, v, entry.degree, entry.basis.sum(axis=(1, 2)))
+            poly = held_monomials(u, v, entry.degree, entry.basis)
             model = np.tensordot(poly, entry.basis, axes=(0, 0))
             wt = self.entry_weight(entry)
 
