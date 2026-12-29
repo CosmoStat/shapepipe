@@ -142,11 +142,11 @@ MISSING_LIGHT_REACH = 2.1
 AGREE_P = 1e-4
 FLUX_TOL = 0.1
 
+# @sc [decision:detection.per_image_detection] rise-above-surroundings
 # A detection is dropped unless it stands this far above the light around it,
 # in units of the existence-filtered noise at its peak. That light is read this
 # far away [sigma of a point source on the existence-filtered image]: a point
 # source has 3% of its peak at the inner edge.
-# @sc [decision:detection.per_image_detection] rise-above-surroundings
 NSIG_RISE = 3.0
 RING = 2.6, 4.2
 
