@@ -538,7 +538,7 @@ class HscBand:
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
         self._pixel_scale = 3600 * np.sqrt(proj_plane_pixel_area(self._coadd.wcs))
 
-    def stamps(self, ra, dec, noise=None, b_ln=None):
+    def stamps(self, ra, dec, noise, b_ln=None):
         """Yield a stamp dict per position, or ``None`` where unusable.
 
         ``b_ln``, in g alone, is each position's colour (``b_ln_hsc_g``), which
@@ -546,6 +546,12 @@ class HscBand:
         Either has the light that the coadd's stars have beyond it. The coadd's
         zero point holds for the PSF without that light, so the pixels are
         divided by what the light adds to the PSF's sum, and a star keeps its flux.
+
+        That light lies far from the centre: on the scale of a galaxy the PSF is
+        the coadd's over the same sum, and deconvolving by it takes the division
+        back out of the noise. The weight is therefore that of the coadd's own
+        pixels, while the noise image, which the same PSF deconvolves, is divided
+        as they are.
         """
         b = self._coadd.extract_stamps(
             ra, dec, stamp_size=STAMP_SIZE, astrometric_offset=self.offset,
@@ -572,7 +578,7 @@ class HscBand:
             w_sky = float(np.median(weight[sky] if sky.any() else weight[~defect]))
             yield dict(
                 gal=b.image[k].astype(np.float64) / total,
-                weight=np.where(defect, 0.0, w_sky * total**2),
+                weight=np.where(defect, 0.0, w_sky),
                 flag=defect.astype(np.int32),
                 psf=full / total,
                 wcs=self._wcs.jacobian(world_pos=galsim.CelestialCoord(
@@ -580,7 +586,7 @@ class HscBand:
                 )),
                 offset=b.offsets[k],
                 psf_offset=b.offsets[k],
-                unit_noise=None if noise is None else noise(*b.int_pos[k]),
+                unit_noise=[n / total for n in noise(*b.int_pos[k])],
                 psf_wrong=b.psf_wrong[k],
             )
 

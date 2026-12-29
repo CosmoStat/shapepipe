@@ -8,6 +8,7 @@ import pytest
 from astropy.io import fits
 from scipy.ndimage import gaussian_filter
 
+from shapepipe.modules.ngmix_package import aperture, numba_metacal
 from shapepipe.modules.ngmix_package import ngmix as sp_ngmix
 from shapepipe.utilities import hsc
 
@@ -835,32 +836,74 @@ def test_the_light_that_the_psf_lacks_is_measured_on_stars(tmp_path):
     coadd.missing_light = missing
     coadd.save_prepared(tmp_path / "hsc.pkl", (0.0, 0.0))
     band = sp_ngmix.HscBand(tmp_path / "hsc.pkl")
+    unit = lambda *_: [np.zeros((sp_ngmix.PATCH_SIZE,) * 2)] * 2  # noqa: E731
     truth = star(0.3, -0.2)[25:76, 25:76]
     r = np.hypot(yy + 0.2, xx - 0.3)[25:76, 25:76]
     core, wing = r < 5, (r >= 12) & (r < 20)
-    for k, cut in enumerate(band.stamps(ra[:4], dec[:4])):
+    for k, cut in enumerate(band.stamps(ra[:4], dec[:4], unit)):
         assert cut["psf"].sum() == pytest.approx(1.0, abs=1e-3)
         assert cut["psf"][wing].sum() == pytest.approx(truth[wing].sum(), rel=0.1)
         flux = np.sum((cut["gal"] * cut["psf"])[core]) / np.sum(cut["psf"][core] ** 2)
         assert flux == pytest.approx(1e4 * (1 + k), rel=0.01)
     # the search: the same stars and noise times one number, the weight with them
-    share = 1 + truth[r >= 5].sum() - psf.evaluate(1000, 1000, stamp_size=51)[r >= 5].sum()
-    unit = lambda *_: [np.zeros((sp_ngmix.PATCH_SIZE,) * 2)] * 2  # noqa: E731
-    fit = next(band.stamps(ra[:1], dec[:1]))["weight"].max()
+    fit = next(band.stamps(ra[:1], dec[:1], unit))["weight"].max()
     plain = band.patches(ra[:1], dec[:1], 1.0, unit)
     scaled = band.patches(ra[:1], dec[:1], 20.0, unit)
     for one, many in zip(plain, scaled):
         np.testing.assert_allclose(many["gal"], 20 * one["gal"])
         np.testing.assert_allclose(many["weight"], one["weight"] / 400)
         assert one["psf"].sum() == pytest.approx(1.0, abs=1e-6)
-        # the fit divides its pixels by the light's share, the search doesn't
-        assert fit == pytest.approx(one["weight"].max() * share**2, rel=0.01)
+        assert fit == pytest.approx(one["weight"].max(), rel=0.01)
     # a galaxy of g - r = 0.6, r - z = 0.55 has one flux in r (zero point 30) and
     # in the coadds (27) times this
     for name, mag in (("g", 24.6), ("z", 23.45)):
         flux = 10 ** (0.4 * (27 - mag)) * sp_ngmix.DETECTION_SCALE[name]
         assert flux == pytest.approx(10 ** (0.4 * (30 - 24.0)))
     assert np.all(hsc.missing_light(coadd, [], [], *everything) == 0)
+
+
+def test_the_light_beyond_the_psf_leaves_a_flux_its_error(tmp_path):
+    """One noisy coadd without and with light beyond its PSF, 8% of a star's:
+    the noise of the flux in the aperture over its stated error is the same,
+    and the noise image is as large as the noise in the pixels."""
+    size = 800
+    spec = [{"detector": 0, "weight": 10.0, "rot_deg": 0.0, "ccd_scale": 0.168,
+             "polygon": [[15, 15], [2032, 15], [2032, 4160], [15, 4160]],
+             "basis": _gaussian_stamp_grid(81, 2.0)[None], "degree": 0}]
+    path = tmp_path / "hsc_tile.fits"
+    noise = np.random.default_rng(5).normal(0.0, 0.2, (size, size)).astype(np.float32)
+    _write_synthetic_hsc_coadd(path, spec, shape=(size, size), image=noise)
+    coadd = hsc.HscCoadd(path)
+    coadd.save_prepared(tmp_path / "hsc.pkl", (0.0, 0.0))
+    band = sp_ngmix.HscBand(tmp_path / "hsc.pkl")
+    x, y = (a.ravel() for a in np.meshgrid(*[np.arange(100, 650, 50)] * 2))
+    ra, dec = coadd.wcs.all_pix2world(x, y, 0)
+    pull = []
+    for light in (0.0, 3.5e-5):
+        band._coadd.missing_light = np.full(len(hsc.MISSING_LIGHT_RINGS) - 1, light)
+        rng = np.random.default_rng(6)
+        ratio, pixels, added = [], [], []
+        for cut in band.stamps(ra, dec, lambda *_: rng.normal(size=(2, 51, 51))):
+            cut.pop("psf_wrong")
+            obs = sp_ngmix.make_ngmix_observation(
+                rng=None, weight_source="exposure_weight", **cut
+            )
+            pixels.append(obs.image.std())
+            added.append(obs.noise.std())
+            jac = obs.jacobian
+            jmat = np.array([[jac.dudcol, jac.dudrow], [jac.dvdcol, jac.dvdrow]])
+            images, sigma, factor = numba_metacal.metacal_epoch(
+                obs.image, obs.noise, obs.psf.image, jmat
+            )
+            flux, err = aperture.fluxes(
+                images[:1], obs.weight[None] / factor, jmat[None], np.zeros((1, 2)),
+                np.array([sigma**2]), np.zeros(1, int),
+                np.array([0.0, 0.0, 0.0, 0.0, 0.2, 0.0]), np.zeros((6, 6)),
+            )
+            ratio.append(flux[0] / err[0])
+        assert np.mean(added) == pytest.approx(np.mean(pixels), rel=0.01)
+        pull.append(np.std(ratio))
+    assert pull[1] == pytest.approx(pull[0], rel=0.01)
 
 
 def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
@@ -1138,7 +1181,7 @@ def test_hsc_coadd_repairs_dead_amp_and_marks_clipped_and_boundaries(tmp_path):
 
     # HscBand.stamps forwards repaired psf_wrong (both dead-amp recovery and CLIPPED veto)
     band = sp_ngmix.HscBand(pkl_path)
-    stamps = list(band.stamps(ra_o, dec_o))
+    stamps = list(band.stamps(ra_o, dec_o, lambda *_: ()))
     assert not hsc.psf_wrong_at(stamps[1]["psf_wrong"], 25.0, 25.0)
     assert hsc.psf_wrong_at(stamps[2]["psf_wrong"], 25.0, 25.0)
     assert hsc.psf_wrong_at(stamps[3]["psf_wrong"], 25.0, 25.0)
@@ -1330,7 +1373,7 @@ def test_prepared_hsc_lone_light_bit_masks_ghost_and_keeps_clean(tmp_path, band)
     hsc_band = sp_ngmix.HscBand(pkl)
     assert hsc_band.offset == off
     sky = coadd.wcs.all_pix2world(np.array([[75.0, 75.0], [150.0, 150.0]]), 0)
-    stamps = list(hsc_band.stamps(sky[:, 0], sky[:, 1]))
+    stamps = list(hsc_band.stamps(sky[:, 0], sky[:, 1], lambda *_: ()))
     assert stamps[0] is None
     assert stamps[1] is not None
     assert np.all(stamps[1]["flag"] == 0)
