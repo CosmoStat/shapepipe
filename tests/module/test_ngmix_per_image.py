@@ -600,6 +600,32 @@ def test_a_galaxy_too_faint_in_r_is_found_with_z(tmp_path, monkeypatch):
         assert row["hsc_z"] == 1 and row["s2n"] > row["s2n_r"], t
 
 
+def test_the_halo_of_a_large_galaxy_is_no_field_of_galaxies(tmp_path, monkeypatch):
+    """Far out in a large galaxy its light brings noise peaks over the
+    thresholds. Few are rows, on every image, and a faint galaxy among them is."""
+    halo, faint = (0.0, 0.0, 8000.0, 4.0, 0.0, 0.0), (-5.0, 6.0, 250.0, 0.2, 0.0, 0.0)
+    root = draw(tmp_path / "exp", [halo, faint])
+    rows = run(root, [halo[:2]], (MID,))
+    monkeypatch.setattr(pid, "NSIG_RISE", -np.inf)
+    every = run(root, [halo[:2]], (MID,))
+    for t, b in rows.items():
+        found = positions(b)
+        assert near(found, *halo[:2], 0.5) == near(found, *faint[:2], 0.3) == 1, (t, found)
+    peaks, left = (sum(len(positions(b)) - 2 for b in r.values()) for r in (every, rows))
+    assert peaks > 25 and left < peaks / 3
+
+
+def test_rise_leaves_out_slopes_neighbours_and_changes_of_the_noise():
+    """Also beside an epoch's edge, where the noise steps, even light is no detection."""
+    y, x = np.mgrid[0:41, 0:41]
+    image = 30.0 + 0.2 * (x - 20) - 0.1 * (y - 20)
+    image[20, 20] += 4.0
+    image[18:23, 27:32] += 100.0
+    noise = np.where(x < 22, 1.0, 2.0)
+    noise[:3] = 0.0
+    assert pid.rise(image, noise, [20, 20], [20, 23], 5, 9) == pytest.approx([4.0, 0.0], abs=0.15)
+
+
 def test_every_pixel_keeps_its_noise():
     """Overlapping stamps of any size see the same noise."""
     e = ex.Exposures.__new__(ex.Exposures)

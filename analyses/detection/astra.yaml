@@ -81,7 +81,10 @@ decisions:
       tile detection with round filters: outlines and
       splitting through a 3-pixel Gaussian at 4.5833 sigma, existence through a Gaussian of the
       reconvolution PSF's size at 4 sigma, both in units of the filtered noise computed from the
-      metacalibration operator. A Subaru coadd enters in units in which a typical faint galaxy
+      metacalibration operator. In the halo of a bright star or galaxy noise alone passes both,
+      so a detection must also stand 3 sigma above the median light around it. On 6 real tiles
+      this removes 68% of the detections at r < 24.5 that Euclid's own image shows to be empty
+      (1.2% of all before, 0.4% after) and 0.2% of those Euclid confirms. A Subaru coadd enters in units in which a typical faint galaxy
       (g - r = 0.6, r - z = 0.55) has its r flux, with its inverse variance as weight, so the sum
       is linear and fixed before anything is detected. Its PSF includes the light that the
       coadd's stars have beyond the PSF model. On 20 simulated tiles m of r + g + z is

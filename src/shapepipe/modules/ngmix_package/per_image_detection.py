@@ -48,7 +48,10 @@ and one metacalibrated image:
    a satellite or bleed trail, or what is left of a cosmic ray, and becomes no
    row (:meth:`Coadder.disagree`). Neither does one that is brightest where it
    meets sky no epoch shows: it is the rest of an object whose centre is hidden.
-   Both stay neighbours of the others.
+   Nor does one that stands less than ``NSIG_RISE`` above the light around it
+   (:func:`rise`): in the halo of a bright star or galaxy the noise alone
+   passes the thresholds, which count from the empty sky.
+   All stay neighbours of the others.
 3. Each detected segment whose centre lies in the patch's cell becomes a row
    (:func:`patch_rows`). Metacalibration shears each patch about its own
    centre, so a sheared image's centres are taken back to the unsheared sky
@@ -138,6 +141,14 @@ MISSING_LIGHT_REACH = 2.1
 # points, PSF models and variable sources.
 AGREE_P = 1e-4
 FLUX_TOL = 0.1
+
+# A detection is dropped unless it stands this far above the light around it,
+# in units of the existence-filtered noise at its peak. That light is read this
+# far away [sigma of a point source on the existence-filtered image]: a point
+# source has 3% of its peak at the inner edge.
+# @sc [decision:detection.per_image_detection] rise-above-surroundings
+NSIG_RISE = 3.0
+RING = 2.6, 4.2
 
 # Filter widths [arcsec] at which :func:`filtered_noise` is tabulated.
 NOISE_SIGMAS = np.geomspace(0.05, 1.5, 32)
@@ -601,6 +612,27 @@ def decide(filt_out, sig_out, filt_ex, sig_ex):
     large[0] = False
     labels, _, status = choice.choose(seg, np.zeros(seg.max()), large[islands], filt_ex)
     return labels, dict(enumerate(status.tolist(), start=1))
+
+
+def rise(image, noise, rows, cols, inner, outer):
+    """How far ``image`` at grid pixels ``(rows, cols)`` stands above the light
+    around them, in units of ``noise`` there.
+
+    That light is read from ``inner`` to ``outer`` pixels away. Two opposite
+    points of the ring are averaged, which takes out a slope, and the median
+    over all pairs leaves out neighbours. Pairs that reach off the image or
+    onto pixels without noise, which no epoch shows, do not count.
+    """
+    h = int(np.ceil(outer))
+    dy, dx = np.mgrid[0:h + 1, -h:h + 1]
+    r = np.hypot(dy, dx)
+    half = (r >= inner) & (r <= outer) & ((dy > 0) | (dx > 0))
+    dy, dx = dy[half], dx[half]
+    padded = np.pad(np.where(noise > 0, image, np.nan), h, constant_values=np.nan)
+    y, x = np.asarray(rows)[:, None] + h, np.asarray(cols)[:, None] + h
+    pairs = 0.5 * (padded[y + dy, x + dx] + padded[y - dy, x - dx])
+    light = np.nan_to_num(np.nanmedian(pairs, axis=1))
+    return (image[rows, cols] - light) / noise[rows, cols]
 
 
 @njit(cache=True)
@@ -1132,7 +1164,8 @@ class Coadder:
     def decisions(self, images, t):
         """Footprints of metacalibrated image ``t``: :func:`decide` on its coadds,
         less those whose peak touches sky that no epoch shows, as the object may
-        peak beyond it, and those whose epochs :meth:`disagree` at the peak.
+        peak beyond it, those whose peak does not :func:`rise` ``NSIG_RISE``
+        above the light around it, and those whose epochs :meth:`disagree` there.
 
         Returns
         -------
@@ -1158,7 +1191,12 @@ class Coadder:
                 ))
                 for r, c in peaks
             ], dtype=bool)
-            drop = unseen_pk | self.disagree(images, t, *peaks.T, _ffts=ffts)
+            point = np.sqrt(2.0) * self.sigma_ex / self.grid.scale
+            drop = (
+                unseen_pk
+                | (rise(f_ex, sig_ex, *peaks.T, *(r * point for r in RING)) < NSIG_RISE)
+                | self.disagree(images, t, *peaks.T, _ffts=ffts)
+            )
             for lab in np.array(found)[drop]:
                 labels[labels == lab] = -lab
                 del status[int(lab)]
