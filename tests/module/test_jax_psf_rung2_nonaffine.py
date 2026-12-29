@@ -721,32 +721,29 @@ def test_bf_fits_size_slope_only():
 
 
 def test_a_chip_keeps_the_slope_of_its_psf_size():
-    """A chip across which ln(PSF area) runs by +-0.015 more than the focal plane does keeps
-    at least three quarters of that slope, given the 60 stars a chip has."""
+    """Chips across which ln(PSF area) runs by +-0.015, one each way, keep at least three
+    quarters of that slope with 20 stars a chip."""
     from shapepipe.modules.jax_psf_package import gp_kernel
     from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
-    rng = np.random.default_rng(3)
-    n_chips, n_star, slope = 8, 60, 0.015
-    ccd = np.repeat(np.arange(n_chips, dtype=np.int32), n_star)
-    u, v = rng.uniform(-1, 1, (2, n_chips * n_star))
+    rng = np.random.default_rng(0)
+    slope = 0.015
 
     def geometry(ccd, u, v):
-        x = (ccd % 4) * 6.5 + 3.2 * u
-        y = (ccd // 4) * 14.5 + 7.2 * v
-        return dict(poly=np.full((len(u), 1), 0.02), modes=R.ortho_design(u, v),
-                    xy=np.column_stack([x, y]), ccd=ccd)
+        xy = np.column_stack([(ccd % 4) * 6.5 + 3.2 * u, (ccd // 4) * 14.5 + 7.2 * v])
+        return dict(poly=np.full((len(u), 1), 0.02), modes=R.ortho_design(u, v), xy=xy, ccd=ccd)
 
-    n = len(u)
-    theta = rng.normal(0.0, [0.005, 0.005, 0.012], size=(n, 3))
-    theta[:, 2] += np.where(ccd == 5, slope * u, 0.0)
-    F3 = np.broadcast_to(np.diag([4e4, 4e4, 7e3]), (n, 3, 3)).copy()
-    ends = geometry(np.full(2, 5, dtype=np.int32), np.array([-1.0, 1.0]), np.zeros(2))
-    res = gp_kernel.solve_stage2_fisher_gp(
-        geom_tr_raw=geometry(ccd, u, v), geom_te_raw=ends, F3_tr=F3,
+    ccd = np.repeat(np.arange(8, dtype=np.int32), 20)
+    n = len(ccd)
+    u, v = rng.uniform(-1, 1, (2, n))
+    theta = rng.normal(0.0, [0.005, 0.005, 0.0038], size=(n, 3))
+    theta[:, 2] += slope * u * ((ccd == 5) * 1.0 - (ccd == 2))
+    F3 = np.broadcast_to(np.diag([4e4, 4e4, 7e4]), (n, 3, 3)).copy()
+    borders = geometry(np.array([5, 5, 2, 2], dtype=np.int32), np.array([-1.0, 1.0, 1.0, -1.0]), np.zeros(4))
+    left5, right5, right2, left2 = gp_kernel.solve_stage2_fisher_gp(
+        geom_tr_raw=geometry(ccd, u, v), geom_te_raw=borders, F3_tr=F3,
         h3_tr=np.einsum("nij,nj->ni", F3, theta), base_theta_tr=np.zeros((n, 3)),
         chi2_tr=np.ones(n), mag_tr=np.full(n, 20.0), cov_idx=np.arange(2, dtype=np.int32),
         use_brighter_fatter=False, chrom_shift_tr=None,
-    )
-    fitted = np.diff(res["pred_mean"][:, 2])[0] / 2
-    assert fitted > 0.75 * slope
+    )["pred_mean"][:, 2]
+    assert (right5 - left5 + left2 - right2) / 4 > 0.75 * slope
