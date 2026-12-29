@@ -34,13 +34,15 @@ from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 jax.config.update("jax_enable_x64", True)
 
-# Starting log-hyperparameters, fitted by maximum likelihood to 246 exposures: [log_c, log_l, log_q, log_amp, log_theta, a1, a2]
+# Log-hyperparameters [log_c, log_l, log_q, log_amp, log_theta, a1, a2]. The rms over chips of a chip's own offset,
+# slopes and curvatures (the first three) stays as it is here; each exposure fits the other four from these values.
+# A chip's slope in ln(PSF area) is up to 0.03, much the same on every exposure.
 STAR_FIELD_SHAPE_PARAMS = np.array(
     [np.log(0.0023), np.log(0.00093), np.log(0.0002), np.log(0.0095), np.log(30.0), 0.0, 0.0],
     dtype=np.float64,
 )
 STAR_FIELD_SIZE_PARAMS = np.array(
-    [np.log(0.0215), np.log(0.0001), np.log(0.0028), np.log(0.0465), np.log(30.0), 0.0, 0.0],
+    [np.log(0.0215), np.log(0.0050), np.log(0.0028), np.log(0.0465), np.log(30.0), 0.0, 0.0],
     dtype=np.float64,
 )
 
