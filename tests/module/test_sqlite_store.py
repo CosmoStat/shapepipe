@@ -17,7 +17,7 @@ from sqlitedict import SqliteDict
 from shapepipe.modules.merge_headers_package.merge_headers import merge_headers
 from shapepipe.pipeline.sqlite_store import ImmutableSqliteDict, read_sqlitedict
 
-from .test_sextractor_post_process import _write_exposure_headers
+from ._cat_helpers import _write_exposure_headers
 
 
 def _sqlitedict_items(path):

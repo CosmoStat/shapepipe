@@ -505,7 +505,7 @@ class SaveCatalogue:
         Parameters
         ----------
         mode : str
-            Run mode, options are ``ngmix``, ``genshear`` or ``psf``
+            Run mode, options are ``ngmix`` or ``psf``
         cat : dict or str
             The shape catalogue (:func:`read_chunks`), or in ``psf`` mode the
             path of the PSF catalogue
@@ -530,15 +530,12 @@ class SaveCatalogue:
         err_msg = None
         if mode == "ngmix":
             err_msg = self._save_ngmix_data(cat, moments)
-        elif mode == "genshear":
-            err_msg = self._save_genshear_data(cat)
         elif mode == "psf":
             self._save_psf_data(cat, n_epoch_slots, epoch_slots)
         else:
             err_msg = (
                 f"Invalid process mode ({mode}) for "
-                + '``make_cat.Savecatalogue``. Options are "ngmix", "genshear" '
-                + 'or "psf".'
+                + '``make_cat.Savecatalogue``. Options are "ngmix" or "psf".'
             )
 
         if err_msg is None:
@@ -992,36 +989,3 @@ class SaveCatalogue:
             )
 
         self._output_dict = {"N_EPOCH": n_epoch, **self._output_dict}
-
-    def _save_genshear_data(self, tables):
-        """Save GENSHEAR Data into the final tile catalogue, matched by NUMBER."""
-        from shapepipe.modules.genshear_package.genshear_measure import (
-            DEFAULT_SIZE_CUTS,
-            genshear_column_defaults,
-        )
-
-        n_obj = len(self._obj_id)
-        self._w_log.info(f"writing genshear info for {n_obj} objects")
-        defaults = genshear_column_defaults(n_obj, size_cuts=DEFAULT_SIZE_CUTS)
-
-        data = tables["GENSHEAR"]
-        names = [col for col in data if col != "NUMBER"]
-        for col in names:
-            if col not in defaults:
-                integer = np.issubdtype(data[col].dtype, np.integer)
-                defaults[col] = np.full(
-                    n_obj, -1 if integer else 0.0, np.int32 if integer else np.float64
-                )
-        for col, arr in defaults.items():
-            self._add2dict(col, arr)
-
-        row = {num: k for k, num in enumerate(np.asarray(self._obj_id).tolist())}
-        pairs = [
-            (k, row[num]) for k, num in enumerate(data["NUMBER"].tolist())
-            if num in row
-        ]
-        if pairs:
-            src, dst = np.transpose(pairs)
-            for col in names:
-                self._output_dict[col][dst] = data[col][src]
-        return None

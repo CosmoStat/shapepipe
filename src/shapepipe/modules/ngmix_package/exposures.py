@@ -7,6 +7,8 @@ and the regular grid of sky patches that per-image detection searches.
 a tile's exposures for arbitrary sky positions. :class:`PatchGrid` divides a
 tile into square cells on its tangent plane; each patch of sky is searched
 beyond its cell, and a detection belongs to the patch whose cell holds it.
+
+@sc [decision:preparation.stamp_positioning_and_padding]
 """
 
 import functools

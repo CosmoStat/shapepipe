@@ -38,7 +38,7 @@ def _write_config(tmp_path, modules, sections):
             ["PYTHON_EXAMPLE_RUNNER_RUN_2", "SEXTRACTOR_RUNNER"],
         ),
         # Settings for a shipped runner the MODULE list switches out.
-        ("psfex_interp_runner", ["PSFEX_INTERP_RUNNER", "MCCD_INTERP_RUNNER"]),
+        ("psfex_interp_runner", ["PSFEX_INTERP_RUNNER", "FAKE_INTERP_RUNNER"]),
         ("sextractor_runner,", ["SEXTRACTOR_RUNNER"]),
     ],
 )

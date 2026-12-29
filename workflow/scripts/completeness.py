@@ -84,7 +84,7 @@ COMPLETENESS = {
             # file and has no model downstream; the exposure keeps its other CCDs.
             "setools_runner":      dict(expect=80, warn=True, subpath="rand_split"),
             # psfex_reg_runner writes one model per CCD where PSFEx would.
-            "psfex_runner":         dict(expect=40, warn=True),
+            "psfex_runner":           dict(expect=40, warn=True),
             "psfex_reg_runner":     dict(expect=1),
             "psfex_interp_runner":  dict(expect=40, warn=True),
         },

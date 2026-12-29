@@ -1,28 +1,38 @@
 """Static seam checks between HSM column producers and consumers.
 
 Contracts ``psfex-validation-hsm-columns`` / ``psfex-starcat-columns-strict``
-(psfex_interp ↔ merge_starcat) and ``psfex-me-shapes-columns`` /
-``psf-epoch-slot-columns`` (psfex_interp ↔ make_cat). The producer side is
-``_hsm_columns`` (``hsm-column-grammar``), which every psfex_interp writer
-goes through; make_cat reads column names as string literals with no fallback,
-collected from the function's AST, and merge_starcat reads its ``_COLUMNS`` and
-``_OPTIONAL`` tables.
+(psfex_interp ↔ workflow/scripts/merge_star_cat.py) and
+``psfex-me-shapes-columns`` / ``psf-epoch-slot-columns``
+(psfex_interp ↔ make_cat).
 """
 
 import ast
+import importlib.util
 import inspect
 import textwrap
+from pathlib import Path
 
 import numpy as np
 
 from shapepipe.modules.make_cat_package.make_cat import SaveCatalogue
-from shapepipe.modules.merge_starcat_package.merge_starcat import (
-    MergeStarCatPSFEX,
-)
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     _HSM_ROW,
     _hsm_columns,
 )
+
+_MERGE_SCRIPT = (
+    Path(__file__).resolve().parents[2]
+    / "workflow"
+    / "scripts"
+    / "merge_star_cat.py"
+)
+
+
+def _load_merge_star_cat():
+    spec = importlib.util.spec_from_file_location("_merge_star_cat", _MERGE_SCRIPT)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    return mod
 
 
 def _hsm_literals(func):
@@ -41,19 +51,13 @@ def _written(obj):
 
 
 def test_merge_starcat_reads_exactly_what_psfex_validation_writes():
-    """psfex-validation-hsm-columns == psfex-starcat-columns-strict.
-
-    ``process`` reads the sources of ``_COLUMNS`` and ``_OPTIONAL``. Only the
-    model galaxies receive is optional: a file without it still has a validated
-    model and its stars.
-    """
+    """psfex-validation-hsm-columns == workflow/scripts/merge_star_cat columns."""
+    merge = _load_merge_star_cat()
     written = set().union(
         *map(_written, ("PSF", "PSF_GAL", "PSF_GAL_ZEROFLUX", "STAR"))
     )
-    required, optional = (
-        {col for _, col in table if col.startswith("HSM_")}
-        for table in (MergeStarCatPSFEX._COLUMNS, MergeStarCatPSFEX._OPTIONAL)
-    )
+    required = {c for c in merge.COLUMNS if c.startswith("HSM_")}
+    optional = {c for c in merge.GALAXY_PSF_MISSING if c.startswith("HSM_")}
     assert optional == _written("PSF_GAL") | _written("PSF_GAL_ZEROFLUX")
     read = required | optional
     assert written == read, {

@@ -54,8 +54,8 @@ def make_cat_runner(
         "SHAPE_MEASUREMENT_TYPE",
     )
     for shape_type in shape_type_list:
-        if shape_type.lower() not in ("ngmix", "genshear"):
-            raise ValueError("SHAPE_MEASUREMENT_TYPE entries must be in [ngmix, genshear]")
+        if shape_type.lower() != "ngmix":
+            raise ValueError("SHAPE_MEASUREMENT_TYPE must be ngmix")
     if len(shape_cat_paths) < len(shape_type_list):
         raise ValueError(
             f"Expected {len(shape_type_list)} shape catalogue input(s) for "

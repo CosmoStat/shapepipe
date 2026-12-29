@@ -118,7 +118,7 @@ def ngmix_runner(
 ):
     """Run per-image metadetection and shape measurement on one tile chunk.
 
-    @sc [decision:detection.per_image_detection,decision:shape_measurement.metacal_engine,decision:shape_measurement.galaxy_pixel_weights]
+    @sc [decision:detection.per_image_detection,decision:shape_measurement.metacal_engine,decision:shape_measurement.galaxy_pixel_weights,decision:shape_measurement.blend_handling]
     @sc [label:operations] empty-tile-product
     A tile with no detections or no usable epochs still writes a five-HDU empty
     catalogue so campaign completeness checks see one catalogue per tile.

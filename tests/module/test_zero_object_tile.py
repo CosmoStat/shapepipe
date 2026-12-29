@@ -21,7 +21,7 @@ from shapepipe.modules.ngmix_runner import ngmix_runner
 from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.tile_photometry_runner import tile_photometry_runner
 from shapepipe.pipeline.config import CustomParser
-from tests.module.test_sextractor_post_process import (
+from tests.module._cat_helpers import (
     _make_ccd_wcs, _write_exposure_headers,
 )
 

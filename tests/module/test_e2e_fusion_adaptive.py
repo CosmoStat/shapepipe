@@ -15,11 +15,6 @@ from shapepipe.modules.tractor_package.tile import calibrate_band
 from shapepipe.modules.tractor_package.tractor import (
     _select_backend as resolve_tractor_backend,
 )
-from shapepipe.modules.vignetmaker_package.vignetmaker import (
-    get_stamps,
-    register_categories,
-    register_categories_batch,
-)
 
 
 def _synthetic_frostz_bundle(tmp_path: Path) -> Path:
@@ -101,36 +96,6 @@ def test_frostz_v2_numba_matches_numpy_exact_parity(tmp_path):
         assert np.max(np.abs(ref[col][m] - nb[col][m])) < tol
         assert np.median(np.abs(ref[col][m] - nb[col][m])) < 1e-6
         assert np.max(np.abs(nb1[col][m] - nb[col][m])) < 1e-7
-
-
-def test_vignetmaker_batch_register_and_get_stamps_exact_parity():
-    rng = np.random.default_rng(99)
-    img = rng.normal(0.0, 1.0, size=(120, 120)).astype(np.float32)
-    # Mix interior and boundary positions (rad=5 -> 11x11 stamps)
-    pos = np.array([[50.2, 60.7], [3.4, 10.1], [118.8, 117.3], [60.0, 60.0]])
-    stamps, int_pos, offsets = get_stamps(img, pos, 5)
-    assert stamps.shape == (4, 11, 11)
-    # Interior stamp must match direct slice
-    r0, c0 = int_pos[0]
-    assert np.array_equal(stamps[0], img[r0 - 5 : r0 + 6, c0 - 5 : c0 + 6])
-
-    # WCS identity test for register_categories_batch vs register_categories
-    w = WCS(naxis=2)
-    w.wcs.crpix = [60.0, 60.0]
-    w.wcs.crval = [180.0, 30.0]
-    w.wcs.cdelt = [-0.187 / 3600.0, 0.187 / 3600.0]
-    w.wcs.ctype = ["RA---TAN", "DEC--TAN"]
-    seg = np.zeros((120, 120), dtype=np.int32)
-    seg[45:56, 55:66] = 10
-    seg[56:64, 58:64] = 20
-    numbers = np.array([10, 20, 30, 10], dtype=np.int32)
-
-    batch = register_categories_batch(seg, w, w, int_pos, (11, 11), numbers)
-    for i, (num, cen) in enumerate(zip(numbers, int_pos)):
-        ref = register_categories(seg, w, w, cen, (11, 11), int(num))
-        assert set(batch[i].keys()) == set(ref.keys())
-        for k in ref:
-            assert np.array_equal(batch[i][k], ref[k])
 
 
 def test_tractor_calibrate_band_inplace_matches_copy():

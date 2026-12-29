@@ -173,7 +173,7 @@ decisions:
       SP_STAR_MASK to the manual map under inputs.masks, or to none for a simulation run
       without masks, whose sky has no such objects: MASK_EXT is then 0. Values: MASK:star_selection.IMAFLAGS_ISO
       = "== 0"; MASK:flag.IMAFLAGS_ISO = "== 0"; MASK:star_selection.MASK_EXT
-      = "== 0"; MASK:flag.MASK_EXT = "== 0"; config_exp_jax_psf.ini#MASK_QUERY_RUNNER.MASK_PATHS
+      = "== 0"; MASK:flag.MASK_EXT = "== 0"; config_exp_jax_psf.ini#DETECTION_RUNNER.MASK_PATHS
       = $SP_STAR_MASK.
     options:
       manual_mask_veto:

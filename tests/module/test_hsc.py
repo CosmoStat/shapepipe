@@ -943,16 +943,14 @@ def test_hsc_coadd_end_to_end_ngmix_sqlite_contract(tmp_path):
     coadd = hsc.HscCoadd(fits_path)
     assert coadd.band == "g"
 
-    # Verify slice_stamps matches vignetmaker.get_stamps bit-for-bit,
-    # including zero-padded edge positions.
-    from shapepipe.modules.vignetmaker_package.vignetmaker import get_stamps
-
+    # Verify slice_stamps extracts interior slices and zero-pads edges.
     edge_pos = np.array([[2.3, 4.7], [100.3, 110.7], [253.8, 251.2]])
     s1, ip1, off1 = hsc.slice_stamps(img, edge_pos, 16)
-    s2, ip2, off2 = get_stamps(img, edge_pos, 16)
-    np.testing.assert_array_equal(s1, s2)
-    np.testing.assert_array_equal(ip1, ip2)
-    np.testing.assert_allclose(off1, off2, atol=1e-15)
+    assert s1.shape == (3, 33, 33)
+    np.testing.assert_array_equal(s1[1], img[84:117, 95:128])
+    assert np.all(s1[0, :14, :] == 0.0)
+    assert np.all(s1[2, -14:, :] == 0.0)
+    np.testing.assert_allclose(ip1 + off1, edge_pos, atol=1e-15)
 
     # Convert planted centers to sky + add an out-of-bounds object
     xs = np.array([centers[0][0], centers[1][0], -50.0])

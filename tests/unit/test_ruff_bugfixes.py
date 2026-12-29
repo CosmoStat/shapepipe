@@ -5,45 +5,10 @@ import pytest
 from astropy.coordinates import Angle
 from astropy.io import fits
 
-from shapepipe.modules.pastecat_package.pastecat import PasteCat
-from shapepipe.modules.psfex_package.psfex_script import PSFExCaller
 from shapepipe.modules.setools_package.setools import SETools
-from shapepipe.modules.vignetmaker_package import vignetmaker
 from shapepipe.pipeline import file_io
 from shapepipe.pipeline.str_handler import StrInterpreter
 from shapepipe.utilities import cfis
-
-
-def test_psfex_caller_checkimage_command_with_file_number():
-    caller = PSFExCaller(
-        psfex_executable_path="psfex",
-        input_file_path="/data/star_selection-0000001-0.fits",
-        psfex_config_file="/cfg/default.psfex",
-        output_dir="/out",
-        outcatalog_name="/out/psfex_cat-0000001-0.cat",
-        check_image_list=["CHI2", "RESI"],
-        file_number_string="-0000001-0",
-    )
-    cmd = caller.generate_command()
-    assert "-CHECKIMAGE_TYPE CHI2,RESI" in cmd
-    assert (
-        "-CHECKIMAGE_NAME /out/star_selectionchi2-0000001-0.fits,"
-        "/out/star_selectionresi-0000001-0.fits"
-    ) in cmd
-
-
-def test_psfex_caller_checkimage_command_without_file_number():
-    caller = PSFExCaller(
-        psfex_executable_path="psfex",
-        input_file_path="/data/stars.fits",
-        psfex_config_file="/cfg/default.psfex",
-        output_dir="/out",
-        outcatalog_name="/out/psfex_cat.cat",
-        check_image_list=["CHI2"],
-    )
-    cmd = caller.generate_command()
-    assert "-CHECKIMAGE_TYPE CHI2" in cmd
-    assert "-CHECKIMAGE_NAME /out/stars_chi2.fits" in cmd
 
 
 def test_cfis_image_get_id_raises_value_error():
@@ -136,62 +101,3 @@ def test_setools_make_new_cat_uses_loop_item():
     inst._make_new_cat()
     assert inst.new_cat["out"]["OUTPUT_FORMAT"] == "FITS"
     np.testing.assert_allclose(inst.new_cat["out"]["DOUBLE"], [2.0, 4.0])
-
-
-def test_vignetmaker_process_sphe_calls_self_convert_pos(monkeypatch):
-    maker = object.__new__(vignetmaker.VignetMaker)
-    maker._pos_type = "SPHE"
-    maker._galcat_path = "gal.fits"
-    maker._output_dir = "/tmp"
-    maker._image_num = "-001"
-
-    called = {}
-
-    def fake_convert_pos(image_path):
-        called["convert_pos"] = image_path
-        return np.array([[10.0, 12.0]])
-
-    def fake_get_stamp(image_path, pos, rad):
-        called["get_stamp"] = (image_path, pos.copy(), rad)
-        return np.zeros((1, 5, 5)), None, None
-
-    def fake_save_vignet(vign, galcat_path, output_dir, prefix, image_num):
-        called["save_vignet"] = prefix
-
-    maker.convert_pos = fake_convert_pos
-    maker._get_stamp = fake_get_stamp
-    monkeypatch.setattr(vignetmaker, "save_vignet", fake_save_vignet)
-
-    maker.process(["/img/tile.fits"], rad=5, prefix=["gal"])
-    assert called["convert_pos"] == "/img/tile.fits"
-    np.testing.assert_allclose(called["get_stamp"][1], [[9.0, 11.0]])
-    assert called["save_vignet"] == "gal"
-
-
-def test_pastecat_check_col_name_mismatch_includes_column_name(tmp_path):
-    class _Log:
-        def info(self, _msg):
-            pass
-
-    def _write_cat(path, ids):
-        col = fits.Column(name="NUMBER", format="J", array=np.array(ids, dtype="i4"))
-        hdul = fits.HDUList(
-            [fits.PrimaryHDU(), fits.BinTableHDU.from_columns([col], name="CAT")]
-        )
-        hdul.writeto(path)
-
-    cat1 = tmp_path / "cat1.fits"
-    cat2 = tmp_path / "cat2.fits"
-    out = tmp_path / "pasted.fits"
-    _write_cat(cat1, [1, 2])
-    _write_cat(cat2, [1, 3])
-
-    paster = PasteCat(
-        [str(cat1), str(cat2)],
-        str(out),
-        _Log(),
-        check_col_name="NUMBER",
-        hdu_no=[1, 1],
-    )
-    with pytest.raises(Exception, match="key 'NUMBER' failed"):
-        paster.process()

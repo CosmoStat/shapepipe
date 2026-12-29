@@ -5,10 +5,8 @@ from __future__ import annotations
 import numpy as np
 import pytest
 from astropy.wcs import WCS
-from scipy.spatial import cKDTree
 from sqlitedict import SqliteDict
 
-from shapepipe.modules.genshear_package.genshear_measure import uberseg_mask
 from shapepipe.modules.ngmix_package.ngmix import get_galsim_jacobian
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
     _compute_psf_shapes_batch,
@@ -18,11 +16,6 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     native_psf_stamps,
 )
 from shapepipe.modules.tractor_package import tile as tractor_tile
-from shapepipe.modules.vignetmaker_package.vignetmaker import (
-    get_stamps,
-    register_categories,
-    register_categories_batch,
-)
 from shapepipe.pipeline.sqlite_store import (
     ImmutableSqliteDict,
     write_sqlitedict,
@@ -259,41 +252,7 @@ def test_local_wcs_list_and_fourth_moments_parity():
     np.testing.assert_allclose(batch_rows, ref_rows, rtol=1e-12, atol=1e-12)
 
 
-def test_vignetmaker_stamps_and_register_categories_bit_identical():
-    rng = np.random.default_rng(123)
-    img = rng.normal(0, 1, size=(120, 140)).astype(np.float32)
-    pos = np.array([[5.2, 6.8], [60.4, 70.1], [118.6, 138.2], [20.0, 20.0]])
-    stamps, int_pos, offsets = get_stamps(img, pos, rad=10)
-    assert stamps.shape == (4, 21, 21)
-    # Interior check
-    np.testing.assert_array_equal(stamps[1], img[50:71, 60:81])
-    # Edge zero-padding check
-    assert np.all(stamps[0, :5, :] == 0.0)
-    assert np.all(stamps[2, -9:, :] == 0.0)
-
-    # Bit-identical categorical registration
-    tile_wcs = _tan_wcs(crval=(180.0, 30.0), crpix=(500.0, 500.0), rot_deg=0.0)
-    epoch_wcs = _tan_wcs(crval=(180.02, 29.99), crpix=(400.0, 450.0), rot_deg=1.2)
-    seg = np.zeros((1000, 1000), dtype=np.int32)
-    for oid in range(1, 30):
-        ry = rng.integers(50, 950)
-        rx = rng.integers(50, 950)
-        seg[ry - 5 : ry + 6, rx - 5 : rx + 6] = oid
-    centres = rng.integers(100, 800, size=(24, 2))
-    obj_nums = np.arange(1, 25, dtype=np.int64)
-    got = register_categories_batch(
-        seg, tile_wcs, epoch_wcs, centres, (51, 51), obj_nums
-    )
-    for k in range(len(obj_nums)):
-        ref = register_categories(
-            seg, tile_wcs, epoch_wcs, centres[k], (51, 51), int(obj_nums[k])
-        )
-        np.testing.assert_array_equal(got[k]["SEG_VIGNET"], ref["SEG_VIGNET"])
-        np.testing.assert_array_equal(got[k]["NEIGHBOUR"], ref["NEIGHBOUR"])
-        np.testing.assert_array_equal(got[k]["OFF_TILE"], ref["OFF_TILE"])
-
-
-def test_ngmix_jacobian_and_uberseg_parity():
+def test_ngmix_jacobian_parity():
     w = _tan_wcs()
     ra, dec = 180.01, 30.02
     xy = np.ravel(w.all_world2pix(ra, dec, 1))
@@ -302,22 +261,6 @@ def test_ngmix_jacobian_and_uberseg_parity():
     np.testing.assert_allclose(
         j_img.getMatrix(), j_world.getMatrix(), rtol=1e-13, atol=1e-13
     )
-
-    # UberSeg EDT + tie-guard must be bit-for-bit identical to full cKDTree,
-    # including exact equidistant Voronoi-boundary ties.
-    seg = np.zeros((51, 51), dtype=np.int32)
-    seg[23:28, 23:28] = 10
-    seg[23:28, 33:38] = 20  # equidistant tie along column 30
-    seg[10:15, 34:39] = 25
-    seg[38:42, 11:15] = 30
-    got = uberseg_mask(seg, 10, dilate_neighbour=0)
-
-    obj_pix = np.argwhere(seg != 0)
-    labels = seg[seg != 0]
-    grid = np.indices(seg.shape).reshape(2, -1).T
-    _, nearest = cKDTree(obj_pix).query(grid)
-    ref = labels[nearest].reshape(seg.shape) != 10
-    np.testing.assert_array_equal(got, ref)
 
 
 def test_tractor_jax_unified_sky_cache():
