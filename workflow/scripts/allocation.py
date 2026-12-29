@@ -158,7 +158,7 @@ def choose_bands(cfg, tiles):
 MEM_FRACTION = 0.88
 PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "PSFREG_P",
                    "JPSF_CNG", "JPSF_FLG", "JPSF_BFT", "JPSF_SG1", "JPSF_ST",
-                   "JPSF_LA", "JPSF_CM", "JPSF_NCV", "JPSF_SCT", "JPSF_PSE",
+                   "JPSF_LA", "JPSF_CM", "JPSF_NCV", "JPSF_SCT",
                    "JPSF_TZ2", "JPSF_DU1", "JPSF_DU2",
                    "JPSF_TPS", "JPSF_RBL", "JPSF_RVD",
                    "JPSF_G1", "JPSF_G2",

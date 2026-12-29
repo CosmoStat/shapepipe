@@ -153,7 +153,6 @@ def _build_ccd_meta(
             chrom_mode=str(chrom_cfg.mode),
             n_chrom_valid=n_chrom_valid,
             star_colour_table="none" if n_chrom_valid < 20 else str(star_colour_table or "attached"),
-            p_see=float(chrom_cfg.phys.p_see),
             tan2_z=float(chrom_ctx["tan2_z"]),
             dcr_u1=float(chrom_ctx["dcr_u1"]),
             dcr_u2=float(chrom_ctx["dcr_u2"]),
@@ -454,8 +453,6 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
             hdr["JPSF_NCV"] = (int(m["n_chrom_valid"]), "Training stars with valid colour")
         if "star_colour_table" in m:
             hdr["JPSF_SCT"] = (str(m["star_colour_table"]), "Star colour table used for chromatic PSF")
-        if "p_see" in m:
-            hdr["JPSF_PSE"] = (round(float(m["p_see"]), 4), "Chromatic seeing exponent p_see")
         hdr["JPSF_TZ2"] = (round(m["tan2_z"], 6), "Exposure tan^2(zenith) for DCR")
         hdr["JPSF_DU1"] = (round(m["dcr_u1"], 6), "Exposure DCR unit vector u1 = -cos(2q)")
         hdr["JPSF_DU2"] = (round(m["dcr_u2"], 6), "Exposure DCR unit vector u2 = -sin(2q)")
@@ -652,7 +649,6 @@ def run_standalone_rung2_exposure(
         "chromatic_mode": chromatic_mode,
         "n_chrom_valid": n_chrom_valid,
         "star_colour_table": first_meta.get("star_colour_table", "none"),
-        "p_see": first_meta.get("p_see"),
         "star_colour_source": (
             "none: the model has no colour term"
             if chromatic_mode == "none"

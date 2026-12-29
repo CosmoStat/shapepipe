@@ -84,7 +84,6 @@ def test_the_reference_colour_leaves_the_psf_as_it_is():
             "JPSF_DU1": geometry["dcr_u1"],
             "JPSF_DU2": geometry["dcr_u2"],
             "JPSF_TPS": geometry["T_psf_arcsec2"],
-            "JPSF_PSE": MEGACAM_CALIBRATED.p_see,
             "JPSF_RBL": rbl,
             "JPSF_RVD": rvd,
             "JPSF_G1": 0.025,
@@ -179,7 +178,6 @@ def test_refraction_sign_magnitude_and_seeing_dilution():
     # Calibrated refraction ellipticity amplitude
     assert MEGACAM_CALIBRATED.c_dcr_ellip == pytest.approx(1.906, rel=1e-3)
     # Atmospheric and optical size constants
-    assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
     assert MEGACAM_CALIBRATED.c_dcr_size == pytest.approx(1.13)
 
     # DESI stellar V_DCR(b_ln) locus: strictly monotonic, consistent with MEAN_STAR_VDCR,
@@ -240,7 +238,7 @@ def test_refraction_sign_magnitude_and_seeing_dilution():
     assert cross == pytest.approx(0.0, abs=1e-14)
 
     # Chromatic seeing dilution: a bluer star (db > 0) has a larger seeing disc, diluting
-    # achromatic PSF ellipticity by -p_see * g_psf * db; redder galaxies (db < 0) get more elliptical.
+    # achromatic PSF ellipticity by its broadening times g_psf; redder galaxies (db < 0) get more elliptical.
     g_psf = np.array([0.04, -0.03])
     db = 0.01
     d_round = predict_physical_chromatic_moments(
@@ -250,13 +248,13 @@ def test_refraction_sign_magnitude_and_seeing_dilution():
         np.array([db]), np.array([V_DCR_REF_ARCSEC2]), 0.0, 0.0, 0.0, T, g_psf=g_psf,
     )[0]
     np.testing.assert_allclose(
-        d_ellip[:2] - d_round[:2], -MEGACAM_CALIBRATED.p_see * g_psf * db, atol=1e-15
+        d_ellip[:2] - d_round[:2], -d_round[2] * g_psf, atol=1e-15
     )
 
     # Header without JPSF_G1/JPSF_G2 applies zero dilution
     hdr_old = {
         "JPSF_CM": "phys_prior", "JPSF_TZ2": 0.0, "JPSF_DU1": 0.0, "JPSF_DU2": 0.0,
-        "JPSF_TPS": T, "JPSF_PSE": MEGACAM_CALIBRATED.p_see,
+        "JPSF_TPS": T,
         "JPSF_RBL": 0.0, "JPSF_RVD": V_DCR_REF_ARCSEC2,
     }
     hdr_new = {**hdr_old, "JPSF_G1": g_psf[0], "JPSF_G2": g_psf[1]}

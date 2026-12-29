@@ -24,10 +24,11 @@ from shapepipe.modules.jax_psf_package.colour_term import (
     MW_DUST_DBLN_HSC_G_PER_EBV,
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
-    MEGACAM_CALIBRATED,
+    V_DCR_REF_ARCSEC2,
     evaluate_chromatic_3_from_header,
     focal_plane_arcmin,
     galaxy_fallback_spectral_moments,
+    predict_physical_chromatic_moments,
 )
 from shapepipe.modules.make_cat_runner import make_cat_runner
 from shapepipe.modules.psfex_interp_package.psfex_interp import (
@@ -371,53 +372,13 @@ def test_chromatic_guardrails_reject_silent_noop(tmp_path):
         )
 
 
-def test_header_p_see_and_star_colour_table_provenance():
-    """Header JPSF_PSE controls size scaling, and
-    JPSF_SCT / JPSF_PSE are written and harvested by the pipeline."""
-    from shapepipe.modules.jax_psf_package import chromatic
-    from shapepipe.modules.jax_psf_package.pipeline import _write_jpsf_headers
-
-    assert chromatic.MEGACAM_CALIBRATED is MEGACAM_CALIBRATED
-    assert MEGACAM_CALIBRATED.p_see == pytest.approx(0.84)
-
-    hdr = fits.Header()
-    _write_jpsf_headers(
-        hdr,
-        dict(
-            c_noise_g=1.0,
-            floor_g=0.002,
-            bf_g1=0.0,
-            bf_t=-0.001,
-            sig_g1=0.003,
-            sig_t=0.01,
-            chrom_mode="phys_prior",
-            n_chrom_valid=1200,
-            star_colour_table="gaia2d_desi",
-            p_see=0.84,
-            tan2_z=0.3,
-            dcr_u1=-0.5,
-            dcr_u2=0.866,
-            T_psf=0.18,
-            ref_b_ln=0.0,
-            ref_v_dcr=MEAN_STAR_VDCR,
-        ),
-    )
-    assert hdr["JPSF_SCT"] == "gaia2d_desi"
-    assert hdr["JPSF_PSE"] == pytest.approx(0.84)
-
-    # Difference between JPSF_PSE=0.9504 and JPSF_PSE=0.84 must equal (0.9504-0.84)*db
-    rng = np.random.default_rng(77)
-    b_ln = rng.uniform(-0.02, 0.02, size=32)
-    v_dcr = np.full(32, MEAN_STAR_VDCR)
-    valid = np.ones(32, dtype=bool)
-    pos = np.column_stack([rng.uniform(200, 1800, 32), rng.uniform(200, 4400, 32)])
-    xa, ya = focal_plane_arcmin(10, pos)
-
-    hdr_old = hdr.copy()
-    hdr_old["JPSF_PSE"] = 0.9504
-    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
-    d_old = evaluate_chromatic_3_from_header(hdr_old, b_ln, v_dcr, valid, xa, ya)
-    np.testing.assert_allclose(d_old[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+def test_psf_size_follows_colour_as_held_out_stars_do():
+    """The slope of ln(PSF area) with b_ln is what held-out single stars of 1,766 exposures
+    show: steeper in sharp seeing, where the optics' part counts more."""
+    for T, slope in ((0.13, 0.82), (0.18, 0.76), (0.28, 0.71)):
+        blue = predict_physical_chromatic_moments(
+            np.array([0.01]), np.array([V_DCR_REF_ARCSEC2]), 0.0, 0.0, 0.0, T)
+        assert blue[0, 2] / 0.01 == pytest.approx(slope, abs=0.02)
 
 
 def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
@@ -451,51 +412,11 @@ def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
     assert b_unm[0] > b_unm[3] > b_unm[-1]
 
 
-def test_absent_jpsf_pse_falls_back_to_0_9504_and_sct_guards_low_count():
-    """Headers lacking JPSF_PSE evaluate with 0.9504, and
-    _build_ccd_meta reports JPSF_SCT='none' when fewer than 20 stars have
+def test_star_colour_table_card_guards_low_count():
+    """_build_ccd_meta reports JPSF_SCT='none' when fewer than 20 stars have
     valid colour and 'attached' when catalogue-attached colours are used."""
     from shapepipe.modules.jax_psf_package.chromatic import ChromaticConfig
-    from shapepipe.modules.jax_psf_package.pipeline import (
-        _build_ccd_meta,
-        _write_jpsf_headers,
-    )
-
-    hdr = fits.Header()
-    _write_jpsf_headers(
-        hdr,
-        dict(
-            c_noise_g=1.0,
-            floor_g=0.002,
-            bf_g1=0.0,
-            bf_t=-0.001,
-            sig_g1=0.003,
-            sig_t=0.01,
-            chrom_mode="phys_prior",
-            n_chrom_valid=500,
-            star_colour_table="gaia2d_desi",
-            p_see=0.84,
-            tan2_z=0.3,
-            dcr_u1=-0.5,
-            dcr_u2=0.866,
-            T_psf=0.18,
-            ref_b_ln=0.0,
-            ref_v_dcr=MEAN_STAR_VDCR,
-        ),
-    )
-    hdr_no_pse = hdr.copy()
-    del hdr_no_pse["JPSF_PSE"]
-
-    rng = np.random.default_rng(19)
-    b_ln = rng.uniform(-0.02, 0.02, size=16)
-    v_dcr = np.full(16, MEAN_STAR_VDCR)
-    valid = np.ones(16, dtype=bool)
-    pos = np.column_stack([rng.uniform(200, 1800, 16), rng.uniform(200, 4400, 16)])
-    xa, ya = focal_plane_arcmin(10, pos)
-
-    d_new = evaluate_chromatic_3_from_header(hdr, b_ln, v_dcr, valid, xa, ya)
-    d_abs = evaluate_chromatic_3_from_header(hdr_no_pse, b_ln, v_dcr, valid, xa, ya)
-    np.testing.assert_allclose(d_abs[:, 2] - d_new[:, 2], (0.9504 - 0.84) * b_ln, atol=1e-12)
+    from shapepipe.modules.jax_psf_package.pipeline import _build_ccd_meta
 
     s2 = dict(
         bf_slopes_3=np.zeros(3),

@@ -257,7 +257,8 @@ decisions:
       colour that is not theirs: 0.41% too small in size on exposure 2086769. A star's
       colour comes from Gaia's BP - RP and its r magnitude together, through a table calibrated on
       DESI spectra: BP - RP alone makes faint red stars too blue, and the galaxies' PSF 0.34% too
-      small in area. The PSF's size goes as wavelength to the power 0.84 of the seeing part. Where
+      small in area. ln(PSF area) falls by 0.61 + 0.027 arcsec2/T per unit of ln wavelength, T being
+      the PSF's area, on held-out stars of 1,766 exposures. Where
       stars are richest, colours from PhotoPipe's g-r and r-i differ from the table's by 0.5e-3 in
       mean ln wavelength, 0.05% in the PSF's area, and by 0.1e-3 elsewhere. The PSFEx models
       are achromatic. The PSFEx model varies only with position on the CCD (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE):

@@ -36,8 +36,6 @@ MEAN_STAR_VDCR: float = 47.33e-4
 
 # The star colour table recorded in .psf headers (JPSF_SCT).
 GAIA_STAR_COLOUR_TABLE: str = "gaia2d_desi"
-# Seeing exponent used when a .psf header lacks JPSF_PSE.
-ABSENT_HEADER_P_SEE: float = 0.9504
 
 # DESI-spectra-calibrated 2D Gaia DR3 (BP-RP, r) -> b_ln lookup table on
 # LAM_REF_NM=644.20 nm (82 real MegaCam exposures, smooth across magnitudes
@@ -150,15 +148,16 @@ MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
 class MegacamChromaticTensor:
     """12-parameter MegaCam WFC optical chromaticity and Maunakea DCR parameters.
 
-    Size constants follow the DESI-calibrated stellar colour scale; the seven
-    ellipticity constants (``c_dcr_ellip`` and ``M{1,2}_opt*``) are calibrated
-    jointly with chromatic seeing dilution (``-p_see * g_psf * d(b_ln)``) and
-    magnitude-corrected ``V_DCR(b_ln)`` on 488,316 held-out single stars across
-    2,049 UNIONS exposures.
+    ``p_see`` and ``dT_opt_arcsec2`` are fitted to the size of 241,652 held-out single
+    stars of r = 18 to 20.25 on 1,766 UNIONS exposures (errors 0.025 and 0.004 arcsec2),
+    on the DESI-calibrated stellar colour scale. The seven ellipticity constants
+    (``c_dcr_ellip`` and ``M{1,2}_opt*``) are calibrated jointly with chromatic seeing
+    dilution and magnitude-corrected ``V_DCR(b_ln)`` on 488,316 held-out single stars
+    across 2,049 exposures.
     """
 
-    p_see: float = 0.84
-    dT_opt_arcsec2: float = -0.00125
+    p_see: float = 0.61
+    dT_opt_arcsec2: float = +0.027
     dT_opt_x_arcsec2: float = +0.04149
     dT_opt_y_arcsec2: float = +0.03618
     c_dcr_size: float = 1.13
@@ -562,15 +561,14 @@ def predict_physical_chromatic_moments(
     params: MegacamChromaticTensor = MEGACAM_CALIBRATED,
     b_ln_ref: float = 0.0,
     v_dcr_ref: float = V_DCR_REF_ARCSEC2,
-    p_see: Optional[float] = None,
     g_psf: Optional[np.ndarray] = None,
 ) -> np.ndarray:
     """Predict physical chromatic PSF moment shifts ``(N, 3) = (dg1, dg2, dlnT)``.
 
     Combines seeing and optical chromatic size scaling, parallactic differential
     chromatic refraction (DCR), the MegaCam WFC chromatic ellipticity tensor, and
-    chromatic seeing dilution ``-p_see * g_psf * d(b_ln)`` when the achromatic
-    PSF ellipticity ``g_psf`` (shape ``(2,)`` or ``(N, 2)``) is supplied.
+    dilution of the achromatic PSF ellipticity ``g_psf`` (shape ``(2,)`` or ``(N, 2)``),
+    when it is supplied, by the round broadening: ``-(p_see + dT_opt / T) * g_psf * d(b_ln)``.
     """
     db = np.asarray(b_ln, dtype=np.float64) - float(b_ln_ref)
     dv = np.asarray(v_dcr_45, dtype=np.float64) - float(v_dcr_ref)
@@ -578,9 +576,9 @@ def predict_physical_chromatic_moments(
     x_deg = np.zeros_like(db) if xa_arcmin is None else np.asarray(xa_arcmin, dtype=np.float64) / 60.0
     y_deg = np.zeros_like(db) if ya_arcmin is None else np.asarray(ya_arcmin, dtype=np.float64) / 60.0
 
-    p_see_val = float(params.p_see if p_see is None else p_see)
     dT_opt_fp = params.dT_opt_arcsec2 + params.dT_opt_x_arcsec2 * x_deg + params.dT_opt_y_arcsec2 * y_deg
-    dlnT = (p_see_val + dT_opt_fp / T_safe) * db + params.c_dcr_size * (dv * float(tan2_z) / T_safe)
+    broadening = (params.p_see + dT_opt_fp / T_safe) * db
+    dlnT = broadening + params.c_dcr_size * (dv * float(tan2_z) / T_safe)
 
     dcr_e_amp = params.c_dcr_ellip * (dv * float(tan2_z) / (2.0 * T_safe))
     M1_opt_fp = params.M1_opt_arcsec2 + params.M1_opt_x_arcsec2 * x_deg + params.M1_opt_y_arcsec2 * y_deg
@@ -589,8 +587,8 @@ def predict_physical_chromatic_moments(
     dg2 = dcr_e_amp * float(dcr_u2) + (M2_opt_fp / T_safe) * db
     if g_psf is not None:
         g_arr = np.asarray(g_psf, dtype=np.float64)
-        dg1 = dg1 - p_see_val * g_arr[..., 0] * db
-        dg2 = dg2 - p_see_val * g_arr[..., 1] * db
+        dg1 = dg1 - broadening * g_arr[..., 0]
+        dg2 = dg2 - broadening * g_arr[..., 1]
     return np.column_stack([dg1, dg2, dlnT])
 
 
@@ -631,7 +629,6 @@ def evaluate_chromatic_3_from_header(
     dcr_u1 = float(hdr.get("JPSF_DU1", 0.0))
     dcr_u2 = float(hdr.get("JPSF_DU2", 0.0))
     T_safe = max(float(hdr.get("JPSF_TPS", 0.20)), 0.03)
-    p_see = float(hdr["JPSF_PSE"]) if "JPSF_PSE" in hdr else ABSENT_HEADER_P_SEE
     g_psf = (
         np.array([float(hdr["JPSF_G1"]), float(hdr["JPSF_G2"])], dtype=np.float64)
         if ("JPSF_G1" in hdr and "JPSF_G2" in hdr)
@@ -650,7 +647,6 @@ def evaluate_chromatic_3_from_header(
         params=params,
         b_ln_ref=ref_b,
         v_dcr_ref=ref_v,
-        p_see=p_see,
         g_psf=g_psf,
     )
     return np.where(valid[:, None], out, 0.0)
