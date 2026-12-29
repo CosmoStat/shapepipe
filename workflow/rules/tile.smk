@@ -119,9 +119,11 @@ def photometry_env(tile):
     return env
 
 
-# Processes fitting the tile, photo-z's threads included. On a GPU the JAX server
+# Processes fitting the tile, photo-z's threads included: 8, or 7 or 6 where tiles side by
+# side then leave fewer of the job's cores idle, as three do on 21. On a GPU the JAX server
 # fits it, and two threads load its bands; without Tractor, four threads detect.
-PHOTOMETRY_THREADS = (2 if JAX_SERVER else 8) if TRACTOR_PHOTOMETRY else 4
+PHOTOMETRY_THREADS = ((2 if JAX_SERVER else min(8, 7, 6, key=lambda n: workflow.cores % n))
+                      if TRACTOR_PHOTOMETRY else 4)
 
 
 # The r search, Subaru z and g for the shapes, and with photometry.bands Tractor and frostz.

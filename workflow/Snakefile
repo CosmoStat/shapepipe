@@ -370,7 +370,7 @@ _THREAD_CAPS = " ".join(
     f"{k}={v}" for k, v in (
         ("OMP_NUM_THREADS", 1), ("OPENBLAS_NUM_THREADS", 1),
         ("MKL_NUM_THREADS", 1), ("NUMEXPR_NUM_THREADS", 1),
-        ("MALLOC_ARENA_MAX", 2), ("MALLOC_TRIM_THRESHOLD_", 0)))
+        ("MALLOC_ARENA_MAX", 2)))
 
 THREADS_ENV = (
     "export SP_THREADS={threads} NUMBA_NUM_THREADS={threads}"
