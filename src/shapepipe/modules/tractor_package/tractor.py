@@ -1054,6 +1054,7 @@ class TractorPhotometry:
             if bn in coadds:
                 # The shape fit cuts its stamps from the same clean image.
                 coadds[bn].write_prepared_image(ic, good_b)
+            ic[~good_b] = 0.0
             del good_b
             img_stack[slot] = ic
             ivar_stack[slot] = ivc

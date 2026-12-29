@@ -918,7 +918,8 @@ def subtract_star_radial_sky(
     stride: int = 3,
     inplace: bool = False,
 ) -> np.ndarray:
-    """Subtract azimuthal-median radial halos and sky moats around bright Gaia stars."""
+    """Subtract azimuthal-median radial halos and sky moats around bright Gaia stars,
+    measured on the pixels ``good``, from every pixel."""
     sg_arr = np.asarray(sg, dtype=np.float64)
     if not np.any(np.isfinite(sg_arr) & (sg_arr <= STAR_SKY_GMAX)):
         return img if inplace else img.copy()
@@ -927,9 +928,8 @@ def subtract_star_radial_sky(
     )
     if inplace and img.dtype == np.float32:
         img -= model_full
-        img[~good] = 0.0
         return img
-    return np.where(good, img - model_full, 0.0).astype(np.float32)
+    return (img - model_full).astype(np.float32)
 
 
 def calibrate_band(
@@ -940,7 +940,7 @@ def calibrate_band(
     inplace: bool = False,
     clear: np.ndarray | None = None,
 ) -> tuple[np.ndarray, np.ndarray, dict[str, float | str]]:
-    """Subtract smooth mesh background and rescale inverse variance.
+    """Subtract smooth mesh background from every pixel and rescale inverse variance.
 
     Rescales the inverse variance to the measured sky noise including the
     5x5-block pixel correlation left by coadd resampling, so PSF-scale flux
@@ -953,7 +953,8 @@ def calibrate_band(
     ivar : numpy.ndarray or None
         2D float32 relative/raw weight map, or ``None`` if unavailable.
     good : numpy.ndarray
-        2D boolean mask of usable pixels.
+        2D boolean mask of the pixels that the background and the noise are
+        measured on.
     cell : int, optional
         Mesh cell size in pixels, default is ``200``.
     inplace : bool, optional
@@ -976,10 +977,9 @@ def calibrate_band(
     bkg_full = _upsample_bilinear(bkg, img.shape)
     if inplace and img.dtype == np.float32:
         img -= bkg_full
-        img[~good] = 0.0
         img_sub = img
     else:
-        img_sub = np.where(good, img - bkg_full, 0.0).astype(np.float32)
+        img_sub = (img - bkg_full).astype(np.float32)
     del bkg_full
     info: dict[str, float | str] = {
         "bkg_med": float(np.nanmedian(med)),

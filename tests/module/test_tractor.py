@@ -563,7 +563,8 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
 ):
     """TractorPhotometry.process() stamps LONE_LIGHT into prepared/hsc_z.pkl
     and prepared/hsc_g.pkl and masks prepared/{z,g}_ivar.npy for band-only
-    ghost strips, leaves both coadds without their sky, and warns if an aligned prepared hsc_*.pkl is present when
+    ghost strips, leaves both coadds without their sky, also in the cosmic rays that
+    only Tractor masks, and warns if an aligned prepared hsc_*.pkl is present when
     its band is omitted from photometry.bands."""
     pytest.importorskip("pyarrow")
     from shapepipe.utilities.hsc import AstrometricOffset, HscCoadd
@@ -597,12 +598,16 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
     z_path = tile_dir / "WISHES.123.456.z.fits"
     mhdr = hdr.copy()
     mhdr["MP_BAD"] = 0
+    mhdr["MP_CR"] = 3
     mhdr["MP_NO_DATA"] = 8
+    cosmic_ray = np.zeros((size, size), dtype=bool)
+    cosmic_ray[430:434, 200:210] = True
+    mask = np.where(cosmic_ray, 1 << 3, 0).astype(np.int32)
     fits.HDUList(
         [
             fits.PrimaryHDU(),
             fits.ImageHDU(data=z_img, header=hdr),
-            fits.ImageHDU(data=np.zeros((size, size), dtype=np.int32), header=mhdr),
+            fits.ImageHDU(data=mask, header=mhdr),
             fits.ImageHDU(data=np.ones((size, size), dtype=np.float32), header=hdr),
         ]
     ).writeto(z_path)
@@ -618,7 +623,7 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
         [
             fits.PrimaryHDU(),
             fits.ImageHDU(data=g_img, header=hdr),
-            fits.ImageHDU(data=np.zeros((size, size), dtype=np.int32), header=mhdr),
+            fits.ImageHDU(data=mask, header=mhdr),
             fits.ImageHDU(data=np.ones((size, size), dtype=np.float32), header=hdr),
         ]
     ).writeto(g_path)
@@ -653,13 +658,18 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
 
         band_ivar = np.load(prep_dir / f"{band}_ivar.npy")
         assert (band_ivar[row_slice, 130:470] == 0.0).mean() > 0.95
-        assert (band_ivar[400:500, 100:500] > 0.0).all()
+        np.testing.assert_array_equal(
+            band_ivar[400:500, 100:500] == 0.0, cosmic_ray[400:500, 100:500]
+        )
 
         # The shape fit's stamps and the photometry share one image.
         seen = band_ivar > 0.0
         photometry = np.load(prep_dir / f"{band}_image.npy")
         np.testing.assert_array_equal(reloaded.image[seen], photometry[seen])
         assert abs(np.median(reloaded.image[seen])) < 0.05
+        sky = {"z": z_img, "g": g_img}[band] - reloaded.image
+        np.testing.assert_allclose(sky[cosmic_ray], sky[429, 205], atol=0.01)
+        assert np.all(photometry[cosmic_ray] == 0.0)
 
     caplog.clear()
     with caplog.at_level(logging.WARNING):

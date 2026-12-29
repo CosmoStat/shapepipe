@@ -1400,10 +1400,15 @@ class HscCoadd:
         return obj
 
     def write_prepared_image(self, image, good):
-        """Write the pixels ``good`` of ``image`` into this prepared coadd's
-        ``<stem>_image.npy``, from which :meth:`extract_stamps` cuts."""
+        """Write ``image``, Tractor's without its sky, into this prepared coadd's
+        ``<stem>_image.npy``, from which :meth:`extract_stamps` cuts.
+
+        Outside ``good`` it holds minus the sky, which is added to the coadd's own
+        counts there: the shape fit reads pixels that Tractor masks (``CR``).
+        """
         plane = np.load(f"{self._plane_stem}_image.npy", mmap_mode="r+")
         plane[good] = image[good]
+        plane[~good] += image[~good]
         plane.flush()
 
     @classmethod
