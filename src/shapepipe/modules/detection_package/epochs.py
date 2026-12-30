@@ -83,6 +83,22 @@ def ccd_candidate_mask(
     return _sep(ra_r, dec_r) < radius * (1.0 + margin_frac)
 
 
+def active_ccd_bounds(shape_xy, ccd_size):
+    """Return ``(xlo, xhi, ylo, yhi)`` in 0-based CCD pixels for a CCD of shape ``(nx, ny)``.
+
+    Untrimmed MegaCam CCDs ``(2112, 4644)`` use ``ccd_size`` (default DATASEC
+    ``33, 2080, 1, 4612``). When a trimmed CCD has ``nx <= xhi`` or ``ny <= yhi``
+    (e.g. ``(2048, 4612)``), fall back to its full active frame
+    ``(0, nx - 1, 0, ny - 1)``.
+    """
+    xlo, xhi, ylo, yhi = (int(v) for v in ccd_size)
+    if shape_xy is not None and len(shape_xy) == 2:
+        nx, ny = int(shape_xy[0]), int(shape_xy[1])
+        if nx > 0 and ny > 0 and (xhi >= nx or yhi >= ny):
+            return 0, nx - 1, 0, ny - 1
+    return xlo, xhi, ylo, yhi
+
+
 def epochs(numbers, ra, dec, header, f_wcs_path, ccd_size, w_log=None):
     """Exposures and CCDs that cover each object of a tile.
 
@@ -129,7 +145,6 @@ def epochs(numbers, ra, dec, header, f_wcs_path, ccd_size, w_log=None):
             raise ValueError(f"No exposure ID in the HISTORY entry '{card}'")
         names.append(found.group(1))
     trig = (np.radians(ra), np.sin(np.radians(dec)), np.cos(np.radians(dec)))
-    xlo, xhi, ylo, yhi = (int(v) for v in ccd_size)
     n_epoch = np.zeros(len(numbers), np.int32)
     hdus = []
     for i, name in enumerate(dict.fromkeys(names)):
@@ -138,8 +153,13 @@ def epochs(numbers, ra, dec, header, f_wcs_path, ccd_size, w_log=None):
         ccd = np.full(len(numbers), -1, np.int32)
         for j, entry in enumerate(f_wcs[name]):
             wcs = entry["WCS"]
+            bxlo, bxhi, bylo, byhi = active_ccd_bounds(
+                getattr(wcs, "pixel_shape", None), ccd_size
+            )
             near = np.flatnonzero(
-                ccd_candidate_mask(wcs, ra, dec, ccd_size, _trig=trig)
+                ccd_candidate_mask(
+                    wcs, ra, dec, [bxlo, bxhi, bylo, byhi], _trig=trig
+                )
             )
             if len(near) == 0:
                 continue
@@ -152,7 +172,7 @@ def epochs(numbers, ra, dec, header, f_wcs_path, ccd_size, w_log=None):
                         f" exposure {name} HDU {j}; no epoch recorded for them"
                     )
                 continue
-            on = near[(x > xlo) & (x < xhi) & (y > ylo) & (y < yhi)]
+            on = near[(x > bxlo) & (x < bxhi) & (y > bylo) & (y < byhi)]
             ccd[on] = j
             n_epoch[on] += 1
         hdus.append(fits.BinTableHDU.from_columns([

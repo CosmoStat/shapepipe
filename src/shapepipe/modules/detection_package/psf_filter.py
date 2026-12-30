@@ -375,14 +375,11 @@ def tile_filtered(image, weight, wcs, ccds, **gates):
 
 def _ccd_bounds(c, ccd_size):
     """Return ``(xlo, xhi, ylo, yhi)`` bounds in 0-based CCD pixels."""
-    if ccd_size is not None:
-        return (
-            float(ccd_size[0]),
-            float(ccd_size[1]),
-            float(ccd_size[2]),
-            float(ccd_size[3]),
-        )
+    from .epochs import active_ccd_bounds
+
     cny, cnx = c["shape"]
+    if ccd_size is not None:
+        return tuple(float(v) for v in active_ccd_bounds((cnx, cny), ccd_size))
     return 0.0, float(cnx - 1), 0.0, float(cny - 1)
 
 

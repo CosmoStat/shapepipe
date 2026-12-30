@@ -102,8 +102,6 @@ def photometry_env(tile):
     env = {"NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}
     if INPUT_TYPE == "data":
         env["SP_UNFITTED_MAP"] = star_mask(INPUTS["masks"])
-    if INPUT_TYPE == "image_sims":
-        env["SP_CCD_SIZE"] = run_config.IMAGE_SIMS_CCD_SIZE
     if GAIA_STAR_CAT:
         env["SP_GAIA_STAR_CAT"] = GAIA_STAR_CAT
     if GAIA_BINARY_CAT:
