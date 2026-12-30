@@ -134,7 +134,10 @@ def _read_star_positions(star_cat_paths, min_snr):
 
 
 def refine_exposure_headers(headers_path, star_cat_paths, gaia_h5_path, min_stars=50, min_snr=50.0, w_log=None):
-    """Refine per-CCD TPV WCSs in headers-<exp>.npy against Gaia DR4 at MJD-OBS."""
+    """Refine per-CCD TPV WCSs in headers-<exp>.npy against Gaia DR4 at MJD-OBS.
+
+    @sc [decision:preparation.astrometric_solution_source]
+    """
     t0 = time.perf_counter()
     headers_path = Path(headers_path)
     if not gaia_h5_path or not str(gaia_h5_path).endswith((".h5", ".hdf5")) or not os.path.isfile(gaia_h5_path):

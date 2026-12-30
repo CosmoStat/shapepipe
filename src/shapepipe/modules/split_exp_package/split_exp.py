@@ -87,20 +87,21 @@ class SplitExposures(object):
         CCD_N downstream.
 
         @sc [decision:preparation.astrometric_solution_source,label:convention] wcs-from-delivered-header
-        The stored WCS is ``WCS(header)`` of the delivered CCD header,
-        unmodified. Epoch membership, multi-epoch stamp placement, PSF
-        interpolation positions and the ngmix Jacobian all use it; a refit or
-        header edit here shifts them.
+        The initial WCS written at split time is ``WCS(header)`` of the delivered
+        CCD header; on data ``exp_psf`` refits each CCD's TPV WCS to Gaia DR4 at
+        ``MJD-OBS`` before tile merging and downstream consumers read it.
 
         @sc [decision:preparation.readout_pickup,label:convention] pickup-subtracted-before-split
         The images written here are the delivered ones less the readout
-        electronics' pickup, for everything that reads exposures. Weights,
-        flags and the survey's coadds are as delivered.
+        electronics' pickup, for everything that reads exposures (including our
+        own stacked r coadd). Weights, flags and delivered u coadds are as
+        delivered.
 
         @sc [decision:preparation.serial_cti,label:convention] serial-cti-corrected-before-split
         When enabled, pixel-level inverse serial CTI correction runs in place
-        after readout pickup subtraction on full untrimmed MegaCam exposures.
-        Simulated exposures, weights, flags and coadds are untouched.
+        after readout pickup subtraction on full untrimmed (4644, 2112) MegaCam
+        exposures; trimmed (4612, 2048) chips, weights, flags and delivered
+        coadds are untouched.
 
         Parameters
         ----------

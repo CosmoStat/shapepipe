@@ -347,7 +347,7 @@ universes:
       detection.epoch_membership_ccd_bounds: trimmed_bounds_33_2080
       preparation.astrometric_solution_source: delivered_headers
       preparation.ccd_split_extent: all_40_hdus
-      preparation.readout_pickup: subtracted
+      preparation.readout_pickup: as_delivered
       preparation.serial_cti: uncorrected
       preparation.epoch_provenance_from_tile_history: history_parse
       preparation.object_position_columns: xwin_windowed
@@ -398,11 +398,14 @@ universes:
     decisions:
       masking.pixel_mask_source: weightmask
       masking.psf_star_mask_veto: manual_mask_veto
+      preparation.astrometric_solution_source: gaia_dr4_refit
       preparation.categorical_registration: native_grid_nearest
+      preparation.readout_pickup: subtracted
       preparation.serial_cti: inverted_per_amp
       shape_measurement.fit_initialisation: psf_stamp_flux_t025_ntry5_2
       shape_measurement.footprint_defect_veto: d0
       shape_measurement.galaxy_pixel_weights: exposure_weight
+      shape_measurement.hsc_z_band: joint_rgz
       star_selection_psf.star_selection_box: hsm_size_gaia_single
       star_selection_psf.psf_star_background: per_star_outskirts
       star_selection_psf.psf_acceptance_thresholds: stars10_chi2_2
@@ -412,6 +415,7 @@ universes:
       star_selection_psf.psf_regularisation: pixel_fisher_gp
       star_selection_psf.psf_chromaticity: wfc_tensor_dcr_bpz
       star_selection_psf.psf_brighter_fatter: flux_linear_x_bf
+      star_selection_psf.psf_rendering: stamp_phase
       shape_measurement.metacal_scheme: fusion_filter
       shape_measurement.metacal_engine: numba
       shape_measurement.metacal_aperture_flux: summed_pixels
@@ -435,7 +439,10 @@ universes:
       JAX GPU / Numba CPU parity engines (max_iter = 100), and single-epoch refits.
     derived_from: committed
     decisions:
+      preparation.astrometric_solution_source: delivered_headers
+      preparation.readout_pickup: as_delivered
       preparation.serial_cti: uncorrected
+      shape_measurement.hsc_z_band: r_only
       star_selection_psf.star_selection_box: hsm_size_gaia_binary_veto
       star_selection_psf.psf_star_background: background_map_only
       star_selection_psf.psf_acceptance_thresholds: stars22_chi2_2

@@ -32,22 +32,24 @@ outputs:
         {output}
 decisions:
   astrometric_solution_source:
-    label: Astrometry taken verbatim from delivered per-CCD headers
+    label: Per-CCD astrometry refitted to Gaia DR4 at the exposure epoch
     rationale: >-
-      split_exp builds WCS(header) from each delivered CCD header, and merge_headers stores
-      these per-tile. Every committed world-to-pixel step on exposures uses that solution:
-      epoch membership, multi-epoch stamp placement and OFFSET, tile-side PSF interpolation
-      positions, and the per-epoch ngmix Jacobian. [HARDCODED] No astrometric re-derivation
-      or refinement exists. A re-fit would shift stamp centres and Jacobians and could change
-      epoch membership.
+      split_exp initializes WCS(header) from each delivered CCD header, and on data exp_psf
+      refits every CCD's TPV WCS to Gaia DR4 stars at MJD-OBS (wcs_refine.refine_exposure_headers,
+      setting WCSGAIA = True) before tile_merge_headers stores them for our own r coadd, epoch
+      membership, multi-epoch stamp placement, PSF interpolation, ngmix Jacobians, and Subaru
+      g/z alignment. Simulated exposures (without proper motions) and runs with a given PSF keep
+      the delivered headers.
     options:
+      gaia_dr4_refit:
+        label: Per-CCD TPV WCS refitted to Gaia DR4 at exposure epoch in exp_psf
       delivered_headers:
         label: WCS(header) verbatim, stored at split time
+        description: >-
+          Run 1 and v2.1.0-rc.2 setting; delivered MegaPipe headers drift by up to 24 mas on
+          post-2020 exposures relative to Gaia DR4.
         insights:
         - guinot22_gaia_astrometry
-      astrometric_refit:
-        label: Joint astrometric re-solution
-        description: Not implemented.
   ccd_split_extent:
     label: All 40 MegaCam HDUs split and carried as candidate epochs
     rationale: >-
@@ -73,15 +75,16 @@ decisions:
       four shared singular vectors of the other 19 chips (above the noise bulk, corrected
       for errors-in-variables attenuation) to each half and subtracts them, preserving
       integer or float dtype. Exposures without significant pickup, pre-2021 fast-crossing
-      pulses, single-chip bad columns, and simulated exposures are left untouched. The survey's
-      coadds, on which tile_photometry_runner searches, still hold the streaks. Values: readout_pickup.py::PEAK = 22.
+      pulses, single-chip bad columns, and simulated exposures are left untouched. ShapePipe
+      stacks its own r coadd from these corrected exposures; only delivered u coadds still
+      hold the streaks. Values: readout_pickup.py::PEAK = 22.
     options:
       subtracted:
         label: Shared pattern of the other chips fitted to each half chip and subtracted
       as_delivered:
         label: Images split as delivered
-        excluded: >-
-          Streaks pass as galaxies where few exposures overlap.
+        description: >-
+          Run 1 and v2.1.0-rc.2 setting; streaks pass as galaxies where few exposures overlap.
   serial_cti:
     label: MegaCam serial CTI inverted per amplifier before an exposure is split
     rationale: >-
@@ -93,8 +96,8 @@ decisions:
       pickup subtraction on untrimmed (4644, 2112) MegaCam exposures, using per-amplifier
       trap densities calibrated on even-numbered exposures and deterministic unbiased
       stochastic int16 rounding so sub-ADU galaxy shifts are preserved without growing
-      RAM or disk footprint. Simulated exposures are left untouched by both config and
-      shape guard. Values: serial_cti.py::BETA = 0.4; serial_cti.py::TAU = 1.2; serial_cti.py::P_CAPTURE = 0.25;
+      RAM or disk footprint. Untrimmed (4644, 2112) simulated exposures are corrected in
+      the same way; trimmed (4612, 2048) chips are left untouched by the shape guard. Values: serial_cti.py::BETA = 0.4; serial_cti.py::TAU = 1.2; serial_cti.py::P_CAPTURE = 0.25;
       serial_cti.py::N_ITER = 2.
     options:
       inverted_per_amp:

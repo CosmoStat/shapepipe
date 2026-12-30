@@ -304,26 +304,30 @@ decisions:
   psf_brighter_fatter:
     label: Brighter-fatter flux-dependence in the PSF model
     rationale: >-
-      The committed PSF, stack5, fits the term (flux_linear_x_bf). PSFEx carries no flux or magnitude context key (PSFVAR_KEYS XWIN_IMAGE,YWIN_IMAGE),
-      leaving electrostatic charge deflection (brighter-fatter) unmodelled in the PSF:
-      bright PSF training stars appear slightly larger and slightly stretched along the CCD
-      serial axis (18.0 sigma dg1/dmag = +1.08 +/- 0.06e-4 gradient on 716 exposures) than
-      faint lensing galaxies at F -> 0. In jax_psf_package, evaluating the electrostatic
-      correction in the flux-linear coordinate x_bf(mag) proportional to 10^(-0.4 (mag - mag_0))
-      saturates smoothly as F -> 0; naive linear-magnitude extrapolation instead overshoots
-      F -> 0 by 2.76x at mag = 23, which the fp-p113 real-galaxy scorecard caught as
-      Delta c_1 = -5.7 +/- 0.2e-4 (CCD-axis only) and Delta alpha = +0.0025 +/- 0.0007.
+      The committed PSF, stack5, fits only a per-exposure brighter-fatter size slope (bf_T)
+      in the flux-linear coordinate x_bf(mag) proportional to 10^(-0.4 (mag - mag_0)) and
+      holds the per-exposure ellipticity slopes (bf_g1, bf_g2) at zero (gp_kernel.py).
+      Evaluating the electrostatic charge-deflection correction linearly in flux saturates
+      smoothly as F -> 0 for faint lensing galaxies, avoiding the 2.76x overshoot of linear
+      magnitude extrapolation at mag = 23. Fitting per-exposure ellipticity slopes added
+      exposure-wide PSF noise without real signal, whereas holding (bf_g1, bf_g2) at zero
+      reduces whole-exposure PSF error for galaxies from 1.35% to 0.2% of the lowest bin's
+      xi_+ at 12 to 83 arcmin and cuts fit time by 17%.
     options:
       none:
         label: No brighter-fatter term in the PSF model (Run 1, v2.1.0-rc.2)
       flux_linear_x_bf:
-        label: Electrostatic flux-linear F -> 0 coordinate x_bf(mag) (feat/jax-pixel-psf 8ce5413a)
+        label: Size-only electrostatic flux-linear F -> 0 coordinate x_bf(mag), with bf_g1 = bf_g2 = 0
         description: >-
-          Evaluates brighter-fatter linearly in star flux F so faint galaxies approach the
-          exact F -> 0 asymptote (x_bf = +1.0857 vs linear-mag Delta_mag = +3.0 at mag = 23).
-          Verified decoupled from chromaticity on pilot40 (bf_slope_T = -0.008 +/- 0.025 %/mag,
-          dT/d(r-i) = -0.02 +/- 0.07%, feat/jax-psf-chromatic 31b6f6e8 and
-          feat/jax-psf-rung2-nonaffine 24283272).
+          Fits the per-exposure size slope bf_T linearly in star flux F so faint galaxies
+          approach the exact F -> 0 asymptote (x_bf = +1.0857 vs linear-mag Delta_mag = +3.0
+          at mag = 23), while holding per-exposure ellipticity slopes (bf_g1, bf_g2) at zero.
+      flux_linear_size_and_ellip:
+        label: Per-exposure size and ellipticity slopes in x_bf(mag)
+        excluded: >-
+          Free per-exposure bf_g1 and bf_g2 slopes inject exposure-wide ellipticity noise
+          (1.35% of the lowest bin's xi_+ at 12 to 83 arcmin vs 0.2% with size-only) and add
+          17% runtime.
       linear_mag:
         label: Linear extrapolation in magnitude to mag = 23
         excluded: >-
@@ -351,14 +355,16 @@ decisions:
   psf_rendering:
     label: PSF models rendered as native-pixel stamps at the compared stamp's sub-pixel phase
     rationale: >-
-      psfex_interp resamples the PSFEx model onto the native pixel grid with PSFEx's own model-to-vignet
-      mapping (separable Lanczos-3, unit-sum weights), so validation HSM, the galaxy_psf store
-      and ngmix receive native-pixel effective-PSF stamps whatever the model's sampling. With
-      STAMP_PHASE = True, each stamp is drawn at the sub-pixel phase
-      of the stamp it is compared with: the star's VIGNET (cut around the rounded
-      X_IMAGE pixel) in validation, and each epoch's galaxy stamp on
-      the multi-epoch path, where ngmix evaluates the models itself. ngmix moves the PSF Jacobian origin by +OFFSET and the galaxy Jacobian origin by -OFFSET
-      so multi-epoch metacal deconvolution stays registered across epochs. Values:
+      psfex_interp resamples the oversampled PSF model onto the native pixel grid with
+      unit-sum separable Lanczos weights: Lanczos-7 (JPSF_LA = 7, PixelFieldConfig.lanczos_a)
+      for the committed pixel-PSF models, and Lanczos-3 for PSFEx models without JPSF_LA, so
+      validation HSM, the galaxy_psf store and ngmix receive native-pixel effective-PSF stamps
+      whatever the model's sampling. With STAMP_PHASE = True, each stamp is drawn at the
+      sub-pixel phase of the stamp it is compared with: the star's VIGNET (cut around the
+      rounded X_IMAGE pixel) in validation, and each epoch's galaxy stamp on the multi-epoch
+      path, where ngmix evaluates the models itself. ngmix moves the PSF Jacobian origin by
+      +OFFSET and the galaxy Jacobian origin by -OFFSET so multi-epoch metacal deconvolution
+      stays registered across epochs. Values:
       config_exp_jax_psf.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True;
       config_tile_PiViVi_fitted.ini#PSFEX_INTERP_RUNNER.STAMP_PHASE = True.
     options:

@@ -127,7 +127,10 @@ def _fit_bf_size_slope(
     w_t: np.ndarray,
     use_chrom: bool,
 ) -> np.ndarray:
-    """Fit the per-exposure brighter-fatter size slope ``bf_T``, holding ``(bf_g1, bf_g2)`` at zero."""
+    """Fit the per-exposure brighter-fatter size slope ``bf_T``, holding ``(bf_g1, bf_g2)`` at zero.
+
+    @sc [decision:star_selection_psf.psf_brighter_fatter]
+    """
     if use_chrom:
         bf_t = float(huber_slopes_with_offset(x_bf, res_t[:, None], w_t[:, None])[0])
     else:
