@@ -6,7 +6,10 @@ import numpy as np
 import pyarrow.parquet as pq
 
 from shapepipe.modules.make_cat_package.make_cat import code_provenance, write_final_cat
-from shapepipe.modules.tractor_package.calibration import write_tractor_parquet
+from shapepipe.modules.tractor_package.calibration import (
+    expected_columns,
+    write_tractor_parquet,
+)
 
 
 def test_tile_outputs_record_code_head(tmp_path, monkeypatch):
@@ -28,11 +31,13 @@ def test_tile_outputs_record_code_head(tmp_path, monkeypatch):
         assert f.attrs["code_snapshot_at"] == "2026-12-30T14:00:00Z"
 
     pq_path = tmp_path / "tractor_phot.parquet"
+    cols = {c: np.zeros(2, dtype=np.float32) for c in expected_columns()}
+    cols["OBJECT_ID"] = np.array([1, 2], dtype=np.int64)
     write_tractor_parquet(
         pq_path,
-        {"OBJECT_ID": np.array([1, 2], dtype=np.int64)},
+        cols,
         metadata={"tile": "123.456", **code_provenance()},
     )
     meta = pq.read_schema(pq_path).metadata
-    decoded = json.loads(meta[b"tractor_phot_meta"].decode("utf-8"))
+    decoded = json.loads(meta[b"shapepipe_tractor"].decode("utf-8"))
     assert decoded["code_head"] == "deadbeef1234"
