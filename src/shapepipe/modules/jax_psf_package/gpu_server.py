@@ -6,6 +6,7 @@ initialization, XLA recompilation, and duplicate CUDA contexts across:
 - ``op="psf"`` (default): Stage 1 standalone 40-CCD ``rung2_nonaffine`` PSF
 - ``op="tractor"``: Stage 3 multi-band Tractor photometry (plus optional fused
   Stage 4 ``frostz`` photo-z and chromatic moments in memory!)
+- ``op="frostz"``: batched ``frostz`` photo-z on sheared-image aperture fluxes
 
 Each request carries its stage's backend: ``gpu`` fails where JAX sees no GPU,
 and ``auto`` then runs on the CPU, as they do without a server.
@@ -100,6 +101,30 @@ def _dispatch_request(req: dict) -> dict:
             gaia_zp_cat=req.get("gaia_zp_cat"),
         )
         return inst.process()
+    if op == "frostz":
+        import numpy as np
+        from shapepipe.modules.frostz_package.frostz import load_bundle
+
+        bundle = load_bundle(req["bundle_path"])
+        with np.load(req["input_path"]) as data:
+            flux, err, mag = data["flux"], data["err"], data["mag"]
+        z_phot = np.stack([
+            bundle.fit(
+                flux[t],
+                err[t],
+                np.isfinite(flux[t]),
+                mag[t],
+                n_workers=int(req.get("n_workers", 1)),
+                backend=req.get("backend", "auto"),
+            )["Z_PHOT"]
+            for t in range(len(flux))
+        ])
+        np.save(req["output_path"], z_phot)
+        return {
+            "n_types": int(len(flux)),
+            "n_rows": int(flux.shape[1]),
+            "backend": req.get("backend", "auto"),
+        }
     raise ValueError(f"Unknown jax gpu_server op: {op!r}")
 
 

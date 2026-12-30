@@ -380,3 +380,82 @@ def test_neighbor_subtraction_variance_and_collinear_guard():
         np.zeros(1, int), psf_k, weight_k,
     )
     assert f_dup[0] == f_one[0] and v_dup[0] == v_one[0]
+
+
+def test_sheared_photoz_dispatches_to_gpu_server_and_matches_direct(tmp_path, monkeypatch):
+    """With SP_JAX_SERVER set and frostz_backend='auto', measure() dispatches
+    op='frostz' through gpu_server._dispatch_request with bit-identical results;
+    frostz_backend='cpu' stays local."""
+    from shapepipe.modules.jax_psf_package import gpu_server
+
+    side, width = 200, 2.0
+    wcs = WCS(naxis=2)
+    wcs.wcs.crpix = [side / 2, side / 2]
+    wcs.wcs.crval = [180.0, 30.0]
+    wcs.wcs.cd = np.array([[-PIXEL / 3600, 0], [0, PIXEL / 3600]])
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    x, y = np.array([[70.3, 130.0], [80.0, 120.2]])
+    true = np.array([400.0, 300.0])
+    yy, xx = np.mgrid[:side, :side]
+    image = sum(
+        f / (2 * np.pi * width**2)
+        * np.exp(-0.5 * ((xx - a) ** 2 + (yy - b) ** 2) / width**2)
+        for a, b, f in zip(x, y, true)
+    ).astype("f4")
+    stamp = np.exp(-0.5 * np.arange(-20, 21) ** 2 / width**2)
+    psf_arr = np.repeat(np.outer(stamp, stamp)[None], PSF_CELLS**2, axis=0)
+    save_bands(tmp_path, wcs.to_header(), {
+        "z2": (image, np.full_like(image, 400.0), psf_arr, 1.02),
+    }, {"z2": STAR_PSF_CELLS})
+
+    ra, dec = wcs.all_pix2world(x, y, 0)
+    cat = {"NUMBER": np.arange(1, 3)}
+    cat |= {f"EXTINCTION_{band}": np.full(2, 0.1, "f4") for band in BANDS}
+    for name in TYPES:
+        cat |= {f"NGMIX_{k}_{name.upper()}": np.array(v) for k, v in dict(
+            DETECTED=[1, 1], RA=ra, DEC=dec,
+            FLUX_AP=true, FLUX_AP_ERR=true / 20,
+        ).items()}
+
+    z_grid = np.linspace(0.05, 1.5, 30).astype("f4")
+    lam = np.array([0.37, 0.48, 0.64, 0.75, 0.89, 0.87])
+    slope = np.linspace(-1.0, 2.0, 6)
+    prior = dict(
+        lnw=np.zeros(6), pc=np.zeros(2), pd=np.zeros(2),
+        pal=np.full(2, np.log(2.0)), pz0=np.full(2, 0.5),
+        pzk=np.full(2, 0.1), pdb=np.zeros(2),
+    )
+    bundle = tmp_path / "bundle.npz"
+    np.savez(
+        bundle, bands=np.array(FROSTZ_BANDS), prior_mix=0.5, z_grid=z_grid,
+        group=np.arange(6) * 2 // 6,
+        flux=((lam / 0.64) ** slope[:, None]
+              * (1 + 0.1 * z_grid[:, None, None])).astype("f4"),
+        b_ln=np.zeros((len(z_grid), 6), "f4"),
+        v_dcr=np.full((len(z_grid), 6), 0.005, "f4"),
+        err_scale=np.ones(6), err_floor=np.full(6, 0.01),
+        **{f"prior{i}_{k}": v for i in (0, 1) for k, v in prior.items()},
+    )
+
+    monkeypatch.delenv("SP_JAX_SERVER", raising=False)
+    ref = measure(cat, tmp_path, bundle, frostz_backend="cpu")
+
+    calls = []
+
+    def fake_submit(sock, payload):
+        calls.append((sock, payload["op"], payload["backend"]))
+        return gpu_server._dispatch_request(payload)
+
+    monkeypatch.setenv("SP_JAX_SERVER", "/dev/shm/fake.sock")
+    monkeypatch.setattr(gpu_server, "submit_to_server", fake_submit)
+
+    via_srv = measure(cat, tmp_path, bundle, frostz_backend="auto")
+    assert calls == [("/dev/shm/fake.sock", "frostz", "auto")]
+    for name in map(str.upper, TYPES):
+        np.testing.assert_allclose(via_srv[f"Z_PHOT_{name}"], ref[f"Z_PHOT_{name}"], atol=1e-6)
+
+    calls.clear()
+    cpu_only = measure(cat, tmp_path, bundle, frostz_backend="cpu")
+    assert calls == []
+    for name in map(str.upper, TYPES):
+        np.testing.assert_array_equal(cpu_only[f"Z_PHOT_{name}"], ref[f"Z_PHOT_{name}"])

@@ -165,11 +165,17 @@ def make_cat_runner(
     ):
         from shapepipe.modules import aperture_photometry_package
 
+        frostz_backend = (
+            config.getexpanded(module_config_sec, "FROSTZ_BACKEND").strip() or "auto"
+            if config.has_option(module_config_sec, "FROSTZ_BACKEND")
+            else "auto"
+        )
         w_log.info("Measure each row on its own five images")
         final_cat |= aperture_photometry_package.measure(
             final_cat, config.getexpanded(module_config_sec, "PREPARED_DIR"),
             bundle, n_workers=threads.claimed(),
             gaia_cat=os.environ.get("SP_GAIA_BINARY_CAT", "").strip() or None,
+            frostz_backend=frostz_backend,
         )
 
     make_cat.write_final_cat(
