@@ -293,6 +293,11 @@ def test_load_exposure_gaia_colours_matches_npz(tmp_path):
             npz_path, np.array([250.0, 250.1]), np.array([10.0, 10.1])
         )
 
+    # A named colour file that does not exist stops rather than returning NaN.
+    missing = tmp_path / "missing_gaia.npz"
+    with pytest.raises(FileNotFoundError, match=r"missing_gaia\.npz"):
+        load_exposure_gaia_colours(missing, q_ra, q_dec)
+
 
 def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
     bundle_path, tmp_path

@@ -132,15 +132,16 @@ MW_DUST_DVDCR_PER_EBV: float = -1.15e-4
 
 # The colour term of Subaru g. The PSF model that comes with the coadds is one for
 # every object; T of an object's PSF is the model's times exp(hsc_g_dlnT). Fitted on
-# 122,746 single stars in 742 coadds, against the PSF that utilities/hsc.py stacks: fit
+# 195,054 clean single Gaia DR4 stars in 743 coadds (using the coadd WCS pixel scale
+# and 51x51 stamps), against the visit-aware PSF that utilities/hsc.py stacks: fit
 # again when its weights of the visits change. ``b_ln_hsc_g`` is -<ln(lam / 480 nm)> of the
 # photons in the band; HSC_G_BLN_REF is the mean of stars of G = 18 to 20, and
 # HSC_G_OFFSET the model's error there.
 LAM_REF_HSC_G_NM: float = 480.0
-HSC_G_P_SEE: float = 0.494
-HSC_G_DT_OPT_ARCSEC2: float = -0.0170
+HSC_G_P_SEE: float = 0.500
+HSC_G_DT_OPT_ARCSEC2: float = -0.0181
 HSC_G_BLN_REF: float = -0.02445
-HSC_G_OFFSET: float = -0.00206
+HSC_G_OFFSET: float = -0.00201
 MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
 
 
@@ -381,10 +382,12 @@ def load_exposure_gaia_colours(
     """
     n = len(ra_deg)
     out = np.full(n, np.nan, dtype=np.float64)
-    if n == 0 or not gaia_cat:
+    if not gaia_cat:
         return out
     base = Path(gaia_cat)
     if not base.exists():
+        raise FileNotFoundError(f"Gaia colour catalogue not found: {base}")
+    if n == 0:
         return out
 
     ra_q = np.asarray(ra_deg, dtype=np.float64)

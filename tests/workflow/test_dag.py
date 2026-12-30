@@ -379,3 +379,19 @@ def test_tile_ngmix_does_not_wait_on_tile_vignets(campaign, dag):
         assert any("tile_photometry" in p for p in inputs)
         assert any("exp_forest" in p for p in inputs)
 
+
+def test_tile_make_cat_archives_tile_logs_in_products(campaign, dag):
+    """Each tile's step logs and manifests are packed into products beside its catalogue."""
+    expected = {
+        campaign.products_dir / "tiles" / tile[:2] / tile / f"tile_logs-{tile}.tar.gz"
+        for tile in campaign.tiles
+    }
+    actual = {Path(job.output.tile_logs) for job in dag.jobs_for("tile_make_cat")}
+    assert actual == expected
+    for job in dag.jobs_for("tile_make_cat"):
+        assert "pack_tile_logs.py" in job.shellcmd
+    for job in dag.jobs_for("tile_photometry"):
+        assert ("pack_tile_logs.py --save-from" in job.shellcmd) == bool(
+            campaign.config.get("clean", True)
+        )
+

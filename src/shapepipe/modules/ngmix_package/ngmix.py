@@ -1071,12 +1071,14 @@ class Ngmix:
                     redden_moments,
                 )
                 matched = dist <= 1.0
-                mean = galaxy_fallback_spectral_moments(None, n=len(xy))
+                # Detections unmatched to the r-coadd list are faint (g/z-only);
+                # give them the faint-end (r = 25) fallback colour moments.
+                faint = galaxy_fallback_spectral_moments(np.full(len(xy), 25.0))
                 if "ebv" in self._sed:
-                    mean = redden_moments(mean, self._sed["ebv"][nearest])
+                    faint = redden_moments(faint, self._sed["ebv"][nearest])
                 sed = {
                     name: np.where(matched, self._sed[name][nearest], other)
-                    for name, other in (*mean.items(), ("valid", True))
+                    for name, other in (*faint.items(), ("valid", True))
                 }
             fitted = self._exposures.stamps(ra_s, dec_s, STAMP_SIZE, sed=sed)
             hsc_stamps = {

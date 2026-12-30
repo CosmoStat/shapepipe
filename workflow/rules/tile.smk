@@ -157,7 +157,10 @@ rule tile_photometry:
                 f"[ $rc -ne 0 ] || {command}\n" for command, wanted in (
                     ('cp -f "{params.parquet}" "{output.phot}"', TRACTOR_PHOTOMETRY),
                     ('cp -f "{params.frostz_pq}" "{output.sed}"', PHOTOZ),
-                    ('rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"',
+                    ('python ' + str(SCRIPTS) + '/pack_tile_logs.py'
+                     ' --save-from "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"'
+                     ' --into "$SP_RUN/logs"'
+                     ' && rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"',
                      config["clean"]),
                 ) if wanted),
         )
@@ -268,6 +271,7 @@ rule tile_make_cat:
         manifest  = f"{TILE_DIR}/manifests/tile_make_cat.json",
         final_cat = f"{PROD_TILE_DIR}/final_cat-{{tile}}.hdf5",
         stats = f"{PROD_TILE_DIR}/tile_make_cat.json",
+        tile_logs = f"{PROD_TILE_DIR}/tile_logs-{{tile}}.tar.gz",
     log:
         f"{TILE_DIR}/logs/tile_make_cat.json"
     params:
@@ -298,6 +302,8 @@ rule tile_make_cat:
                       '/output/final_cat*.hdf5 | head -1)" {output.final_cat}\n'
                       '  cp -f {output.manifest} {output.stats}.tmp\n'
                       '  mv -f {output.stats}.tmp {output.stats}\n'
+                      f'  python {SCRIPTS}/pack_tile_logs.py --tile-dir "$SP_RUN"'
+                      ' --output {output.tile_logs}\n'
                       + (
                           '  rm -rf "$SP_RUN/output/run_sp_tile_PiViVi"'
                           ' "$SP_RUN/output/run_sp_tile_Mc"\n'

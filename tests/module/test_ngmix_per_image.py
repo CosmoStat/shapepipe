@@ -696,13 +696,18 @@ def test_exposure_wcs_log_names_are_sorted(tmp_path):
         log_b.close()
 
 
-def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path):
+def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_path):
     """A detection farther than 1 arcsec from its nearest tile object does not
-    inherit that neighbour's PSF colour; it receives the sample mean colour."""
+    inherit that neighbour's PSF colour; it receives the faint-end (r = 25)
+    fallback colour moments."""
     from shapepipe.modules.jax_psf_package.colour_term import (
-        MEAN_GALAXY_BLN_644,
-        MEAN_GALAXY_VDCR,
+        MW_DUST_DBLN_HSC_G_PER_EBV,
+        MW_DUST_DBLN_PER_EBV,
+        MW_DUST_DVDCR_PER_EBV,
+        galaxy_fallback_spectral_moments,
     )
+
+    faint = {k: float(v[0]) for k, v in galaxy_fallback_spectral_moments(np.array([25.0])).items()}
 
     exp = exposures(field)
     seen_sed = []
@@ -747,16 +752,12 @@ def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path
     far_mask = d > 1.0
     assert near_mask.any() and far_mask.any()
     np.testing.assert_allclose(sed["b_ln"][near_mask], 0.045)
-    np.testing.assert_allclose(sed["b_ln"][far_mask], MEAN_GALAXY_BLN_644)
-    np.testing.assert_allclose(sed["v_dcr_45"][far_mask], MEAN_GALAXY_VDCR)
+    np.testing.assert_allclose(sed["b_ln"][far_mask], faint["b_ln"])
+    np.testing.assert_allclose(sed["v_dcr_45"][far_mask], faint["v_dcr_45"])
+    np.testing.assert_allclose(sed["b_ln_hsc_g"][far_mask], faint["b_ln_hsc_g"])
     assert np.all(sed["valid"])
 
     # When sed carries Galactic E(B-V), distant fallback detections are reddened too.
-    from shapepipe.modules.jax_psf_package.colour_term import (
-        MW_DUST_DBLN_PER_EBV,
-        MW_DUST_DVDCR_PER_EBV,
-    )
-
     seen_sed.clear()
     out2 = tmp_path / "run_dust"
     out2.mkdir()
@@ -774,8 +775,9 @@ def test_distant_per_image_detection_uses_sample_mean_psf_colour(field, tmp_path
     )
     module2.process()
     _, _, sed2 = seen_sed[0]
-    np.testing.assert_allclose(sed2["b_ln"][far_mask], MEAN_GALAXY_BLN_644 + MW_DUST_DBLN_PER_EBV * ebv)
-    np.testing.assert_allclose(sed2["v_dcr_45"][far_mask], MEAN_GALAXY_VDCR + MW_DUST_DVDCR_PER_EBV * ebv)
+    np.testing.assert_allclose(sed2["b_ln"][far_mask], faint["b_ln"] + MW_DUST_DBLN_PER_EBV * ebv)
+    np.testing.assert_allclose(sed2["v_dcr_45"][far_mask], faint["v_dcr_45"] + MW_DUST_DVDCR_PER_EBV * ebv)
+    np.testing.assert_allclose(sed2["b_ln_hsc_g"][far_mask], faint["b_ln_hsc_g"] + MW_DUST_DBLN_HSC_G_PER_EBV * ebv)
 
 
 def _isolated(galaxy):
