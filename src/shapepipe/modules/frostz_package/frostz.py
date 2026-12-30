@@ -1,15 +1,14 @@
 """FROSTZ PHOTOMETRIC REDSHIFTS.
 
 Template-fit redshifts, and the spectral moments in r and Subaru g that set a
-galaxy's PSF, from the Tractor's six-band fluxes.
+galaxy's PSF, from six-band photometry.
 
 Each template has one free amplitude, marginalised analytically. The prior
 depends on the r magnitude. All outputs are summaries of the joint posterior
 in redshift and template; ``B_LN``, ``V_DCR`` and ``B_LN_HSC_G`` are its means
 for the dereddened galaxy above the Milky Way, except that
-:meth:`FrostzBundle.fit_catalogue` replaces ``B_LN`` and ``V_DCR`` on
-``{u, r}``-only ``shape_weighted`` objects with the calibrated 2D
-``(r_0, u - r)`` lookup table.
+:meth:`FrostzBundle.fit_catalogue` optionally replaces ``B_LN`` and ``V_DCR`` on
+``{u, r}``-only ``shape_weighted`` objects via ``ur_moments_fn``.
 
 Supports adaptive execution across ``backend`` in
 ``{'auto', 'gpu', 'cpu', 'jax', 'numba', 'numpy'}``:
@@ -30,9 +29,11 @@ import re
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 
+from typing import Callable
+
 import numpy as np
 
-from shapepipe.utilities import threads
+from ._runtime import jax_gpu_visible, start_jax_on_cpu
 
 # z is Subaru HSC (WISHES), z2 is Pan-STARRS z.
 BANDS = ("u", "g", "r", "i", "z", "z2")
@@ -62,7 +63,7 @@ def _log_sum_exp(x, axis):
 
 
 def _has_jax_gpu() -> bool:
-    if not threads.jax_gpu_visible():
+    if not jax_gpu_visible():
         return False
     try:
         os.environ.setdefault("XLA_PYTHON_CLIENT_PREALLOCATE", "false")
@@ -486,7 +487,7 @@ def load_bundle(path: str | Path) -> FrostzBundle:
 
 
 class FrostzBundle:
-    """Trained frostz weights, as written by ``frostz_package.train``."""
+    """Trained frostz weights, as written by ``frostz.train``."""
 
     def __init__(self, path):
         self.path = str(path)
@@ -717,8 +718,8 @@ class FrostzBundle:
         import jax
         import jax.numpy as jnp
 
-        if platform == "cpu" or not threads.jax_gpu_visible():
-            threads.start_jax_on_cpu()
+        if platform == "cpu" or not jax_gpu_visible():
+            start_jax_on_cpu()
         dev = jax.devices(None if platform == "default" else platform)[0]
         state_key = str(dev)
         if state_key in self._jax_state:
@@ -894,15 +895,20 @@ class FrostzBundle:
         min_bands: int = MIN_BANDS,
         mag_r_dered: np.ndarray | None = None,
         metadata: dict | None = None,
+        ur_moments_fn: (
+            Callable[
+                [np.ndarray, np.ndarray, np.ndarray],
+                tuple[np.ndarray, np.ndarray],
+            ]
+            | None
+        ) = None,
     ) -> dict[str, np.ndarray]:
-        """Fit an in-memory Tractor photometry dict and optionally write Parquet.
+        """Fit an in-memory photometry dict and optionally write Parquet.
 
-        :class:`~shapepipe.modules.tractor_package.TractorPhotometry` calls it with the
-        photometry it has just made. When ``flux_mode="shape_weighted"`` and
-        ``mag_r_dered`` is provided, valid objects with only ``u`` and ``r``
-        usable receive ``B_LN`` and ``V_DCR`` from the calibrated 2D
-        ``(r_0, u - r)`` lookup table in
-        :mod:`~shapepipe.modules.jax_psf_package.colour_term`, while retaining
+        When ``flux_mode="shape_weighted"`` and both ``mag_r_dered`` and
+        ``ur_moments_fn`` are provided, valid objects with only ``u`` and
+        ``r`` usable receive ``B_LN`` and ``V_DCR`` from
+        ``ur_moments_fn(mag_r_dered, flux_u, flux_r)``, while retaining
         ``frostz`` redshift columns and ``B_LN_HSC_G``.
         """
         mode = str(flux_mode).strip().lower()
@@ -940,10 +946,15 @@ class FrostzBundle:
             min_bands=int(min_bands),
         )
 
-        # Valid shape-weighted objects observed only in u and r use the
-        # calibrated 2D (r_0, u - r) table for r-band PSF spectral moments
-        # instead of 2-band template fitting, preserving CHROM_VALID parity.
-        if int(min_bands) <= 2 and mode == "shape_weighted" and mag_r_dered is not None:
+        # Valid shape-weighted objects observed only in u and r can take
+        # r-band PSF spectral moments from a caller-supplied 2D (r_0, u - r)
+        # table instead of 2-band template fitting, preserving CHROM_VALID.
+        if (
+            int(min_bands) <= 2
+            and mode == "shape_weighted"
+            and mag_r_dered is not None
+            and ur_moments_fn is not None
+        ):
             usable = ok_mat & np.isfinite(f_mat) & np.isfinite(e_mat) & (e_mat > 0.0)
             ur_only = (
                 usable[:, 0]
@@ -953,12 +964,8 @@ class FrostzBundle:
                 & np.isfinite(res["V_DCR"])
             )
             if np.any(ur_only):
-                from shapepipe.modules.jax_psf_package.colour_term import (
-                    galaxy_ur_spectral_moments,
-                )
-
                 mr = np.asarray(mag_r_dered, dtype=np.float64)[ur_only]
-                b_ur, v_ur = galaxy_ur_spectral_moments(
+                b_ur, v_ur = ur_moments_fn(
                     mr, f_mat[ur_only, 0], f_mat[ur_only, 2]
                 )
                 res["B_LN"][ur_only] = b_ur.astype(res["B_LN"].dtype)

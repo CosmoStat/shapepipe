@@ -340,7 +340,7 @@ def save_tile_table(final_cat, path, tile_token, w_log):
     """
     import pyarrow.parquet as pq
 
-    from shapepipe.modules.frostz_package.frostz import object_ids
+    from shapepipe.modules.frostz_package import object_ids
 
     slot = final_cat.get("NGMIX_SLOT", np.zeros(len(final_cat["NUMBER"])))
     first = slot == 0

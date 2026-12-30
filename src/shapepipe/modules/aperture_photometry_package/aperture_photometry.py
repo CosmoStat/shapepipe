@@ -22,7 +22,7 @@ import pickle
 
 import numpy as np
 
-from shapepipe.modules.frostz_package.frostz import load_bundle
+from shapepipe.modules.frostz_package import load_bundle
 from shapepipe.modules.ngmix_package.aperture import SIGMA
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
 from shapepipe.modules.tractor_package import gaia_zp, tile
