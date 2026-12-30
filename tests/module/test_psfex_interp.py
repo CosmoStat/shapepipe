@@ -673,19 +673,22 @@ def test_judge_reserve_excludes_gaia_binaries(tmp_path):
 
     # Without excluding binaries, the median would be dominated by the 4 binaries and fail
     assert not interp._judge_reserve(None)
-    # Excluding GAIA_BINARY == 1 passes on the 3 clean stars
-    # and so do 3 stars left out as not certainly single (2)
-    for gaia_binary in ([0] * n_clean + [1] * n_bin, [2] * n_clean + [1] * n_bin):
-        assert interp._judge_reserve(np.array(gaia_binary, dtype=np.int16))
-        header = fits.getheader(dotpsf, 1)
-        assert header["RSV_N"] == n_clean
-        assert header["RSV_OK"] is True
+    # Only GAIA_BINARY == 0 stars judge the reserve gate; binaries (1) and
+    # stars not certainly single (2, fitted for shape) are excluded.
+    assert interp._judge_reserve(np.array([0] * n_clean + [1] * n_bin, dtype=np.int16))
+    header = fits.getheader(dotpsf, 1)
+    assert header["RSV_N"] == n_clean
+    assert header["RSV_OK"] is True
+
+    assert not interp._judge_reserve(np.array([2] * n_clean + [1] * n_bin, dtype=np.int16))
+    header = fits.getheader(dotpsf, 1)
+    assert header["RSV_N"] == 0
+    assert header["RSV_OK"] is False
 
 
-def test_judge_reserve_prefers_certain_single_stars_when_five_available(tmp_path):
-    """When a CCD has >= 5 valid GAIA_BINARY == 0 reserve stars, judge on those
-    alone so unconfirmed GAIA_BINARY == 2 stars cannot falsely fail the CCD;
-    below 5, fall back to GAIA_BINARY != 1."""
+def test_judge_reserve_uses_only_certain_single_stars(tmp_path):
+    """_judge_reserve judges strictly on GAIA_BINARY == 0 stars at every count
+    so fitted GAIA_BINARY == 2 stars neither mask failures nor falsely reject sparse CCDs."""
     dotpsf = tmp_path / "model.psf"
     _write_dotpsf(dotpsf, np.zeros((6, 11, 11)), 1.0)
     cat_path = tmp_path / "stars.fits"
@@ -699,32 +702,34 @@ def test_judge_reserve_prefers_certain_single_stars_when_five_available(tmp_path
         reserve_gate={"max_dg": 0.04, "max_dT": 0.08},
     )
 
-    # 6 clean certain single stars + 8 noisy GAIA_BINARY == 2 stars:
-    # judging on all != 1 would fail, whereas >= 5 certain single stars passes.
-    n0, n2 = 6, 8
-    psf = np.zeros((n0 + n2, 7), dtype=float)
-    psf[:, 2] = 2.0
-    star = psf.copy()
-    star[n0:, 0] = 0.25
-    star[n0:, 2] = 2.6
-    interp.psf_shapes = psf
-    interp.star_shapes = star
-    gb = np.array([0] * n0 + [2] * n2, dtype=np.int16)
-    assert interp._judge_reserve(gb)
-    header = fits.getheader(dotpsf, 1)
-    assert header["RSV_N"] == n0
-    assert header["RSV_OK"] is True
+    # Even with < 5 certain single stars, noisy GAIA_BINARY == 2 stars cannot fail the CCD.
+    for n0 in (3, 6):
+        n2 = 8
+        psf = np.zeros((n0 + n2, 7), dtype=float)
+        psf[:, 2] = 2.0
+        star = psf.copy()
+        star[n0:, 0] = 0.25
+        star[n0:, 2] = 2.6
+        interp.psf_shapes = psf
+        interp.star_shapes = star
+        gb = np.array([0] * n0 + [2] * n2, dtype=np.int16)
+        assert interp._judge_reserve(gb)
+        header = fits.getheader(dotpsf, 1)
+        assert header["RSV_N"] == n0
+        assert header["RSV_OK"] is True
 
-    # Below 5 certain single stars (4 clean gb==0 + 5 clean gb==2), fall back to != 1.
-    psf_fb = np.zeros((9, 7), dtype=float)
-    psf_fb[:, 2] = 2.0
-    interp.psf_shapes = psf_fb
-    interp.star_shapes = psf_fb.copy()
-    gb_fb = np.array([0] * 4 + [2] * 5, dtype=np.int16)
-    assert interp._judge_reserve(gb_fb)
+    # Conversely, clean in-sample GAIA_BINARY == 2 stars cannot rescue broken GAIA_BINARY == 0 stars.
+    psf_bad = np.zeros((9, 7), dtype=float)
+    psf_bad[:, 2] = 2.0
+    star_bad = psf_bad.copy()
+    star_bad[:4, 0] = 0.25
+    interp.psf_shapes = psf_bad
+    interp.star_shapes = star_bad
+    gb_bad = np.array([0] * 4 + [2] * 5, dtype=np.int16)
+    assert not interp._judge_reserve(gb_bad)
     header = fits.getheader(dotpsf, 1)
-    assert header["RSV_N"] == 9
-    assert header["RSV_OK"] is True
+    assert header["RSV_N"] == 4
+    assert header["RSV_OK"] is False
 
 
 def test_eval_ccd_task_save_stamps_false_keeps_exact_shapes_without_stamps(

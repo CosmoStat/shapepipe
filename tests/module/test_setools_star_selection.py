@@ -265,3 +265,39 @@ def test_the_fit_reads_stars_by_their_flag(tmp_path):
     fits.HDUList([fits.PrimaryHDU(), imhead, stars]).writeto(path, overwrite=True)
     assert len(read_star_fits(path)["snr"]) == n
     assert read_star_fits(path, flag=2) is None
+
+
+def test_rand_split_holds_out_ratio_of_certain_singles(tmp_path, monkeypatch):
+    """With TRAIN_VETO, ratio_10 always holds out ceil(n_single * ratio) certain
+    single stars, even on sparse CCDs dominated by doubtful stars."""
+    from astropy.io import fits
+
+    catalogue, _ = _catalogue(np.full(52, 0.75), np.random.default_rng(7))
+    single = np.arange(52) < 12
+    binary = (np.arange(52) >= 12) & (np.arange(52) < 16)
+    cat_file = tmp_path / "gaia_binaries.npz"
+    np.savez(
+        cat_file,
+        ra=catalogue["XWIN_WORLD"][binary],
+        dec=catalogue["YWIN_WORLD"][binary],
+        single_ra=catalogue["XWIN_WORLD"][single],
+        single_dec=catalogue["YWIN_WORLD"][single],
+    )
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(cat_file))
+    for i in range(10):
+        out = tmp_path / f"run_{i}"
+        out.mkdir()
+        tools = SETools(catalogue, str(out), f"-2000000-{i}", str(CONFIG), cat_file=False)
+        try:
+            tools.process(_NullLogger())
+        finally:
+            tools._config_file.close()
+        fitted, tested = (
+            fits.getdata(out / f"rand_split/star_split_ratio_{r}.fits")
+            for r in (90, 10)
+        )
+        assert len(fitted) == 10
+        assert np.all(fitted["GAIA_BINARY"] == 0)
+        assert int(np.sum(tested["GAIA_BINARY"] == 0)) == 2
+        assert int(np.sum(tested["GAIA_BINARY"] == 1)) == 4
+        assert int(np.sum(tested["GAIA_BINARY"] == 2)) == 36

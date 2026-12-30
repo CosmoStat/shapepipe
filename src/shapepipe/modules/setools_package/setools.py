@@ -675,8 +675,10 @@ class SETools(object):
 
         ``TRAIN_VETO`` names masks of stars that must not train the PSF.
         ``VETO_COL`` says which one a star is in first, counted from 1 (0: in
-        none). They go to the validation file, where ``VETO_COL`` tells them
-        from the stars held out as a test.
+        none). The ``ratio`` hold-out split is drawn from the non-vetoed stars
+        alone so every CCD keeps its held-out fraction of certain single stars;
+        vetoed stars are appended to the validation file, where ``VETO_COL``
+        tells them from the held-out stars.
 
         Raises
         ------
@@ -733,19 +735,25 @@ class SETools(object):
                     veto_col = s[1].strip()
 
             cat_size = len(np.where(mask)[0])
-            n_keep = int(np.ceil(cat_size * ratio))
             # See the split-seeded-by-file-number contract above.
             seed = int(
                 re.sub(r"\D", "", self._file_number_string) or 0
             ) % (2 ** 32)
-            perm = np.random.RandomState(seed).permutation(cat_size)
-            mask_ratio = perm[:n_keep]
-            rest = perm[n_keep:]
+            rng = np.random.RandomState(seed)
             if veto_mask_name is not None:
                 veto = self._veto_values(veto_mask_name, mask)
                 self._rand_split_veto[key] = (veto_col, veto)
-                mask_ratio = np.append(mask_ratio, rest[veto[rest] > 0])
-                rest = rest[veto[rest] == 0]
+                clean = np.flatnonzero(veto == 0)
+                vetoed = np.flatnonzero(veto > 0)
+                perm_clean = clean[rng.permutation(len(clean))]
+                n_keep = int(np.ceil(len(clean) * ratio))
+                mask_ratio = np.concatenate((perm_clean[:n_keep], vetoed))
+                rest = perm_clean[n_keep:]
+            else:
+                n_keep = int(np.ceil(cat_size * ratio))
+                perm = rng.permutation(cat_size)
+                mask_ratio = perm[:n_keep]
+                rest = perm[n_keep:]
             if max_train > 0 and len(rest) > max_train:
                 mask_left = np.sort(rest[:max_train])
                 mask_dropped = np.sort(rest[max_train:])
