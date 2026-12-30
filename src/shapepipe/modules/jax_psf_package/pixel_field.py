@@ -83,7 +83,8 @@ from shapepipe.modules.psfex_reg_package import star_fit
 jax.config.update("jax_enable_x64", True)
 
 
-# Added to the variance of ln T of a star that is not certainly single: its size has no say.
+# Added to the variance of ln T of a star that is not certainly single: the second stage, which sets
+# the PSF's size, takes no size from it. The first stage's image is made of every star.
 # @sc [decision:star_selection_psf.star_selection_box]
 UNSURE_SIZE_VAR = 100.0
 

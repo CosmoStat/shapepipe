@@ -63,20 +63,23 @@ decisions:
           On 140 r-band exposures at 0.5-1.1 arcsec seeing it selects about 94 stars per CCD against
           the FWHM box's 69 and lowers PSFEx's rho_1 at 1-5 arcmin on held-out Gaia stars by 6 +- 3%.
       hsm_size_gaia_single:
-        label: Adaptive-moment size within 12% of the bright-star locus, certain single stars of Gaia DR4 only
+        label: Adaptive-moment size within 12% of the bright-star locus without Gaia's binaries; the PSF's size from certain single stars
         description: >-
-          Committed. Of the stars of hsm_size_gaia_binary_veto, the PSF is fitted to those within
-          1 arcsec of a Gaia DR4 source that is no binary and no galaxy candidate, moves by more than
-          6.7 times DR4's typical proper-motion error at its magnitude and has no other source within
-          4 arcsec (gaia_single). The others stay in the star catalogue, GAIA_BINARY = 1 (binary) or 2
-          (not certainly single). A simulation's .npz names its binaries in ra, dec and optionally its
-          certain single stars in single_ra, single_dec (without those arrays every non-binary is fitted). On 107 real exposures, taking the doubtful stars out makes the PSF's area
-          0.28 +- 0.02% smaller in the star-poorest quarter and 0.07 +- 0.01% in the star-richest, where
-          the doubtful stars are mostly single stars too slow or faint to be sure of; with the stars'
-          colours and sky right, 0.16 +- 0.02% smaller and 0.05 +- 0.01% larger. Most of the cut is one
-          in brightness, near r = 21.3. rho_1 at
-          1-5 arcmin goes from 1.69 +- 0.07 to 1.92 +- 0.08e-6 in the star-poorest quarter and from
-          0.33 to 0.25e-6 in the star-richest.
+          Committed. A star is certainly single within 1 arcsec of a Gaia DR4 source that is no
+          binary and no galaxy candidate, moves by more than 6.7 times DR4's typical proper-motion
+          error at its magnitude and has no other source within 4 arcsec (gaia_single). They set the
+          PSF's size and shape. The other stars of the locus that are not binaries, mostly fainter
+          than r = 21.3, fill a CCD up to 200 fitted stars and count for the shape alone: the second
+          stage of the fit takes no size from them (UNSURE_SIZE_VAR), because a pair is wider than the
+          PSF. In the star catalogue GAIA_BINARY is 1 for a binary and 2 for a star not certainly
+          single. A simulation's .npz names its binaries in ra, dec and optionally its certain single
+          stars in single_ra, single_dec (without those arrays every non-binary counts as certain).
+          On 107 real exposures, against certain single stars left out of every fit, rho_1 at 1-5
+          arcmin is 14.1 +- 0.8% lower than with certain stars alone, and the PSF's area changes by
+          -0.008 +- 0.001%. With the doubtful stars' sizes in the fit the area grows by 0.11 +- 0.01%
+          in the star-poorest quarter. The doubtful stars scatter about the PSF by no more than their noise,
+          those outside DES Y6's colour cut (0 < g-i < 3.5) included, so a cut in colour would remove
+          nothing that harms the fit.
       hsm_size_gaia_binary_veto:
         label: Adaptive-moment size within 12% of the bright-star locus, Gaia DR3 binaries vetoed
         description: >-
