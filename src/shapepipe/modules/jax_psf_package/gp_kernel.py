@@ -653,6 +653,7 @@ def solve_stage2_fisher_gp(
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
+    size_counts: Optional[np.ndarray] = None,
 ) -> dict:
     """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
@@ -672,6 +673,19 @@ def solve_stage2_fisher_gp(
 
     x_bf_tr = flux_linear_bf_coord(mag_tr)
     bf_fit_mask = (mag_tr > 18.3) & (mag_tr < 22.3)
+    sized = np.ones(n_tr, bool) if size_counts is None else size_counts
+    bf_fit_mask &= sized
+    if not sized.all():  # the star's size has no say: its information is that on the shape with the size left free
+        F3_tr, h3_tr = F3_tr.copy(), h3_tr.copy()
+        F, h = F3_tr[~sized], h3_tr[~sized]
+        F3_tr[~sized] = F - F[:, :, 2:] * F[:, 2:, :] / F[:, 2:, 2:]
+        h3_tr[~sized] = h - F[:, :, 2] * (h[:, 2] / F[:, 2, 2])[:, None]
+        F3_tr[~sized, 2, 2] = 1e-2
+        F3_inv_tr, _ = safe_batch_inv(F3_tr, min_eig=1e-4)
+        F3_inv_diag = np.diagonal(F3_inv_tr, axis1=1, axis2=2)
+        theta3_mle = np.einsum("nij,nj->ni", F3_inv_tr, h3_tr)
+        fv_g_tr = 0.5 * (F3_inv_diag[:, 0] + F3_inv_diag[:, 1])
+        fv_t_tr = F3_inv_diag[:, 2]
 
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
 
@@ -702,7 +716,8 @@ def solve_stage2_fisher_gp(
             eb_max_stars=eb_max_stars,
         )
         p_size, c_noise_t, floor_t = fit_eb_gp(
-            geom_tr_raw, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
+            {k: v[sized] for k, v in geom_tr_raw.items()},
+            y3_nobf[sized, 2:3] - float(np.mean(y3_nobf[sized, 2:3])), fv_t_tr[sized], p_size,
             init_c_noise=1.0, init_floor=size_floor, kernel=kernel,
             eb_max_stars=eb_max_stars,
         )

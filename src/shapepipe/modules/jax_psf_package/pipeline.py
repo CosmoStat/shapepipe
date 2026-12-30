@@ -36,6 +36,7 @@ from shapepipe.modules.jax_psf_package.colour_term import (
     gaia_star_spectral_moments,
     load_exposure_gaia_colours,
 )
+from shapepipe.modules.jax_psf_package import data
 from shapepipe.modules.jax_psf_package.data import (
     EmptyExposureError,
     ExposureData,
@@ -190,6 +191,8 @@ def jax_nonaffine_star_fields(
     if int(np.sum(tr_base_s1)) < 20:
         return {}
 
+    if data.UNSURE == "shape2":
+        tr_base_s1 = tr_base_s1 & exp.single
     exp, pre = without_leftover_sky(exp, cfg, tr_base_s1, _return_pre=True)
     s1 = fit_rung2_stage1(exp, cfg, tr_base_s1, pre=pre)
     L_glob_40 = s1["L_glob_40"]
@@ -293,6 +296,7 @@ def jax_nonaffine_star_fields(
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
+            size_counts=exp.single[tr_idx] if data.UNSURE.startswith("shape") else None,
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]

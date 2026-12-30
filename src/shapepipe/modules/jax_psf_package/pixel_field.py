@@ -47,6 +47,7 @@ from shapepipe.modules.jax_psf_package.chromatic import (
     ChromaticConfig,
     resolve_exposure_chromatic,
 )
+from shapepipe.modules.jax_psf_package import data
 from shapepipe.modules.jax_psf_package.data import ExposureData
 from shapepipe.modules.jax_psf_package.gp_kernel import (
     BF_X_FAINT,
@@ -906,8 +907,9 @@ def fit_rung2_nonaffine_exposure(
     te_idx = np.flatnonzero(exp.reserve)
     N = exp.n_stars
 
-    exp, pre = without_leftover_sky(exp, cfg, tr_base, _return_pre=True)
-    s1 = fit_rung2_stage1(exp, cfg, tr_base, pre=pre)
+    tr_s1 = tr_base & exp.single if data.UNSURE == "shape2" else tr_base
+    exp, pre = without_leftover_sky(exp, cfg, tr_s1, _return_pre=True)
+    s1 = fit_rung2_stage1(exp, cfg, tr_s1, pre=pre)
     L_glob_40 = s1["L_glob_40"]
     s0_s1 = s1["s0_s1"]
     n_mod, N_pad = s1["n_mod"], s1["N_pad"]
@@ -935,6 +937,7 @@ def fit_rung2_nonaffine_exposure(
         use_brighter_fatter=cfg.use_brighter_fatter,
         chrom_shift_tr=chrom_ctx["shift"][tr_idx] if use_chrom else None,
         eb_max_stars=cfg.eb_max_stars,
+        size_counts=exp.single[tr_idx] if data.UNSURE.startswith("shape") else None,
     )
 
     pred_tot_3 = s2["pred_mean"]
