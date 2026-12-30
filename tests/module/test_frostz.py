@@ -502,6 +502,28 @@ def test_hsc_z_moment_loads_directly_or_via_fsps512_fallback(bundle_path, galaxi
     assert np.all(np.isfinite(res_v3["B_LN_HSC_Z"]))
 
 
+def test_training_weights_have_fixed_bins():
+    """Spectra at z = 3 share a bin with those at z = 2, and one more spectrum, at
+    a lower redshift and brighter than the rest, leaves the other weights alone."""
+    from shapepipe.modules.frostz_package.train import (
+        flat_weights,
+        lensing_r_weights,
+    )
+
+    rng = np.random.default_rng(1)
+    zs = np.r_[rng.uniform(0.3, 1.5, 3000), np.full(100, 2.0), 3.0]
+    mag = rng.uniform(20.0, 23.0, len(zs))
+    mag[-101:] = 22.0
+    shear_mag, ones = rng.uniform(20.0, 23.0, 5000), np.ones(5000)
+    for weigh in (flat_weights,
+                  lambda z, m: lensing_r_weights(z, m, shear_mag, ones)):
+        weights = weigh(zs, mag)
+        np.testing.assert_allclose(weights[-101:], weights[-1])
+        more = weigh(np.r_[zs, 0.013], np.r_[mag, 18.13])[:-1]
+        ratio = more / weights
+        np.testing.assert_allclose(ratio, ratio[0], rtol=0.01)
+
+
 def test_numba_survives_a_prior_far_from_the_likelihood(
     bundle_path, galaxies, tmp_path
 ):
