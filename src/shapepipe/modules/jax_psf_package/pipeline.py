@@ -176,6 +176,7 @@ def jax_nonaffine_star_fields(
       - ``B_loc``: ``(6, n_mod, n_mod)`` PSFEx degree-2 monomial basis, CCD-local,
       - ``grid``: ``(4, M, 19, 9)`` ``STAR_FIELD`` (slot 0: full + F->0 BF; slot 1: train-only at the BF reference magnitude; slot 2: full at that magnitude; slot 3: train-only + F->0 BF),
       - ``stamps``: ``(3, n_mod, n_mod)`` CCD-local ``STAR_FIELD_STAMPS``,
+      - ``star_sky``: ``(N, 3)`` position on the CCD and leftover sky [ADU] of each star,
       - ``sampling``, ``lanczos_a``, ``n_train``, ``chi2``, ``meta``, ``seconds``.
     """
     t0 = time.time()
@@ -417,6 +418,7 @@ def jax_nonaffine_star_fields(
             B_loc=B_loc_c,
             grid=grids[c],
             stamps=stamps_loc,
+            star_sky=np.column_stack([exp.pos_ccd, exp.sky])[exp.ccd == c],
             star_fit=star_fit_by_ccd.get(c),
             star_fit_meta=(
                 {**star_fit_meta, "has_reserve": True}
@@ -467,12 +469,14 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
 
 
 def write_jax_star_field(hdul, entry: dict) -> None:
-    """Append ``STAR_FIELD``, ``STAR_FIELD_STAMPS``, ``STAR_FIT``, and ``JPSF_*`` headers to an open ``.psf`` HDUList."""
-    for name in ("STAR_FIELD", "STAR_FIELD_STAMPS", sf_fit.STAR_FIT_HDU):
+    """Append ``STAR_FIELD``, ``STAR_FIELD_STAMPS``, ``STAR_SKY``, ``STAR_FIT``, and ``JPSF_*`` headers to an open ``.psf`` HDUList."""
+    for name in ("STAR_FIELD", "STAR_FIELD_STAMPS", sf_fit.STAR_SKY_HDU, sf_fit.STAR_FIT_HDU):
         if name in hdul:
             del hdul[name]
     hdul.append(fits.ImageHDU(entry["grid"].astype(np.float32), name="STAR_FIELD"))
     hdul.append(fits.ImageHDU(entry["stamps"].astype(np.float32), name="STAR_FIELD_STAMPS"))
+    if entry.get("star_sky") is not None:
+        hdul.append(fits.ImageHDU(entry["star_sky"].astype(np.float64), name=sf_fit.STAR_SKY_HDU))
     if entry.get("star_fit") is not None and entry.get("star_fit_meta") is not None:
         sf_fit.write_star_fit(hdul, entry["star_fit"], entry["star_fit_meta"], entry["ccd"])
     _write_jpsf_headers(hdul[1].header, entry.get("meta", {}))

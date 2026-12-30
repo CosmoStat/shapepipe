@@ -567,7 +567,8 @@ def without_leftover_sky(
     flux. The mean PSF is fitted within 20 pixels, so that mean also holds the
     star's own light farther out, which grows with its flux: a straight line in
     flux over the exposure's fitted stars gives it, and it stays in the stamp.
-    The sky does not depend on how the image's background was made.
+    The sky does not depend on how the image's background was made. ``sky`` of the
+    returned exposure holds it, for the held-out stars' own shapes.
     """
     pre = _prepare_padded_arrays(exp, cfg)
     m = _fit_mean_psf(exp, cfg, tr_base, pre=pre)
@@ -592,7 +593,9 @@ def without_leftover_sky(
         off = np.abs(level - wing * flux - const)
         use = pool & (off < 4.0 * np.median(off[use]))
     sky = sky - wing * flux[:, None, None]
-    out_exp = replace(exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32))
+    out_exp = replace(
+        exp, vignets=np.where(exp.masks, exp.vignets - sky, 0.0).astype(np.float32), sky=sky[:, 0, 0],
+    )
     return (out_exp, pre) if _return_pre else out_exp
 
 

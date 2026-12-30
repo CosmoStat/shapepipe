@@ -103,6 +103,10 @@ focal-plane frame). Its header stores the CCD id (`SF_CCD`), kernel name
 fitted star count (`SF_NSTAR`), the star-noise scale (`SF_EPS`), and the
 reference PSF size in arcsec² (`SF_TREF`).
 
+Its `STAR_SKY` image (one row per star of the CCD, held-out ones included: `X`, `Y`,
+leftover sky in ADU) is what the fit took off each star's stamp. The held-out stars'
+shapes (`HSM_*_STAR`) are measured without the same sky.
+
 The PSF fit has two stages, and pair-out residuals from
 `STAR_FIT` leave the two stars out of the second only. Its rho statistics
 therefore need a term for the first stage, measured once per version of the

@@ -721,6 +721,53 @@ def test_a_ccd_past_the_edge_of_the_gaia_colours_keeps_its_validation(tmp_path):
     assert len(fits.getdata(tmp_path / "validation_psf-2236653-5.fits", 2)) == 8
 
 
+def test_sky_left_in_the_stamps_does_not_change_a_held_out_stars_size(tmp_path):
+    """The fit takes a star's leftover sky off and validation takes off the same."""
+    from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
+
+    rng = np.random.default_rng(11)
+    names = {r: f"star_split_ratio_{r}-2236653-5.fits" for r in (90, 10)}
+    for r, n in ((90, 40), (10, 8)):
+        _write_synthetic_star_ldac(tmp_path / names[r], 5, rng, n_stars=n)
+    size = {}
+    for level in (0.0, 6.0):
+        out = tmp_path / f"sky{level:.0f}"
+        out.mkdir()
+        for name in names.values():
+            with fits.open(tmp_path / name) as hdul:
+                hdul[2].data["VIGNET"] = hdul[2].data["VIGNET"] + level
+                hdul.writeto(out / name)
+        run_standalone_rung2_exposure(
+            train_paths=[str(out / names[90])], reserve_paths=[str(out / names[10])],
+            out_psf_dir=str(out / "psf"), prior_mode="stack5", backend="cpu")
+        PSFExInterpolator(
+            str(out / "psf" / names[90].replace(".fits", ".psf")), str(out / names[10]),
+            str(out), "-2236653-5", _Log(), pos_params=["XWIN_IMAGE", "YWIN_IMAGE"],
+            star_thresh=12, chi2_thresh=5,
+        ).process_validation(psfex_cat_path=None)
+        cat = fits.getdata(out / "validation_psf-2236653-5.fits", 2)
+        size[level] = np.array([cat["HSM_T_STAR"], cat["HSM_T_PSF"]])
+    np.testing.assert_allclose(size[6.0], size[0.0], rtol=3e-4)
+
+
+def test_each_star_gets_its_own_sky_back(tmp_path):
+    """By position, whatever the order; the median for a star the fit did not
+    read; masked pixels stay masked; a model without the table changes nothing."""
+    from shapepipe.modules.psfex_interp_package.psfex_interp import without_star_sky
+
+    pos = np.array([[100.3, 200.1], [900.7, 50.2], [1500.0, 4000.0], [7.0, 7.0]])
+    table = np.column_stack([pos[[2, 0, 1]], [3.0, 1.0, 2.0]])
+    vignets = np.full((4, 5, 5), 10.0, np.float32)
+    vignets[:, 0, 0] = -1e30
+    psf, bare = tmp_path / "a.psf", tmp_path / "b.psf"
+    fits.HDUList([fits.PrimaryHDU(), fits.ImageHDU(table, name="STAR_SKY")]).writeto(psf)
+    fits.HDUList([fits.PrimaryHDU()]).writeto(bare)
+    out = without_star_sky(vignets, pos, psf)
+    np.testing.assert_allclose(out[:, 2, 2], [9.0, 8.0, 7.0, 8.0])
+    np.testing.assert_array_equal(out[:, 0, 0], vignets[:, 0, 0])
+    np.testing.assert_array_equal(without_star_sky(vignets, pos, bare), vignets)
+
+
 def test_the_stars_of_two_exposures_are_refused():
     from shapepipe.modules.jax_psf_package.data import load_exposure_from_files
 

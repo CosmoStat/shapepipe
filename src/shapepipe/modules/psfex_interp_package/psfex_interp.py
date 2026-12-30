@@ -17,9 +17,11 @@ import threading
 import numpy as np
 from astropy.io import fits
 from numba import njit
+from scipy.spatial import cKDTree
 
 from shapepipe.modules.psfex_reg_package.psfex_reg import _ccd_id_from_path
 from shapepipe.modules.psfex_reg_package.star_field import on_ccd_grid
+from shapepipe.modules.psfex_reg_package.star_fit import STAR_SKY_HDU
 from shapepipe.pipeline import file_io
 from shapepipe.utilities import threads
 
@@ -239,6 +241,26 @@ def star_field_stamps(hdu_list, pos, slot=GALAXY_SLOT):
         pos,
         slot=slot,
     )
+
+
+def without_star_sky(vignets, pos, dotpsf_path):
+    """Star ``vignets`` without the leftover sky that the PSF fit took off them.
+
+    The fit measures each star's sky, held-out stars included, and writes it to
+    ``STAR_SKY`` in the ``.psf`` file, so that a star's size is compared with a
+    model of the same sky. A star the fit did not read (on crowded CCDs it
+    draws some) gets the median of its CCD. A model without the table took
+    none off, and the vignets come back as they are.
+    """
+    with fits.open(dotpsf_path) as hdu_list:
+        if STAR_SKY_HDU not in hdu_list:
+            return vignets
+        x, y, level = hdu_list[STAR_SKY_HDU].data.astype(np.float64).T
+    if len(pos) == 0 or len(level) == 0:
+        return vignets
+    dist, near = cKDTree(np.column_stack((x, y))).query(np.asarray(pos, dtype=np.float64))
+    sky = np.where(dist < 0.01, level[near], np.median(level))
+    return np.where(vignets == -1e30, vignets, vignets - sky[:, None, None]).astype(vignets.dtype)
 
 
 def sextractor_vignet_offsets(pos, barycentre):
@@ -1572,7 +1594,14 @@ class PSFExInterpolator(object):
             self.galaxy_zeroflux_psf_shapes = _compute_psf_shapes_batch(
                 self.galaxy_zeroflux_PSFs, wcs_list
             )
-            self._get_starshapes(star_vign, wcs_list)
+            self._get_starshapes(
+                without_star_sky(
+                    star_vign,
+                    np.column_stack((star_dict["X"], star_dict["Y"])),
+                    self._dotpsf_path,
+                ),
+                wcs_list,
+            )
 
             if self._judge_reserve(star_dict.get("GAIA_BINARY")):
                 self._write_output_validation(star_dict)

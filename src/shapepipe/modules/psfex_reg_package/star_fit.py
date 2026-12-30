@@ -34,6 +34,8 @@ from shapepipe.modules.psfex_reg_package import psfex_reg as reg
 
 ARCMIN = 0.187 / 60.0  # arcmin per MegaCam pixel
 STAR_FIT_HDU = "STAR_FIT"
+# (N, 3) image: XWIN_IMAGE, YWIN_IMAGE and leftover sky [ADU] of each star of the CCD.
+STAR_SKY_HDU = "STAR_SKY"
 
 # Per-CCD STAR_FIT BinTableHDU column schema: (name, FITS format, numpy dtype).
 STAR_FIT_COLUMNS = (

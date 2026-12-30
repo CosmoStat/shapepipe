@@ -60,6 +60,7 @@ class ExposureData:
     chrom_valid: Optional[np.ndarray] = None
     external_reserve_ccds: frozenset[int] = field(default_factory=frozenset)
     single: Optional[np.ndarray] = None  # (N,) bool, certainly a single star; the others count for shape alone
+    sky: Optional[np.ndarray] = None  # (N,) float64, leftover sky taken off each stamp [ADU]; None before it is
 
     def __post_init__(self):
         if self.single is None:
