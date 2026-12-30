@@ -210,7 +210,7 @@ def _select_shear(d: dict[str, np.ndarray], require_five_band: bool, path: Path)
 def _recompute_moments(path: Path, d: dict[str, np.ndarray], sel: np.ndarray, bundle) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
     """Recompute (B_LN, V_DCR, B_LN_HSC_G) for selected rows from tractor_phot-<tile>.parquet."""
     import pyarrow.parquet as pq
-    from shapepipe.modules.frostz_package.frostz import BANDS
+    from shapepipe.modules.frostz_package import BANDS
 
     m = _TILE_RE.search(path.name)
     tr_path = path.parent / f"tractor_phot-{m.group(1)}.parquet"
@@ -266,7 +266,7 @@ def fit_from_catalogues(
 
     bundle = None
     if weights is not None:
-        from shapepipe.modules.frostz_package.frostz import FrostzBundle
+        from shapepipe.modules.frostz_package import FrostzBundle
         bundle = FrostzBundle(weights)
 
     def _process(args_ti: tuple[int, Path]):

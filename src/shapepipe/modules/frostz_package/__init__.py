@@ -8,10 +8,64 @@ Photometric redshifts and r-band spectral moments from Tractor photometry.
 
 :Output: ``frostz_sed-XXX-YYY.parquet``
 
-``frostz`` fits 1,000 galaxy templates on a redshift grid to the six-band
-fluxes. ``train`` makes the file of trained weights it runs on.
+Re-exports the standalone ``frostz`` package when installed, falling back to
+the decoupled in-tree copy until the external dependency is pinned.
 """
 
-from .frostz import BANDS, FrostzBundle
+try:
+    from frostz import (
+        BACKENDS,
+        BANDS,
+        BATCH,
+        FLUX_MODES,
+        JAX_BATCH,
+        MAG_PIVOT,
+        MAG_RANGE,
+        MIN_BANDS,
+        MOMENTS,
+        ODDS_HALF_WIDTH,
+        SUMMARIES,
+        FrostzBundle,
+        load_bundle,
+        load_frostz_sed,
+        object_ids,
+        prior_magnitude,
+    )
+except ImportError:
+    from .frostz import (
+        BACKENDS,
+        BANDS,
+        BATCH,
+        FLUX_MODES,
+        JAX_BATCH,
+        MAG_PIVOT,
+        MAG_RANGE,
+        MIN_BANDS,
+        MOMENTS,
+        ODDS_HALF_WIDTH,
+        SUMMARIES,
+        FrostzBundle,
+        load_bundle,
+        load_frostz_sed,
+        object_ids,
+        prior_magnitude,
+    )
 
-__all__ = ["BANDS", "FrostzBundle"]
+__all__ = [
+    "BACKENDS",
+    "BANDS",
+    "BATCH",
+    "FLUX_MODES",
+    "JAX_BATCH",
+    "MAG_PIVOT",
+    "MAG_RANGE",
+    "MIN_BANDS",
+    "MOMENTS",
+    "ODDS_HALF_WIDTH",
+    "SUMMARIES",
+    "FrostzBundle",
+    "load_bundle",
+    "load_frostz_sed",
+    "object_ids",
+    "prior_magnitude",
+]

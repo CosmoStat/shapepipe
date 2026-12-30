@@ -10,10 +10,10 @@ moments ``(b_ln, V_DCR)`` on the corrected SEDs, and writes a single
 
 Usage::
 
-    python -m shapepipe.modules.frostz_package.train build-templates \\
+    python -m frostz.train build-templates \\
         --work-dir work/ --out work/templates_fsps512.npz
 
-    python -m shapepipe.modules.frostz_package.train train \\
+    python -m frostz.train train \\
         --templates work/templates_fsps512.npz \\
         --spectra master_spectra.parquet \\
         --out frostz_bundle.npz
@@ -31,11 +31,12 @@ import jax
 import jax.numpy as jnp
 import numpy as np
 
-from shapepipe.modules.frostz_package.frostz import (
+from .frostz import (
     BANDS,
     MAG_PIVOT,
     MAG_RANGE,
 )
+from .moments import LAM_REF_HSC_G_NM, spectral_moments_from_sed
 
 N_GROUPS = 6
 LAM_MAX_REST_UM = 1.2
@@ -96,14 +97,7 @@ def igm_transmission(lam_obs_um, z):
 
 
 def r_band_moments(wave, f_nu, z_grid):
-    """Return ``(b_ln, V_DCR)`` of every template at every redshift node.
-
-    Uses the same function as the PSF stars, so both sit on one scale.
-    """
-    from shapepipe.modules.jax_psf_package.chromatic import (
-        spectral_moments_from_sed,
-    )
-
+    """Return ``(b_ln, V_DCR)`` of every template at every redshift node."""
     f_lam = f_nu / wave**2
     b_ln = np.empty((len(z_grid), len(f_nu)), np.float32)
     v_dcr = np.empty_like(b_ln)
@@ -117,8 +111,6 @@ def r_band_moments(wave, f_nu, z_grid):
 def hsc_g_moment(wave_um, f_nu, z_grid, response):
     """``-<ln(lam / LAM_REF_HSC_G_NM)>`` of every template's photons in Subaru g,
     at every redshift node. ``response`` is that band's ``resp_cube``."""
-    from shapepipe.modules.jax_psf_package.colour_term import LAM_REF_HSC_G_NM
-
     ln_lam = np.log(wave_um * 1e3 * (1 + z_grid[:, None]) / LAM_REF_HSC_G_NM)
     return (-(response * ln_lam) @ f_nu.T / (response @ f_nu.T)).astype(np.float32)
 

@@ -563,7 +563,12 @@ def test_fit_catalogue_uses_2d_table_for_ur_only_and_keeps_other_bands_exact(
 
     mag_r_dered = np.array([22.0, 22.5, 24.0, 23.0, 23.0, 23.0, 22.0, 23.0, 99.0], dtype=np.float64)
     bundle = load_bundle(bundle_path)
-    res_cat = bundle.fit_catalogue(cols, flux_mode="shape_weighted", mag_r_dered=mag_r_dered)
+    res_cat = bundle.fit_catalogue(
+        cols,
+        flux_mode="shape_weighted",
+        mag_r_dered=mag_r_dered,
+        ur_moments_fn=galaxy_ur_spectral_moments,
+    )
     res_raw = bundle.fit(
         base_f.astype(np.float32).astype(float),
         base_e.astype(np.float32).astype(float),
@@ -591,15 +596,34 @@ def test_fit_catalogue_uses_2d_table_for_ur_only_and_keeps_other_bands_exact(
         assert not res_cat["CHROM_VALID"][bad_idx]
         assert np.isnan(res_cat["B_LN"][bad_idx]) and np.isnan(res_cat["V_DCR"][bad_idx])
 
-    # Omitting mag_r_dered or using non-shape_weighted flux_mode leaves frostz untouched
-    res_nomag = bundle.fit_catalogue(cols, flux_mode="shape_weighted", mag_r_dered=None)
+    # Omitting mag_r_dered, ur_moments_fn, or using non-shape_weighted flux_mode leaves frostz untouched
+    res_nomag = bundle.fit_catalogue(
+        cols,
+        flux_mode="shape_weighted",
+        mag_r_dered=None,
+        ur_moments_fn=galaxy_ur_spectral_moments,
+    )
     np.testing.assert_array_equal(res_nomag["B_LN"], res_raw["B_LN"])
     np.testing.assert_array_equal(res_nomag["V_DCR"], res_raw["V_DCR"])
-    res_gaap = bundle.fit_catalogue(cols, flux_mode="gaap", mag_r_dered=mag_r_dered)
+    res_nofn = bundle.fit_catalogue(
+        cols, flux_mode="shape_weighted", mag_r_dered=mag_r_dered
+    )
+    np.testing.assert_array_equal(res_nofn["B_LN"], res_raw["B_LN"])
+    np.testing.assert_array_equal(res_nofn["V_DCR"], res_raw["V_DCR"])
+    res_gaap = bundle.fit_catalogue(
+        cols,
+        flux_mode="gaap",
+        mag_r_dered=mag_r_dered,
+        ur_moments_fn=galaxy_ur_spectral_moments,
+    )
     np.testing.assert_array_equal(res_gaap["B_LN"], res_raw["B_LN"])
 
     res_m3 = bundle.fit_catalogue(
-        cols, flux_mode="shape_weighted", min_bands=3, mag_r_dered=mag_r_dered
+        cols,
+        flux_mode="shape_weighted",
+        min_bands=3,
+        mag_r_dered=mag_r_dered,
+        ur_moments_fn=galaxy_ur_spectral_moments,
     )
     assert res_m3["CHROM_VALID"][0] and res_m3["CHROM_VALID"][6]
     assert not res_m3["CHROM_VALID"][1] and not res_m3["CHROM_VALID"][2]

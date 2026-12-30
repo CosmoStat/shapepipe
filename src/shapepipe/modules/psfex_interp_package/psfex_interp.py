@@ -878,7 +878,7 @@ def load_tile_sed(
     moments = galaxy_fallback_spectral_moments(mag_r_fb, n=n_obj)
     n_own = 0
     if frostz_sed:
-        from shapepipe.modules.frostz_package.frostz import load_frostz_sed
+        from shapepipe.modules.frostz_package import load_frostz_sed
 
         sed = load_frostz_sed(frostz_sed, data, tile)
         own = (

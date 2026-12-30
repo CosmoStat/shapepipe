@@ -1369,7 +1369,10 @@ class TractorPhotometry:
         # Optional Stage 3 -> Stage 4 in-memory fusion (zero Parquet round-trip
         # and zero second JAX/CUDA cold-start).
         if self.frostz_bundle_path is not None:
-            from shapepipe.modules.frostz_package.frostz import load_bundle
+            from shapepipe.modules.frostz_package import load_bundle
+            from shapepipe.modules.jax_psf_package.colour_term import (
+                galaxy_ur_spectral_moments,
+            )
 
             t_fz = time.perf_counter()
             if self.frostz_output_path is not None:
@@ -1395,6 +1398,7 @@ class TractorPhotometry:
                 flux_mode=self.frostz_flux_mode,
                 min_bands=self.frostz_min_bands,
                 mag_r_dered=mag_r_dered,
+                ur_moments_fn=galaxy_ur_spectral_moments,
             )
             fz_sec = time.perf_counter() - t_fz
             metadata["frostz_sec"] = float(fz_sec)
