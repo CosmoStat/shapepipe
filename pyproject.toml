@@ -47,6 +47,7 @@ dependencies = [
     "ngmix>=2.4",
     "metacal",               # METACAL_NOISE=fusion (FusionFilter)
     "jax>=0.12.1",           # CPU build; the `cuda` extra adds the GPU plugin
+    "frostz>=0.2",           # photometric redshifts
 ]
 
 
@@ -108,6 +109,9 @@ cs_util = { git = "https://github.com/CosmoStat/cs_util", branch = "develop" }
 # weightmask 0.4.1 with one commit on top: cosmic rays on galaxies are flagged
 # where they outnumber bright stars (astroai/weightmask#88).
 weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20343ebe86b670f6a10bae040f31328ae4" }
+# Photometric redshifts; not on PyPI. A new commit can change every redshift:
+# compare a tile before moving the pin.
+frostz = { git = "https://github.com/calumhrmurray/frostz", rev = "4f6237a3f375c662b084d29f62eddf8a6ab291ec" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv

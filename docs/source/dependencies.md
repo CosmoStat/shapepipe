@@ -17,6 +17,7 @@ Scientific stack:
 | [Astropy](https://www.astropy.org/) | {cite:p}`astropy:2013,astropy:2018` |
 | [GalSim](https://github.com/GalSim-developers/GalSim) | {cite:p}`rowe:15` |
 | [ngmix](https://github.com/aguinot/ngmix) | {cite:p}`sheldon:15` |
+| [frostz](https://github.com/calumhrmurray/frostz) | |
 | [MCCD](https://github.com/CosmoStat/mccd) | {cite:p}`liaudat:21` |
 | [ModOpt](https://cea-cosmic.github.io/ModOpt/) | {cite:p}`farrens:20` |
 | [python-pysap](https://github.com/CEA-COSMIC/pysap) | |
