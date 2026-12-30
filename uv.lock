@@ -1021,7 +1021,7 @@ wheels = [
 [[package]]
 name = "frostz"
 version = "0.2.0"
-source = { git = "https://github.com/calumhrmurray/frostz?rev=4f6237a3f375c662b084d29f62eddf8a6ab291ec#4f6237a3f375c662b084d29f62eddf8a6ab291ec" }
+source = { git = "https://github.com/calumhrmurray/frostz?branch=main#1fd164c18d7706de4600e89ef28477ac4949800b" }
 dependencies = [
     { name = "numpy" },
     { name = "scipy" },
@@ -4324,7 +4324,7 @@ requires-dist = [
     { name = "canfar" },
     { name = "cs-util", git = "https://github.com/CosmoStat/cs_util?branch=develop" },
     { name = "fitsio", marker = "extra == 'fitsio'" },
-    { name = "frostz", git = "https://github.com/calumhrmurray/frostz?rev=4f6237a3f375c662b084d29f62eddf8a6ab291ec" },
+    { name = "frostz", git = "https://github.com/calumhrmurray/frostz?branch=main" },
     { name = "galsim", specifier = ">=2.8" },
     { name = "h5py" },
     { name = "hats", specifier = ">=0.11.1" },

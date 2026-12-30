@@ -97,66 +97,14 @@ jobs:
           fi
           tee -a "$GITHUB_STEP_SUMMARY" < "$RUNNER_TEMP/decisions.md"
 
-      # Catches the class of regression where the image builds but a runtime
-      # tool (sextractor, psfex) is missing or unrunnable.
-      - name: Test — binaries
-        run: |
-          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          docker run --rm "$IMAGE" source-extractor --version
-          docker run --rm "$IMAGE" psfex --version
+      - name: Image tag for tests
+        id: test_image
+        run: echo "tag=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)" >> "$GITHUB_OUTPUT"
 
-      - name: Test — shapepipe entry point (read-only fs)
-        run: |
-          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          # --read-only + tmpfs /tmp emulates apptainer/SIF semantics: only
-          # /tmp is writable. shapepipe_run_example wraps shapepipe_run so
-          # the example tree gets copied into a mktemp workdir before running.
-          docker run --rm --read-only --tmpfs /tmp:rw "$IMAGE" shapepipe_run_example
-
-      # Verify the interactive tooling is present and runnable.
-      - name: Test — interactive tools
-        run: |
-          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          docker run --rm "$IMAGE" vim --version | head -n1
-          docker run --rm "$IMAGE" rg --version | head -n1
-
-      # Fast science guardrails first (tests/science) — the tier of controlled
-      # simulations with a known answer (e.g. the m-bias check: inject g1=0.02,
-      # recover after the metacal response, assert |m| < 5e-3). These run in
-      # seconds and gate scientific correctness, so we fire them as their own
-      # named check *before* the full suite: a regression that breaks the
-      # response correction or deconvolution fails here in seconds, with a
-      # clear signal, instead of being buried minutes deep in the full run.
-      # `-m "not slow"` keeps this the fast lane (the science tier holds only
-      # fast tests today; the filter makes the intent explicit and future-proof).
-      - name: Test — science guardrails (fast)
-        run: |
-          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          docker run --rm -e HYPOTHESIS_PROFILE=ci "$IMAGE" \
-            pytest -rX -m "not slow" --no-cov tests/science
-
-      # Run the remaining suite inside the shipped image: the same wheels,
-      # binaries, and Python (3.12) that production uses.
-      # tests/science runs in the step above, so it is left out here.
-      # pyproject's addopts add `--cov=shapepipe`; COVERAGE_FILE is set to /tmp
-      # in the image so it works on read-only filesystems too. The Hypothesis
-      # profile is explicit here so CI always uses the deterministic, capped
-      # property-test profile even if the default changes for local exploration.
-      - name: Test — pytest suite
-        run: |
-          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          docker run --rm -e HYPOTHESIS_PROFILE=ci -e SHAPEPIPE_ON_CANDIDE=0 "$IMAGE" pytest -rX --ignore=tests/science
-
-      # tests/workflow drives the Snakefile through snakemake's API. Snakemake
-      # is a host tool and stays out of the image (it wraps each job in the
-      # container), so the suite above leaves that directory out
-      # (the root conftest.py); here it is installed into this throwaway container
-      # at the host pin range (workflow/README.md) and the directory runs alone.
-      - name: Test — workflow DAG (snakemake)
-        run: |
-          IMAGE=$(echo "${{ steps.meta.outputs.tags }}" | head -n1)
-          docker run --rm -e SHAPEPIPE_ON_CANDIDE=0 "$IMAGE" bash -c \
-            "uv pip install \$(sed -n 's/^SNAKEMAKE=//p' workflow/bin/sp) && pytest -rX --no-cov tests/workflow"
+      - name: Test image
+        uses: ./.github/actions/test-image
+        with:
+          image: ${{ steps.test_image.outputs.tag }}
 
       # ----------------------------------------------------------------
       # Publish (push events only — never on pull_request, incl. forks).

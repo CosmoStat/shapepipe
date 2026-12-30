@@ -1,0 +1,103 @@
+name: Follow newest frostz
+
+# Checks whether calumhrmurray/frostz main has moved past uv.lock. If so,
+# refreshes uv.lock for frostz alone, builds the Docker image, runs every
+# suite including the v3-own parity gate, publishes the tested image to GHCR,
+# and fast-forwards edge. A no-op check takes ~10 seconds.
+on:
+  schedule:
+    - cron: "0 */2 * * *"
+  workflow_dispatch:
+
+concurrency:
+  group: bump-frostz
+  cancel-in-progress: false
+
+env:
+  REGISTRY: ghcr.io
+
+jobs:
+  bump:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      packages: write
+    steps:
+      - name: Checkout edge
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: edge
+
+      - name: Set up uv
+        uses: astral-sh/setup-uv@v5
+
+      - name: Refresh frostz in uv.lock
+        id: lock
+        run: |
+          uv lock --upgrade-package frostz
+          if git diff --quiet uv.lock; then
+            echo "changed=false" >> "$GITHUB_OUTPUT"
+            exit 0
+          fi
+          sha=$(grep -A 3 'name = "frostz"' uv.lock | sed -n 's/.*#\([0-9a-f]\{40\}\).*/\1/p' | head -n1)
+          tag="env-$(cat Dockerfile uv.lock | sha256sum | cut -c1-12)"
+          repo_lc=$(echo "$GITHUB_REPOSITORY" | tr '[:upper:]' '[:lower:]')
+          echo "changed=true" >> "$GITHUB_OUTPUT"
+          echo "frostz_sha=${sha}" >> "$GITHUB_OUTPUT"
+          echo "frostz_short=${sha:0:7}" >> "$GITHUB_OUTPUT"
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "image=${REGISTRY}/${repo_lc}" >> "$GITHUB_OUTPUT"
+          echo "frostz moved to ${sha} (image ${REGISTRY}/${repo_lc}:${tag})"
+
+      - name: Set up Docker Buildx
+        if: steps.lock.outputs.changed == 'true'
+        uses: docker/setup-buildx-action@f87e5991a6d7451dcb8d9637bfbc97413f497069 # v4.4.1
+        with:
+          driver-opts: network=host
+
+      - name: Build (load)
+        if: steps.lock.outputs.changed == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          load: true
+          tags: |
+            ${{ steps.lock.outputs.image }}:edge
+            ${{ steps.lock.outputs.image }}:${{ steps.lock.outputs.tag }}
+          cache-from: type=gha
+          cache-to: type=gha,mode=min
+
+      - name: Run all suites and frostz parity gate
+        if: steps.lock.outputs.changed == 'true'
+        uses: ./.github/actions/test-image
+        with:
+          image: ${{ steps.lock.outputs.image }}:${{ steps.lock.outputs.tag }}
+
+      - name: Log in to the Container registry
+        if: steps.lock.outputs.changed == 'true'
+        uses: docker/login-action@8aa5831fb8d48d8f76594c7ddde61ae58019f550 # v4.8.0
+        with:
+          registry: ${{ env.REGISTRY }}
+          username: ${{ github.actor }}
+          password: ${{ secrets.GITHUB_TOKEN }}
+
+      - name: Push tested image
+        if: steps.lock.outputs.changed == 'true'
+        uses: docker/build-push-action@c3c9e263c25d99ce0380d002d59b67737d91b0dc # v7.4.0
+        with:
+          context: .
+          push: true
+          tags: |
+            ${{ steps.lock.outputs.image }}:edge
+            ${{ steps.lock.outputs.image }}:${{ steps.lock.outputs.tag }}
+          cache-from: type=gha
+
+      - name: Fast-forward edge with updated uv.lock
+        if: steps.lock.outputs.changed == 'true'
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add uv.lock
+          git commit -m "Update frostz to ${{ steps.lock.outputs.frostz_short }}"
+          # Fast-forward only: if edge moved while tests ran, retry on the next run.
+          git push origin HEAD:refs/heads/edge

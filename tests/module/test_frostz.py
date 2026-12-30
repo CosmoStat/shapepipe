@@ -651,3 +651,56 @@ def test_fit_catalogue_uses_2d_table_for_ur_only_and_keeps_other_bands_exact(
     )
     assert res_m3["CHROM_VALID"][0] and res_m3["CHROM_VALID"][6]
     assert not res_m3["CHROM_VALID"][1] and not res_m3["CHROM_VALID"][2]
+
+
+@pytest.mark.parametrize("backend", ["numpy", "numba", "jax"])
+def test_v3_own_parity(backend):
+    """Real 188x512 v3-own weights agree with the frozen reference within rounding."""
+    import os
+    from pathlib import Path
+
+    env = os.environ.get("SP_FROSTZ_PARITY_BUNDLE", "").strip()
+    candidates = [
+        *( [Path(env)] if env else [] ),
+        Path("/n23data1/cdaley/unions-pipeline/inputs/aux/frostz_bundle-v3-own.npz"),
+    ]
+    bundle_file = next((p for p in candidates if p.is_file()), None)
+    if bundle_file is None:
+        pytest.skip("Set SP_FROSTZ_PARITY_BUNDLE to frostz_bundle-v3-own.npz")
+    if backend == "numba":
+        pytest.importorskip("numba")
+    if backend == "jax":
+        pytest.importorskip("jax")
+
+    ref_path = Path(__file__).parents[1] / "fixtures" / "frostz_reference.npz"
+    with np.load(ref_path) as data:
+        ref = {k: data[k] for k in data.files}
+
+    res = FrostzBundle(bundle_file).fit(
+        ref["flux"], ref["err"], ref["ok"], ref["mag"], seed=0, backend=backend
+    )
+    np.testing.assert_array_equal(res["NBAND"], ref["ref_NBAND"])
+    np.testing.assert_array_equal(res["CHROM_VALID"], ref["ref_CHROM_VALID"])
+
+    valid = ref["ref_CHROM_VALID"].astype(bool)
+    tol_max = (
+        dict(
+            Z_PHOT=1e-4, Z_SIGMA=1e-4, ODDS=1e-4,
+            B_LN=1e-5, V_DCR=1e-5, B_LN_HSC_G=1e-5, B_LN_HSC_Z=1e-5,
+            CHI2_MIN=1e-2,
+        )
+        if backend == "numpy"
+        else dict(
+            Z_PHOT=2e-3, Z_SIGMA=2e-3, ODDS=2e-3,
+            B_LN=2e-4, V_DCR=2e-4, B_LN_HSC_G=2e-4, B_LN_HSC_Z=2e-4,
+            CHI2_MIN=0.5,
+        )
+    )
+    for col, limit in tol_max.items():
+        got, exp = res[col], ref[f"ref_{col}"]
+        np.testing.assert_array_equal(np.isnan(got), np.isnan(exp), err_msg=col)
+        diff = np.abs(got[valid].astype(float) - exp[valid].astype(float))
+        assert float(diff.max()) <= limit, (
+            f"{backend} {col}: max={diff.max():.3e} > {limit:.3e}, "
+            f"med={np.median(diff):.3e}"
+        )

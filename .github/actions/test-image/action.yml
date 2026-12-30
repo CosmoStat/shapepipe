@@ -1,0 +1,76 @@
+name: Test ShapePipe Docker image
+description: Run binaries, read-only example, science guardrails, frostz parity, pytest suite, and Snakemake workflow DAG tests inside a built ShapePipe image.
+
+inputs:
+  image:
+    description: Local Docker image tag to test
+    required: true
+
+runs:
+  using: composite
+  steps:
+    # Catches the class of regression where the image builds but a runtime
+    # tool (sextractor, psfex) is missing or unrunnable.
+    - name: Test — binaries
+      shell: bash
+      run: |
+        docker run --rm "${{ inputs.image }}" source-extractor --version
+        docker run --rm "${{ inputs.image }}" psfex --version
+
+    - name: Test — shapepipe entry point (read-only fs)
+      shell: bash
+      run: |
+        # --read-only + tmpfs /tmp emulates apptainer/SIF semantics: only
+        # /tmp is writable. shapepipe_run_example wraps shapepipe_run so
+        # the example tree gets copied into a mktemp workdir before running.
+        docker run --rm --read-only --tmpfs /tmp:rw "${{ inputs.image }}" shapepipe_run_example
+
+    # Verify the interactive tooling is present and runnable.
+    - name: Test — interactive tools
+      shell: bash
+      run: |
+        docker run --rm "${{ inputs.image }}" vim --version | head -n1
+        docker run --rm "${{ inputs.image }}" rg --version | head -n1
+
+    # Fast science guardrails first (tests/science) — controlled simulations
+    # with a known answer that fail in seconds on a regression.
+    - name: Test — science guardrails (fast)
+      shell: bash
+      run: |
+        docker run --rm -e HYPOTHESIS_PROFILE=ci "${{ inputs.image }}" \
+          pytest -rX -m "not slow" --no-cov tests/science
+
+    # Real-weights frostz parity gate against the frozen 188x512 v3-own bundle:
+    # catches any redshift or PSF chromatic-moment drift beyond rounding.
+    - name: Test — frostz v3-own parity
+      shell: bash
+      run: |
+        BUNDLE="$RUNNER_TEMP/frostz_bundle-v3-own.npz"
+        curl -fsSL "https://github.com/CosmoStat/shapepipe/releases/download/frostz-weights-v3/frostz_bundle-v3-own.npz" -o "$BUNDLE"
+        docker run --rm \
+          -v "$BUNDLE:/tmp/frostz_bundle-v3-own.npz:ro" \
+          -e SP_FROSTZ_PARITY_BUNDLE=/tmp/frostz_bundle-v3-own.npz \
+          "${{ inputs.image }}" \
+          pytest -rX --no-cov tests/module/test_frostz.py -k test_v3_own_parity
+
+    # Run the remaining suite inside the shipped image: the same wheels,
+    # binaries, and Python (3.12) that production uses.
+    - name: Test — pytest suite
+      shell: bash
+      run: |
+        docker run --rm \
+          -v "$RUNNER_TEMP/frostz_bundle-v3-own.npz:/tmp/frostz_bundle-v3-own.npz:ro" \
+          -e SP_FROSTZ_PARITY_BUNDLE=/tmp/frostz_bundle-v3-own.npz \
+          -e HYPOTHESIS_PROFILE=ci \
+          -e SHAPEPIPE_ON_CANDIDE=0 \
+          "${{ inputs.image }}" \
+          pytest -rX --ignore=tests/science
+
+    # tests/workflow drives the Snakefile through snakemake's API. Snakemake
+    # is a host tool and stays out of the image, so install it in a throwaway
+    # container at the host pin range and run the directory alone.
+    - name: Test — workflow DAG (snakemake)
+      shell: bash
+      run: |
+        docker run --rm -e SHAPEPIPE_ON_CANDIDE=0 "${{ inputs.image }}" bash -c \
+          "uv pip install \$(sed -n 's/^SNAKEMAKE=//p' workflow/bin/sp) && pytest -rX --no-cov tests/workflow"
