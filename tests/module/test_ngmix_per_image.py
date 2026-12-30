@@ -388,18 +388,23 @@ def test_right_ascension_wraps(tmp_path, monkeypatch):
         assert np.allclose(rows["g1"], 0.2, atol=0.05), (t, rows["g1"])
 
 
-def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path):
+def test_a_cosmic_ray_on_a_galaxy_leaves_it_to_the_other_epochs(tmp_path, caplog):
     """A cosmic ray across a galaxy in one exposure, whose flags miss its
-    edge, neither splits the galaxy nor enters its fit; the catalogue records
-    where it is."""
+    edge, neither splits the galaxy nor enters its fit; the dropped epoch is
+    counted under footprint_defect and does not pollute the fitted epochs'
+    defect distances."""
     galaxy = [(2.0, 1.0, 6000.0, 0.4, 0.2, 0.0)]
-    hit = run(draw(tmp_path / "hit", galaxy, ray=0), [(2.0, 1.0)], (MID,))
+    with caplog.at_level("INFO", logger=LOG.name):
+        hit = run(draw(tmp_path / "hit", galaxy, ray=0), [(2.0, 1.0)], (MID,))
+    line = next(m for m in caplog.messages if m.startswith("epoch cuts:"))
+    counts = {k: int(v) for k, v in (w.split("=") for w in line.split()[2:])}
+    assert counts["footprint_defect"] == 1
     clean = run(draw(tmp_path / "clean", galaxy), [(2.0, 1.0)], (MID,))
     for t in nm.METACAL_TYPES:
         assert len(positions(hit[t])) == len(positions(clean[t])) == 1, t
         assert hit[t]["g1"] == pytest.approx(clean[t]["g1"], abs=0.03), t
         assert hit[t]["flux"] == pytest.approx(clean[t]["flux"], rel=0.04), t
-        assert hit[t]["n_epoch_interp"] == 1 and hit[t]["min_dist_interp"] <= 2
+        assert hit[t]["n_epoch_interp"] == 0 and hit[t]["min_dist_interp"] == -1
         assert hit[t]["n_epoch_model"] == 2 and clean[t]["n_epoch_model"] == 3
         assert clean[t]["n_epoch_interp"] == 0 and clean[t]["min_dist_interp"] == -1
 
@@ -824,3 +829,35 @@ def test_an_isolated_galaxy_reads_its_shear_unless_the_stamp_cuts_it(hlr, m_rang
     shear = np.mean([g[0.02, b][0] - g[-0.02, b][0] for b in (0.0, 90.0)]) / 0.04
     m = shear / np.mean([r for _, r in g.values()]) - 1
     assert m_range[0] < m < m_range[1], m
+
+
+def test_dropped_overscan_epoch_counts_footprint_defect_and_not_noisefill(
+    tmp_path, caplog
+):
+    """A galaxy whose centre sits on a wide defect in one of three epochs has
+    that epoch dropped by keep_epochs: footprint_defect counts it, and
+    min_dist_noisefill stays -1 rather than 0 from the dropped epoch."""
+    galaxies = [(0.0, 3.0, 4000.0, 0.3, 0.0, 0.0)]
+    root = draw(tmp_path / "overscan", galaxies)
+    # Mask a wide band covering the galaxy's centre on exposure 0 (like an
+    # untrimmed CCD's overscan margin) while leaving edge pixels valid so the
+    # 51x51 stamp is still extracted and then dropped by keep_epochs.
+    ra, dec = GRID.sky((0.0, 3.0))
+    px, py = _wcs(0).all_world2pix(np.column_stack([ra, dec]), 0)[0]
+    cy = int(round(py))
+    for kind, val in (("flag", 1), ("weight", 0.0)):
+        path = root / f"{kind}-200-0.fits"
+        with fits.open(path, mode="update") as hdul:
+            hdul[0].data[cy - 10:cy + 10, :] = val
+    with caplog.at_level("INFO", logger=LOG.name):
+        rows = run(root, [(0.0, 3.0)], (MID,))["noshear"]
+    assert len(rows) == 1
+    assert rows[0]["n_epoch_model"] == 2
+    assert rows[0]["min_dist_noisefill"] == -1.0
+    line = next(m for m in caplog.messages if m.startswith("epoch cuts:"))
+    counts = {k: int(v) for k, v in (w.split("=") for w in line.split()[2:])}
+    assert counts["footprint_defect"] == 1
+    assert counts["considered"] == 3
+    assert counts["objects_emptied"] == 0
+    assert counts["patches_not_searched"] == 0
+    assert counts["ccds_without_psf"] == 0

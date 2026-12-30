@@ -1945,7 +1945,7 @@ def _metacal_epochs(arrays, noise_table, psf_sigmas=None):
             *(np.array([o[k] for o in out]) for k in range(1, len(out[0]))))
 
 
-def detect_patch(gal_obs_list, owns, n_hsc=0):
+def detect_patch(gal_obs_list, owns, n_hsc=0, counts=None):
     """The rows of a patch's five metacalibrated images
     (:func:`.per_image_detection.patch_rows`). The last ``n_hsc`` observations
     are Subaru's."""
@@ -1958,7 +1958,10 @@ def detect_patch(gal_obs_list, owns, n_hsc=0):
         arrays["jac"], arrays["offset"], arrays["weight"],
         defect_masks(gal_obs_list), nvf, tables, sigma, n_hsc,
     )
-    return patch_rows(coadder, ims, owns)
+    rows = patch_rows(coadder, ims, owns)
+    if counts is not None:
+        counts["detections_dropped"] += coadder.n_dropped
+    return rows
 
 
 def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):

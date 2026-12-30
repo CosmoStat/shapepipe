@@ -1050,6 +1050,7 @@ class Coadder:
                  shape, bmasks, n_hsc=0):
         self.epochs = epochs
         self.n_r = len(epochs) - n_hsc
+        self.n_dropped = 0
         n = shape[0]
         scale = float(np.mean([np.sqrt(abs(np.linalg.det(e.jmat))) for e in epochs]))
         self.grid = grid = Grid(n, scale)
@@ -1208,6 +1209,7 @@ class Coadder:
                 | (rise(f_ex, sig_ex, *middle.T, *(r * point for r in RING)) < NSIG_RISE)
                 | self.disagree(images, t, *peaks.T, _ffts=ffts)
             )
+            self.n_dropped += int(drop.sum())
             for lab in np.array(found)[drop]:
                 labels[labels == lab] = -lab
                 del status[int(lab)]
@@ -1318,6 +1320,7 @@ def patch_rows(coadder, ims, owns):
             iy, ix = np.clip(np.rint(c).astype(int), 0, grid.n - 1)
             epochs = np.flatnonzero(coadder.wmap[t, :coadder.n_r, iy, ix] > 0)
             if len(epochs) == 0:
+                coadder.n_dropped += 1
                 continue
             rows.append(Row(
                 type=t, sky=uv, unshear=unshear, status=status[lab],

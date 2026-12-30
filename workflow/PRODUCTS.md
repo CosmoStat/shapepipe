@@ -59,10 +59,11 @@ from a tile object are the galaxies the tile's one detection missed, so
 dropping them selects on that detection, which does not respond to shear, and
 biases the shear.
 
-`tile_make_cat.json` counts the epochs that ngmix left out, by reason, under `epoch_cuts`: an
-epoch with too many masked pixels, one with a defect on the object's own footprint, a failed
-one, and the objects left with none. The counts are of vetoes in sequence, not of independent
-cuts.
+`tile_make_cat.json` counts what ngmix left out, by reason, under `epoch_cuts`: epochs
+considered, Subaru stamps with too many masked pixels, epochs left out by a defect or edge
+at the object's centre, failed epochs, objects left with none, patches not searched,
+detections dropped, and CCDs without a PSF. The counts are of vetoes in sequence, not of
+independent cuts.
 
 ## Stars
 

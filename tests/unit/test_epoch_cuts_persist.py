@@ -11,8 +11,11 @@ import pytest
 
 SCRIPTS = Path(__file__).resolve().parents[2] / "workflow" / "scripts"
 TILE = "259.283"
-COUNTS = dict(considered=100, masked_fraction=7, footprint_defect=3, failed=2,
-              objects_emptied=1)
+COUNTS = dict(
+    considered=100, masked_fraction=7, footprint_defect=3, failed=2,
+    objects_emptied=1, patches_not_searched=1, detections_dropped=12,
+    ccds_without_psf=2,
+)
 
 
 def load(name):
@@ -71,7 +74,10 @@ def test_make_cat_sums_its_chunks(tmp_path, monkeypatch):
     monkeypatch.setenv("NGMIX_N_CHUNKS", "2")
     record, ok = completeness.build_manifest("tile_make_cat", root, TILE)
     assert ok
-    assert record["epoch_cuts"]["totals"] == {k: 2 * v for k, v in COUNTS.items()}
+    assert record["epoch_cuts"]["totals"] == {
+        k: (v if k in epoch.TILE_WIDE_FIELDS else 2 * v)
+        for k, v in COUNTS.items()
+    }
     (root / "manifests/tile_ngmix_2.json").unlink()
     record, ok = completeness.build_manifest("tile_make_cat", root, TILE)
     assert not ok and "epoch_cuts" not in record

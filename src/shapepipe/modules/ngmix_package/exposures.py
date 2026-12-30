@@ -331,12 +331,16 @@ class Exposures:
             for kind, directories in image_dirs.items()
         }
         self._psfs = psfs
+        self._w_log = w_log
         self._ccds = []
+        self.n_ccd_no_psf = 0
+        self.declined_psfs = {}
         for exp in wcs_log.names():
             for ccd, entry in enumerate(wcs_log[exp]):
                 name = f"{exp}-{ccd}"
                 if name not in psfs:
                     w_log.info(f"No PSF for exposure {exp} CCD {ccd}")
+                    self.n_ccd_no_psf += 1
                     continue
                 self._ccds.append((name, entry["WCS"], entry["header"]))
         corner = np.array(
@@ -474,6 +478,9 @@ class Exposures:
                 size,
             )
             if isinstance(psfs, str):
+                if name not in self.declined_psfs:
+                    self.declined_psfs[name] = psfs
+                    self._w_log.info(f"PSF declined for {name}: {psfs}")
                 continue
             planes = self._planes(name)
             used.add(name)

@@ -153,7 +153,10 @@ def test_zero_object_tile_modules_and_publication(
         assert all(d.shape[0] == 0 for d in h5.values())
     made = manifest("tile_make_cat")
     assert made["epoch_cuts"]["totals"] == dict(
-        considered=0, masked_fraction=0, footprint_defect=0, failed=0, objects_emptied=0)
+        considered=0, masked_fraction=0, footprint_defect=0, failed=0,
+        objects_emptied=0, patches_not_searched=0, detections_dropped=0,
+        ccds_without_psf=11,
+    )
     # Same persistent products as the publication rule.
     published = products_dir / "tiles" / tile[:2] / tile
     published.mkdir(parents=True)

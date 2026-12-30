@@ -452,7 +452,7 @@ class Postage_stamp:
         self.hsc_failure = None
 
     def keep_epochs(self, names):
-        """Drop epochs not in ``names`` while keeping recorded defect diagnostics."""
+        """Drop epochs not in ``names``."""
         keep = [name in names for name in self.epoch_names]
         for key in (
             "gals", "psfs", "weights", "flags", "bkg_rms", "jacobs", "offsets",
@@ -537,6 +537,7 @@ class HscBand:
         self.offset = self._coadd.offset
         self._wcs = galsim.fitswcs.AstropyWCS(wcs=self._coadd.wcs)
         self._pixel_scale = 3600 * np.sqrt(proj_plane_pixel_area(self._coadd.wcs))
+        self.n_masked_fraction = 0
 
     def stamps(self, ra, dec, noise, b_ln=None):
         """Yield a stamp dict per position, or ``None`` where unusable.
@@ -561,7 +562,11 @@ class HscBand:
         for k in range(len(b.valid)):
             weight = b.weight[k]
             defect = (weight <= 0) | (b.flag[k] != 0)
-            if not b.valid[k] or defect.mean() > EPOCH_MASKED_FRACTION_CUT:
+            if not b.valid[k]:
+                yield None
+                continue
+            if defect.mean() > EPOCH_MASKED_FRACTION_CUT:
+                self.n_masked_fraction += 1
                 yield None
                 continue
             psf = b.psf[k]
@@ -963,6 +968,9 @@ class Ngmix:
             + f" {n_ngmix_fail} fit failed,"
             + f" {n_fitted} fitted"
         )
+        tally["ccds_without_psf"] = (
+            self._exposures.n_ccd_no_psf + len(self._exposures.declined_psfs)
+        )
         self._w_log.info(
             "epoch cuts:"
             + f" considered={tally['considered']}"
@@ -970,6 +978,9 @@ class Ngmix:
             + f" footprint_defect={tally['footprint_defect']}"
             + f" failed={tally['failed']}"
             + f" objects_emptied={tally['emptied']}"
+            + f" patches_not_searched={tally['patches_not_searched']}"
+            + f" detections_dropped={tally['detections_dropped']}"
+            + f" ccds_without_psf={tally['ccds_without_psf']}"
         )
         log_run_health(self._w_log, tally["iterated"], n_fitted, n_flagged)
         for band in self._hsc_paths:
@@ -1036,7 +1047,9 @@ class Ngmix:
                     batch[k], grid.plane(*offset_sky(ra[k], dec[k], *uv.T))
                 )
 
-            found = backend.detect([stamps[k] for k in seen], [owner(k) for k in seen])
+            found = backend.detect(
+                [stamps[k] for k in seen], [owner(k) for k in seen], counts=tally,
+            )
             items = []
             for k, rows in zip(seen, found):
                 for name, err in stamps[k].epoch_failures:
@@ -1051,6 +1064,7 @@ class Ngmix:
                         + f" {batch[k]} not searched:"
                         + f" {type(rows).__name__}: {rows}"
                     )
+                    tally["patches_not_searched"] += 1
                     tally["no_epoch"] += 1
                     continue
                 for row in rows:
@@ -1099,6 +1113,10 @@ class Ngmix:
                 groups, fitted, nearest, ra_s, dec_s, *hsc_stamps.values()
             ):
                 if not stamp.gals:
+                    if stamp.epoch_failures:
+                        tally["considered"] += len(stamp.epoch_failures)
+                        tally["failed"] += len(stamp.epoch_failures)
+                        tally["emptied"] += 1
                     tally["no_epoch"] += 1
                     continue
                 tally["considered"] += len(stamp.gals) + len(stamp.epoch_failures)
@@ -1106,23 +1124,29 @@ class Ngmix:
                     band: cut for band, cut in zip(hsc_stamps, on_hsc)
                     if cut is not None
                 }
+                rows = [items[i] for i in idx_group]
+                for row, sky in rows:
+                    place(row, *sky_offset(ra0, dec0, *sky))
+                prior, rng = object_prior(stamp)
+                n_before = len(stamp.gals)
+                stamp.keep_epochs(set().union(*(row["epochs"] for row, _ in rows)))
+                tally["footprint_defect"] += n_before - len(stamp.gals)
+                if not stamp.gals:
+                    tally["emptied"] += 1
+                    tally["no_epoch"] += 1
+                    continue
                 for planes in zip(stamp.weights, stamp.flags, stamp.bkg_rms):
                     defect = defect_mask(*planes, weight_source=self._weight_source)
                     stamp.record_defects(
                         defect, interpolated_defects(defect, planes[1])
                     )
-                rows = [items[i] for i in idx_group]
-                for row, sky in rows:
-                    place(row, *sky_offset(ra0, dec0, *sky))
-                prior, rng = object_prior(stamp)
-                stamp.keep_epochs(set().union(*(row["epochs"] for row, _ in rows)))
-                if not stamp.gals:
-                    tally["no_epoch"] += 1
-                    continue
                 yield ObjectJob(
                     tile_cat.obj_id[i_tile], i_tile, stamp, prior, rng,
                     [row for row, _ in rows],
                 )
+        tally["masked_fraction"] += sum(
+            getattr(coadd, "n_masked_fraction", 0) for coadd in hsc.values()
+        )
 
 
 def _group_detections(pts, radius, max_offset=1.0):
@@ -1540,7 +1564,7 @@ class NumbaBackend:
         """Fit each job: a PerImageResult/MetacalResult, or the exception raised."""
         return [self._fit(job) for job in jobs]
 
-    def detect(self, stamps, owners):
+    def detect(self, stamps, owners, counts=None):
         """Detect rows on each metacalibrated patch."""
         from shapepipe.modules.ngmix_package import numba_metacal
 
@@ -1549,7 +1573,8 @@ class NumbaBackend:
             try:
                 obs = patch_observations(stamp, self._weight_source)
                 rows = named_epochs(
-                    numba_metacal.detect_patch(obs, owns, len(stamp.hsc)), stamp
+                    numba_metacal.detect_patch(obs, owns, len(stamp.hsc), counts=counts),
+                    stamp,
                 )
             except Exception as err:
                 rows = err
@@ -1589,7 +1614,7 @@ class JaxBackend(NumbaBackend):
 
         self._run = one_at_a_time
 
-    def detect(self, stamps, owners):
+    def detect(self, stamps, owners, counts=None):
         from ngmix.gexceptions import BootPSFFailure
         from shapepipe.modules.ngmix_package import per_image_detection as pid
         from shapepipe.modules.ngmix_package.batches import obs_arrays
@@ -1617,6 +1642,8 @@ class JaxBackend(NumbaBackend):
             out[k] = named_epochs(
                 pid.patch_rows(coadder, m["images"][:, :n_e], owners[k]), stamps[k]
             )
+            if counts is not None:
+                counts["detections_dropped"] += coadder.n_dropped
         return out
 
     def _retry_on_r(self, jobs, out, retry_items):

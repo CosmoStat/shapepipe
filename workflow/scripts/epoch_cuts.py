@@ -7,8 +7,18 @@ import json
 import re
 from pathlib import Path
 
-FIELDS = ("considered", "masked_fraction", "footprint_defect", "failed",
-          "objects_emptied")
+FIELDS = (
+    "considered",
+    "masked_fraction",
+    "footprint_defect",
+    "failed",
+    "objects_emptied",
+    "patches_not_searched",
+    "detections_dropped",
+    "ccds_without_psf",
+)
+# Per-tile rather than per-chunk counts: every chunk opens the same Exposures.
+TILE_WIDE_FIELDS = frozenset({"ccds_without_psf"})
 
 
 def parse_epoch_cuts(text):
@@ -38,5 +48,12 @@ def gather_manifests(tile_dir, n_chunks):
         "schema_version": 2,
         "n_chunks": n_chunks,
         "chunks": chunks,
-        "totals": {f: sum(c[f] for c in chunks.values()) for f in FIELDS},
+        "totals": {
+            f: (
+                max((c[f] for c in chunks.values()), default=0)
+                if f in TILE_WIDE_FIELDS
+                else sum(c[f] for c in chunks.values())
+            )
+            for f in FIELDS
+        },
     }
