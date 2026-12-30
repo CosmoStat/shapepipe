@@ -709,6 +709,7 @@ class SaveCatalogue:
             self._add2dict("NGMIX_N_EPOCH_INTERP", np.zeros(n_obj))
             self._add2dict("NGMIX_MIN_DIST_INTERP", np.full(n_obj, -1.0))
             self._add2dict("NGMIX_MIN_DIST_NOISEFILL", np.full(n_obj, -1.0))
+            self._add2dict("NGMIX_IVAR_R", np.zeros(n_obj, dtype=np.float32))
 
         prefix = f"NGMIX{m}"
 
@@ -845,6 +846,40 @@ class SaveCatalogue:
                 )
                 for out, values in ngmix_defects.items():
                     self._output_dict[out][found] = values[src_idx]
+                if "ivar_r" in first:
+                    self._output_dict["NGMIX_IVAR_R"][found] = (
+                        first["ivar_r"][src_idx].astype(np.float32)
+                    )
+
+        if not moments:
+            n_ivar_slots = 0
+            while f"exp_id_{n_ivar_slots + 1}" in first:
+                n_ivar_slots += 1
+            if n_ivar_slots:
+                self._ngmix_exp_id = np.full(
+                    (n_obj, n_ivar_slots), -1, dtype=np.int32
+                )
+                self._ngmix_exp_ccd = np.full(
+                    (n_obj, n_ivar_slots), -1, dtype=np.int32
+                )
+                self._ngmix_exp_ivar = np.zeros(
+                    (n_obj, n_ivar_slots), dtype=np.float32
+                )
+                if found.any():
+                    for k in range(n_ivar_slots):
+                        self._ngmix_exp_id[found, k] = (
+                            first[f"exp_id_{k + 1}"][src_idx].astype(np.int32)
+                        )
+                        self._ngmix_exp_ccd[found, k] = (
+                            first[f"exp_ccd_{k + 1}"][src_idx].astype(np.int32)
+                        )
+                        self._ngmix_exp_ivar[found, k] = (
+                            first[f"exp_ivar_{k + 1}"][src_idx].astype(np.float32)
+                        )
+            else:
+                self._ngmix_exp_id = None
+                self._ngmix_exp_ccd = None
+                self._ngmix_exp_ivar = None
 
         if per_image and not moments:
             for key in self._key_ends:
@@ -856,22 +891,38 @@ class SaveCatalogue:
 
         # Columns of a fit joint with Subaru's coadds (ngmix HSC_Z_DIR and
         # HSC_G_DIR): NGMIX_SNR_R, and for each band NGMIX_HSC_<B>,
-        # NGMIX_SNR_<B> and NGMIX_FLUX[_ERR]_<B> per metacal type, and the
-        # PSF in it on the row's stamp, which every table holds alike. A fit
-        # that did not take the band has HSC_<B> 0 and NaN S/N and flux; the
-        # PSF is NaN only where the stamp has none in the band.
+        # NGMIX_SNR_<B> and NGMIX_FLUX[_ERR]_<B> per metacal type, plus per-stamp
+        # PSF, calibrated sky inverse variance (NGMIX_IVAR_<B>, float32, 0 where
+        # absent), and contributing visit count (NGMIX_N_VISITS_<B>, int16, 0
+        # where absent), which every table holds alike. A fit that did not take
+        # the band has HSC_<B> 0 and NaN S/N and flux; the PSF is NaN only where
+        # the stamp has none in the band.
         bands = [band for band in HSC_BANDS if f"hsc_{band}" in first]
         for key in self._key_ends if bands else ():
             data = tables[key]
             for col in ["s2n_r", *(c for b in bands for c in hsc_columns(b))]:
-                if "psf" not in col:
+                per_stamp = (
+                    "psf" in col
+                    or col.startswith("ivar_")
+                    or col.startswith("n_visits_")
+                )
+                if not per_stamp:
                     out = f"{col.upper().replace('S2N', 'SNR')}_{key}"
                 elif key == "NOSHEAR":
                     out = col.upper()
                 else:
                     continue
-                values = np.full(n_obj, 0 if col.startswith("hsc") else np.nan)
-                values[found] = data[col][src_idx]
+                if col.startswith("ivar_"):
+                    values = np.zeros(n_obj, dtype=np.float32)
+                    if col in data:
+                        values[found] = data[col][src_idx].astype(np.float32)
+                elif col.startswith("n_visits_"):
+                    values = np.zeros(n_obj, dtype=np.int16)
+                    if col in data:
+                        values[found] = data[col][src_idx].astype(np.int16)
+                else:
+                    values = np.full(n_obj, 0 if col.startswith("hsc") else np.nan)
+                    values[found] = data[col][src_idx]
                 self._add2dict(f"NGMIX_{out}", values)
 
         return None
@@ -942,9 +993,15 @@ class SaveCatalogue:
             ("HSM_M4_2_PSF", -10.0, float),
             ("HSM_RHO4_PSF", -1.0, float),
         ]
-        # Per-epoch exposure ID and CCD number, slot-aligned with HSM_*_PSF_n;
-        # -1 marks an empty slot (the CCD_N sentinel convention).
-        epoch_id_cols = [("EXP_ID", -1, "int32"), ("CCD", -1, "int32")]
+        # Per-epoch exposure ID, CCD number, and calibrated sky inverse
+        # variance, slot-aligned with HSM_*_PSF_n; -1 marks an empty ID/CCD
+        # slot and 0.0 (float32, matching HSM_T_PSF_n) marks an empty or
+        # dropped-epoch EXP_IVAR slot.
+        epoch_id_cols = [
+            ("EXP_ID", -1, "int32"),
+            ("CCD", -1, "int32"),
+            ("EXP_IVAR", 0.0, np.float32),
+        ]
 
         self._output_dict = {
             f"{name}_{idx + 1}": np.full(n_obj, fill, dtype=dtype)
@@ -1000,6 +1057,22 @@ class SaveCatalogue:
                             arr[idx] = val
         finally:
             conn.close()
+
+        ngmix_exp_id = getattr(self, "_ngmix_exp_id", None)
+        if epoch_slots and n_slots > 0 and ngmix_exp_id is not None:
+            ngmix_exp_ccd = self._ngmix_exp_ccd
+            ngmix_exp_ivar = self._ngmix_exp_ivar
+            for ep1 in range(1, n_slots + 1):
+                exp_id = self._output_dict[f"EXP_ID_{ep1}"][:, None]
+                ccd = self._output_dict[f"CCD_{ep1}"][:, None]
+                match = (
+                    (ngmix_exp_id == exp_id)
+                    & (ngmix_exp_ccd == ccd)
+                    & (exp_id >= 0)
+                )
+                self._output_dict[f"EXP_IVAR_{ep1}"] = np.where(
+                    match, ngmix_exp_ivar, np.float32(0.0)
+                ).sum(axis=1, dtype=np.float32)
 
         if not seen.all():
             miss_idx = int(np.flatnonzero(~seen)[0])

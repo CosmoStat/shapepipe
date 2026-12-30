@@ -36,3 +36,8 @@ NGMIX_T_PSF_ORIG_Z
 NGMIX_G1_PSF_RECONV_Z
 NGMIX_G2_PSF_RECONV_Z
 NGMIX_T_PSF_RECONV_Z
+
+# z-band calibrated sky inverse variance [uJy^-2 arcsec^2] and contributing HSC
+# visit count at the stamp position (0 when absent/unusable)
+NGMIX_IVAR_Z
+NGMIX_N_VISITS_Z

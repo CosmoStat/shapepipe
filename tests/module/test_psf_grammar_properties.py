@@ -182,7 +182,8 @@ _SHEAR = "NOSHEAR|1P|1M|2P|2M"
 GRAMMAR_RE = re.compile(
     rf"^NGMIXm?_(?:{_COMPONENT})(?:_ERR)?(?:_(?:{_OBJECT}))?_(?:{_SHEAR})$"
     rf"|^NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH"
-    rf"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL)$"
+    rf"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL"
+    rf"|IVAR_[RGZ]|N_VISITS_[GZ])$"
 )
 
 # The shipped final-catalogue param files, two levels up from tests/module/.
@@ -422,7 +423,8 @@ FROZEN_GRAMMAR_RE = re.compile(
     r"NGMIXm?_(?:G1|G2|T|SNR|FLUX|MAG|FLAGS)(?:_ERR)?"
     r"(?:_(?:PSF_ORIG|PSF_RECONV))?_(?:NOSHEAR|1P|1M|2P|2M)"
     r"|NGMIXm?_(?:MCAL_FLAGS|MCAL_TYPES_FAIL|N_EPOCH"
-    r"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL)"
+    r"|N_EPOCH_FAILED|N_EPOCH_INTERP|MIN_DIST_INTERP|MIN_DIST_NOISEFILL"
+    r"|IVAR_[RGZ]|N_VISITS_[GZ])"
     # HSM: g-type, explicit PSF/PSF_GAL/PSF_GAL_ZEROFLUX/STAR object,
     # singular FLAG; the multi-epoch sink in make_cat._save_psf_data appends a bare epoch index.
     r"|HSM_(?:G1|G2|T|M4_1|M4_2|RHO4)_(?:PSF_GAL_ZEROFLUX|PSF_GAL|PSF|STAR)(?:_\d+)?"

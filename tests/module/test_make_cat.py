@@ -1393,3 +1393,136 @@ def test_chunk_path_changes_the_run_directory_alone():
     assert make_cat.chunk_path(first, 12) == first.replace("Ng1u", "Ng12u")
     with pytest.raises(ValueError, match="run directory"):
         make_cat.chunk_path("/scratch/tiles/21/ngmix-210-282.fits", 2)
+
+
+def test_shear_free_calib_cols_units_alignment_and_params(tmp_path):
+    """NGMIX_IVAR_{R,G,Z}, EXP_IVAR_1..12, and NGMIX_N_VISITS_{G,Z}:
+    1. calibrated_sky_ivar is identical across MegaCam r (0.1857\", ZP 30) and
+       HSC g/z (0.168\", ZP 27) for equal sky flux variance per arcsec^2, and
+       invariant under 2x2 pixel rebinning.
+    2. EXP_IVAR_1..12 aligns 1-to-1 with EXP_ID_1..12 / CCD_1..12 / HSM_T_PSF_1..12,
+       sums to NGMIX_IVAR_R for kept epochs, and fills 0.0 (float32) for dropped
+       epochs, unused slots, and never-fit objects.
+    3. NGMIX_N_VISITS_{G,Z} (int16) and NGMIX_IVAR_{G,Z} (float32) flow through
+       make_cat and are listed in the shipped final_cat*.param files.
+    """
+    import galsim
+
+    from shapepipe.modules.ngmix_package.ngmix import calibrated_sky_ivar
+    from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
+
+    # 1. Exact unit consistency across r (0.1857", ZP 30) and g/z (0.168", ZP 27)
+    sky_var_ujy2_per_arcsec2 = 0.04  # 0.2 uJy / arcsec sky RMS
+    expected_ivar = 1.0 / sky_var_ujy2_per_arcsec2  # 25.0 uJy^-2 arcsec^2
+
+    for band, pix_scale in (("r", 0.1857), ("g", 0.168), ("z", 0.168)):
+        s_b = float(counts_to_ujy_factor(band, 0.0))
+        pix_area = pix_scale ** 2
+        # var_counts_per_pix = (sky_var_ujy2_per_arcsec2 * pix_area) / s_b**2
+        w_sky = (s_b ** 2) / (sky_var_ujy2_per_arcsec2 * pix_area)
+        wcs = galsim.PixelScale(pix_scale)
+        npt.assert_allclose(
+            calibrated_sky_ivar(w_sky, wcs, band), expected_ivar, rtol=1e-12
+        )
+        # 2x2 rebinning: 4x pixel area, 1/4 sky ivar per pixel -> identical ivar
+        wcs_2x = galsim.PixelScale(2.0 * pix_scale)
+        npt.assert_allclose(
+            calibrated_sky_ivar(w_sky / 4.0, wcs_2x, band),
+            expected_ivar,
+            rtol=1e-12,
+        )
+
+    # 2. End-to-end ngmix -> make_cat alignment for EXP_IVAR_1..12, NGMIX_IVAR_*,
+    #    and NGMIX_N_VISITS_*
+    obj_ids = np.array([101, 202])  # 101 fitted, 202 never fit
+    res = _metacal_result(101)
+    res["ivar_r"] = 18.5
+    # Reversed order relative to galaxy_psf, and 2358123-3 dropped by ngmix
+    res["exp_ivars"] = [(2113864, 7, 7.25), (2229900, 12, 11.25)]
+    for band, iv, nv in (("g", 42.5, 4), ("z", 31.0, 2)):
+        for c in hsc_columns(band):
+            if "psf" in c:
+                res[c] = 0.15
+        res[f"ivar_{band}"] = iv
+        res[f"n_visits_{band}"] = nv
+        for t in SHEAR_EXTS_LOWER:
+            res[t][f"hsc_{band}"] = 1
+            res[t][f"s2n_{band}"] = 10.0
+            res[t][f"flux_{band}"] = 5.0
+            res[t][f"flux_err_{band}"] = 0.5
+
+    ngmix_inst = Ngmix(
+        "", str(tmp_path), "-000-000", 30.0, _NullLogger(),
+        exposures=None, hsc_paths={"g": "", "z": ""},
+    )
+    ngmix_inst.save_results(ngmix_inst.compile_results([res]))
+    ngmix_path = ngmix_inst.get_output_path(str(tmp_path))
+
+    psf_path = tmp_path / "galaxy_psf.sqlite"
+    _write_galaxy_psf_cat(
+        psf_path,
+        {
+            "101": {
+                "2229900-12": _psf_epoch(0.01, -0.01, 0.12),
+                "2113864-7": _psf_epoch(0.02, -0.02, 0.15),
+                "2358123-3": _psf_epoch(0.03, -0.03, 0.18),  # dropped by ngmix
+            },
+            "202": {
+                "2229900-12": _psf_epoch(0.01, -0.01, 0.12),
+            },
+        },
+    )
+
+    final_cat = {"NUMBER": obj_ids, "N_EPOCH": np.array([3, 1])}
+    sc = SaveCatalogue(final_cat, len(obj_ids), _NullLogger())
+    assert sc.process("ngmix", make_cat.read_chunks(ngmix_path)) is None
+    assert sc.process("psf", str(psf_path), n_epoch_slots=12, epoch_slots=True) is None
+
+    assert final_cat["NGMIX_IVAR_R"].dtype == np.float32
+    assert final_cat["NGMIX_IVAR_G"].dtype == np.float32
+    assert final_cat["NGMIX_IVAR_Z"].dtype == np.float32
+    assert final_cat["NGMIX_N_VISITS_G"].dtype == np.int16
+    assert final_cat["NGMIX_N_VISITS_Z"].dtype == np.int16
+    npt.assert_allclose(final_cat["NGMIX_IVAR_R"], [18.5, 0.0], rtol=1e-6)
+    npt.assert_allclose(final_cat["NGMIX_IVAR_G"], [42.5, 0.0], rtol=1e-6)
+    npt.assert_allclose(final_cat["NGMIX_IVAR_Z"], [31.0, 0.0], rtol=1e-6)
+    npt.assert_array_equal(final_cat["NGMIX_N_VISITS_G"], [4, 0])
+    npt.assert_array_equal(final_cat["NGMIX_N_VISITS_Z"], [2, 0])
+
+    # Slot-aligned with EXP_ID_1..12: slot 1 is 2229900-12 (11.25),
+    # slot 2 is 2113864-7 (7.25), slot 3 is dropped (0.0), slots 4..12 unused (0.0)
+    assert final_cat["EXP_ID_1"][0] == 2229900
+    assert final_cat["EXP_ID_2"][0] == 2113864
+    assert final_cat["EXP_ID_3"][0] == 2358123
+    assert final_cat["EXP_IVAR_1"].dtype == np.float32
+    npt.assert_allclose(final_cat["EXP_IVAR_1"], [11.25, 0.0], rtol=1e-6)
+    npt.assert_allclose(final_cat["EXP_IVAR_2"], [7.25, 0.0], rtol=1e-6)
+    npt.assert_allclose(final_cat["EXP_IVAR_3"], [0.0, 0.0])
+    for k in range(4, 13):
+        npt.assert_allclose(final_cat[f"EXP_IVAR_{k}"], [0.0, 0.0])
+    npt.assert_allclose(
+        sum(final_cat[f"EXP_IVAR_{k}"][0] for k in range(1, 13)),
+        final_cat["NGMIX_IVAR_R"][0],
+        rtol=1e-6,
+    )
+
+    # 3. Shipped param files list all new columns
+    root = Path(__file__).resolve().parents[2]
+    def _cols(rel):
+        return {
+            ln.split("#", 1)[0].strip()
+            for ln in (root / rel).read_text().splitlines()
+            if ln.split("#", 1)[0].strip()
+        }
+
+    cfis_cols = _cols("workflow/config/cfis/final_cat.param")
+    assert "NGMIX_IVAR_R" in cfis_cols
+    for k in range(1, 13):
+        assert f"EXP_IVAR_{k}" in cfis_cols
+    assert "NGMIX_IVAR_R" in _cols("workflow/config/cfis_image_sims/final_cat.param")
+    assert {"NGMIX_IVAR_G", "NGMIX_N_VISITS_G"} <= _cols(
+        "workflow/config/cfis/final_cat_hsc_g.param"
+    )
+    assert {"NGMIX_IVAR_Z", "NGMIX_N_VISITS_Z"} <= _cols(
+        "workflow/config/cfis/final_cat_hsc_z.param"
+    )

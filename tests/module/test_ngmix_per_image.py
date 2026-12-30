@@ -861,3 +861,45 @@ def test_dropped_overscan_epoch_counts_footprint_defect_and_not_noisefill(
     assert counts["objects_emptied"] == 0
     assert counts["patches_not_searched"] == 0
     assert counts["ccds_without_psf"] == 0
+
+
+def test_shear_free_ivar_columns_are_flux_invariant_and_match_sky(tmp_path):
+    """NGMIX_IVAR_R equals the sum of kept exposure sky ivars in uJy^-2 arcsec^2
+    and is independent of galaxy flux (bright vs faint galaxy at the same sky
+    depth gives identical ivar_r and exp_ivar_k)."""
+    from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
+
+    galaxies = [
+        (-4.0, 2.0, 1500.0, 0.3, 0.0, 0.0),
+        (4.0, 2.0, 15000.0, 0.5, 0.2, -0.1),
+    ]
+    root = draw(tmp_path / "ivar", galaxies, n_exp=3)
+    # Give each exposure a distinct background_rms (>= 1.0 to match drawn noise)
+    rms_by_exp = {200: 1.0, 201: 2.0, 202: 1.5}
+    for exp_id, rms in rms_by_exp.items():
+        path = root / f"background_rms-{exp_id}-0.fits"
+        with fits.open(path, mode="update") as hdul:
+            hdul[0].data[:] = rms
+
+    rows = run(root, [g[:2] for g in galaxies], (MID,))["noshear"]
+    rows = rows[rows["detected"] == 1]
+    assert len(rows) == 2
+
+    s_r = float(counts_to_ujy_factor("r", 0.0))
+    expected_by_exp = {
+        200 + e: (1.0 / rms_by_exp[200 + e] ** 2) * (SCALE * (1 + 0.01 * e)) ** 2 / (s_r ** 2)
+        for e in range(3)
+    }
+    expected_total = sum(expected_by_exp.values())
+
+    for row in rows:
+        np.testing.assert_allclose(row["ivar_r"], expected_total, rtol=1e-4)
+        exp_map = {
+            int(row[f"exp_id_{k}"]): float(row[f"exp_ivar_{k}"])
+            for k in range(1, 13) if int(row[f"exp_id_{k}"]) >= 0
+        }
+        assert set(exp_map) == set(expected_by_exp)
+        for eid, exp_iv in expected_by_exp.items():
+            np.testing.assert_allclose(exp_map[eid], exp_iv, rtol=1e-4)
+    # Flux/size/shear invariance: faint and bright galaxies have identical ivar_r
+    np.testing.assert_allclose(rows[0]["ivar_r"], rows[1]["ivar_r"], rtol=1e-6)

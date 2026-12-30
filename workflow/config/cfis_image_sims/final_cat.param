@@ -8,7 +8,7 @@
 # not write:
 # - MASK_* sky-fixed UNIONS mask columns (no MASK_EXT_PATHS in config_tile_Mc.ini)
 # - N_POINT (not written when psf_model is fake and exp_maps is skipped)
-# - EXP_ID_1..12, CCD_1..12, HSM_*_PSF_1..12 (no SAVE_PSF_DATA in config_tile_Mc.ini)
+# - EXP_ID_1..12, CCD_1..12, EXP_IVAR_1..12, HSM_*_PSF_1..12 (no SAVE_PSF_DATA in config_tile_Mc.ini)
 
 # coordinates
 XWIN_WORLD
@@ -46,6 +46,8 @@ N_EPOCH
 NGMIX_N_EPOCH
 # epochs dropped because building their ngmix observation raised
 NGMIX_N_EPOCH_FAILED
+# Calibrated sky inverse variance summed over the kept r epochs [uJy^-2 arcsec^2]
+NGMIX_IVAR_R
 
 ## Shape measurement outputs
 ## Ngmix: model fitting

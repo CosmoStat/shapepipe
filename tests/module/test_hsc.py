@@ -885,6 +885,7 @@ def test_the_light_beyond_the_psf_leaves_a_flux_its_error(tmp_path):
         ratio, pixels, added = [], [], []
         for cut in band.stamps(ra, dec, lambda *_: rng.normal(size=(2, 51, 51))):
             cut.pop("psf_wrong")
+            cut.pop("n_visits", None)
             obs = sp_ngmix.make_ngmix_observation(
                 rng=None, weight_source="exposure_weight", **cut
             )
@@ -1453,3 +1454,34 @@ def test_what_a_bright_star_trails_along_its_column_has_no_weight(tmp_path):
         coadd.image, coadd.mask, coadd.variance, coadd.mask_bits
     )
     assert np.all(ivar[row, col] == 0)
+
+
+def test_extract_stamps_records_contributing_visit_count(tmp_path):
+    """HscStampBundle.n_visits (int16) counts contributing HSC visits at each
+    position, and is 0 for out-of-bounds positions."""
+    chip = {
+        "weight": 5.0,
+        "ccd_scale": 0.168,
+        "cx": 1000.0,
+        "cy": 1000.0,
+        "polygon": [[850, 850], [1150, 850], [1150, 1150], [850, 1150]],
+        "basis": _gaussian_stamp_grid(81, 2.2, e1=0.0, e2=0.0, pixstep=0.5)[None],
+        "degree": 0,
+        "ctx_offset": [1000.0, 1000.0],
+        "ctx_scale": [200.0, 200.0],
+    }
+    specs = [
+        {**chip, "detector": 5, "rot_deg": 0.0},
+        {**chip, "detector": 6, "rot_deg": 45.0},
+    ]
+    path = tmp_path / "visits.fits"
+    _write_synthetic_hsc_coadd(path, specs, shape=(256, 256), band="z")
+    coadd = hsc.HscCoadd(path)
+    ra_in, dec_in = coadd.wcs.all_pix2world([[128.0, 128.0]], 0)[0]
+    bundle = coadd.extract_stamps(
+        [ra_in, ra_in + 5.0], [dec_in, dec_in + 5.0], stamp_size=51
+    )
+    assert bundle.n_visits is not None
+    assert bundle.n_visits.dtype == np.int16
+    np.testing.assert_array_equal(bundle.valid, [True, False])
+    np.testing.assert_array_equal(bundle.n_visits, [2, 0])
