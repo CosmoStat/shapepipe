@@ -141,9 +141,24 @@ def test_simulated_exposures_stay(tmp_path):
         npt.assert_array_equal(fits.getdata(tmp_path / f"image-1-{idx}.fits"), chip)
 
 
-@pytest.mark.parametrize("images, on", [("cfis", True), ("cfis_image_sims", False)])
-def test_real_exposures_are_corrected_and_simulated_not(images, on):
-    """The split's configuration turns the correction on for real data only."""
+@pytest.mark.parametrize("images", ["cfis", "cfis_image_sims"])
+def test_serial_cti_is_enabled_in_both_configs(images):
+    """Both real and image-simulation split configs enable serial CTI correction
+    (trimmed chips are left untouched by shape)."""
     config = configparser.ConfigParser()
     config.read(REPO_ROOT / f"workflow/config/{images}/config_exp_Sp.ini")
-    assert config.getboolean("SPLIT_EXP_RUNNER", "CORRECT_SERIAL_CTI") is on
+    assert config.getboolean("SPLIT_EXP_RUNNER", "CORRECT_SERIAL_CTI") is True
+
+
+def test_big_endian_int16_chips_are_corrected(exposure, monkeypatch):
+    """Uncompressed FITS MEFs yield big-endian >i2 arrays; correct_serial_cti
+    converts them to native int16 in place for Numba."""
+    _, read, _ = exposure
+    monkeypatch.setattr(serial_cti, "RHO_BY_AMP", ((0.18, 0.0),))
+    native = read.copy()
+    big_endian = read.astype(">i2")
+    assert serial_cti.correct_serial_cti([native]) == 1
+    chips = [big_endian]
+    assert serial_cti.correct_serial_cti(chips) == 1
+    assert chips[0].dtype == np.int16 and chips[0].dtype.isnative
+    npt.assert_array_equal(chips[0], native)

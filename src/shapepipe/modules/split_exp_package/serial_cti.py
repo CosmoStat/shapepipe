@@ -245,6 +245,9 @@ def correct_serial_cti(chips):
         return 0
     n_corrected = 0
     for ccd, (chip, rhos) in enumerate(zip(chips, RHO_BY_AMP)):
+        if not chip.dtype.isnative or chip.dtype != np.int16:
+            chip = np.ascontiguousarray(chip, dtype=np.int16)
+            chips[ccd] = chip
         active = chip[:ACTIVE_ROWS, OVERSCAN_X:-OVERSCAN_X]
         middle = active.shape[1] // 2
         halves = active[:, :middle], active[:, :middle - 1:-1]
