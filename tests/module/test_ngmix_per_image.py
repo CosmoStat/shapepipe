@@ -707,6 +707,7 @@ def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_p
     fallback colour moments."""
     from shapepipe.modules.jax_psf_package.colour_term import (
         MW_DUST_DBLN_HSC_G_PER_EBV,
+        MW_DUST_DBLN_HSC_Z_PER_EBV,
         MW_DUST_DBLN_PER_EBV,
         MW_DUST_DVDCR_PER_EBV,
         galaxy_fallback_spectral_moments,
@@ -744,6 +745,7 @@ def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_p
             "b_ln": np.array([0.045]),
             "v_dcr_45": np.array([0.009]),
             "b_ln_hsc_g": np.array([-0.03]),
+            "b_ln_hsc_z": np.array([-0.001]),
             "valid": np.array([True]),
         },
         id_obj_min=MID + 1, id_obj_max=MID + 1, backend="numba",
@@ -760,6 +762,7 @@ def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_p
     np.testing.assert_allclose(sed["b_ln"][far_mask], faint["b_ln"])
     np.testing.assert_allclose(sed["v_dcr_45"][far_mask], faint["v_dcr_45"])
     np.testing.assert_allclose(sed["b_ln_hsc_g"][far_mask], faint["b_ln_hsc_g"])
+    np.testing.assert_allclose(sed["b_ln_hsc_z"][far_mask], faint["b_ln_hsc_z"])
     assert np.all(sed["valid"])
 
     # When sed carries Galactic E(B-V), distant fallback detections are reddened too.
@@ -773,6 +776,7 @@ def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_p
             "b_ln": np.array([0.045]),
             "v_dcr_45": np.array([0.009]),
             "b_ln_hsc_g": np.array([-0.03]),
+            "b_ln_hsc_z": np.array([-0.001]),
             "valid": np.array([True]),
             "ebv": np.array([ebv]),
         },
@@ -783,6 +787,7 @@ def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_p
     np.testing.assert_allclose(sed2["b_ln"][far_mask], faint["b_ln"] + MW_DUST_DBLN_PER_EBV * ebv)
     np.testing.assert_allclose(sed2["v_dcr_45"][far_mask], faint["v_dcr_45"] + MW_DUST_DVDCR_PER_EBV * ebv)
     np.testing.assert_allclose(sed2["b_ln_hsc_g"][far_mask], faint["b_ln_hsc_g"] + MW_DUST_DBLN_HSC_G_PER_EBV * ebv)
+    np.testing.assert_allclose(sed2["b_ln_hsc_z"][far_mask], faint["b_ln_hsc_z"] + MW_DUST_DBLN_HSC_Z_PER_EBV * ebv)
 
 
 def _isolated(galaxy):

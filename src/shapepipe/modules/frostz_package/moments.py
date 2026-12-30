@@ -6,9 +6,10 @@ import math
 
 import numpy as np
 
-# Reference wavelengths and DCR variance on the MegaCam r / Subaru HSC g scales.
+# Reference wavelengths and DCR variance on the MegaCam r / Subaru HSC g, z scales.
 LAM_REF_NM: float = 644.20
 LAM_REF_HSC_G_NM: float = 480.0
+LAM_REF_HSC_Z_NM: float = 890.0
 V_DCR_REF_ARCSEC2: float = 47.86e-4
 
 # CFHT / Maunakea site constants.

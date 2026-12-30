@@ -238,6 +238,7 @@ def test_five_bands_on_data_fit_subaru_z_and_g(tmp_path, resolve_dag):
                     folder = f"{campaign.root}/inputs/{campaign.name}/tiles" if band in on else ""
                     assert f"export SP_HSC_{band}_DIR='{folder}'" in job.params.pre
                 assert f"export SP_HSC_G_COLOUR='{int('G' in on)}'" in job.params.pre
+                assert f"export SP_HSC_Z_COLOUR='{int('Z' in on)}'" in job.params.pre
         np.savez(tmp_path / "older.npz", b_ln=0.0)
         campaign.config["photometry"] = bands["photometry"] | {
             "photoz_weights": str(tmp_path / "older.npz")}

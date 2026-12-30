@@ -260,6 +260,7 @@ for _band, _dir in HSC_DIRS.items():
 # The PSF of Subaru g follows each galaxy's colour; without these numbers in the
 # weights every galaxy would take the mean colour of its magnitude.
 G_PSF_COLOUR = bool(HSC_DIRS["g"]) and CHROMATIC_PSF and config["hsc_g_colour"]
+Z_PSF_COLOUR = bool(HSC_DIRS["z"]) and CHROMATIC_PSF and config["hsc_z_colour"]
 if G_PSF_COLOUR and PHOTOZ:
     with zipfile.ZipFile(PHOTOZ_WEIGHTS) as _weights:
         if "b_ln_hsc_g.npy" not in _weights.namelist():

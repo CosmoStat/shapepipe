@@ -29,7 +29,7 @@ NGMIX_BACKEND : {"numba", "jax", "auto", "cpu", "gpu"}, optional
 HSC_Z_DIR, HSC_G_DIR : str, optional
     Directories of Subaru's z (WISHES) and g (WHIGS) coadds. An object is fitted
     on its r epochs and every one of these that has it, together.
-HSC_G_COLOUR : bool, optional
+HSC_G_COLOUR, HSC_Z_COLOUR : bool, optional
     Stretch the g coadd's PSF to each object's colour (default ``False``).
 BKG_SUB : bool, optional
     Subtract per-exposure background maps (default ``True``).

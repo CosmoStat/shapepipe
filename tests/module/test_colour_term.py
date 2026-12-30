@@ -18,10 +18,13 @@ from shapepipe.modules.jax_psf_package.colour_term import (
     GALAXY_MAG_KNOTS,
     GALAXY_MAG_VDCR,
     GALAXY_MAG_BLN_HSC_G,
+    GALAXY_MAG_BLN_HSC_Z,
     MEAN_GALAXY_BLN_644,
     MEAN_GALAXY_BLN_HSC_G,
+    MEAN_GALAXY_BLN_HSC_Z,
     MEAN_GALAXY_VDCR,
     MW_DUST_DBLN_HSC_G_PER_EBV,
+    MW_DUST_DBLN_HSC_Z_PER_EBV,
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
     V_DCR_REF_ARCSEC2,
@@ -248,13 +251,14 @@ def test_the_catalogue_says_which_psfs_were_evaluated_at_the_objects_colour(tmp_
     """An object without a colour takes the five-band shear-sample mean at its r
     magnitude, matching an object whose own colour equals that fallback, while
     PSF_COLOUR_OWN records 0 and B_LN stays NaN."""
-    fb_b, fb_v, fb_g = galaxy_fallback_spectral_moments(np.array([24.5])).values()
+    fb_b, fb_v, fb_g, fb_z = galaxy_fallback_spectral_moments(np.array([24.5])).values()
     sed = tmp_path / "frostz_sed-144-300.parquet"
     pq.write_table(pa.table({
         "OBJECT_ID": [1_144_300_000_001 + i for i in range(3)],
         "B_LN": [MEAN_STAR_BLN_644 + 0.02, float(fb_b[0]), np.nan],
         "V_DCR": [MEAN_STAR_VDCR, float(fb_v[0]), np.nan],
         "B_LN_HSC_G": [-0.02, float(fb_g[0]), np.nan],
+        "B_LN_HSC_Z": [-0.001, float(fb_z[0]), np.nan],
         "CHROM_VALID": [True, True, False]}), sed)
     cat, store = _tile_psf(tmp_path, sed, mag_auto=(22.0, 24.5, 24.5))
     with SqliteDict(str(store)) as db:
@@ -280,14 +284,15 @@ def test_galaxy_mag_fallback_and_r_alone_chromatic_psf(tmp_path):
     mean on sentinel/NaN magnitudes, leaves own-colour rows bit-exact, and works
     for chromatic r-alone runs without frostz_sed."""
     mags = np.array([15.0, GALAXY_MAG_KNOTS[3], GALAXY_MAG_KNOTS[8], 28.0, 99.0, np.nan])
-    b, v, g = galaxy_fallback_spectral_moments(mags).values()
+    b, v, g, z = galaxy_fallback_spectral_moments(mags).values()
     assert b[0] == GALAXY_MAG_BLN[0] and b[3] == GALAXY_MAG_BLN[-1]
     assert b[1] == pytest.approx(GALAXY_MAG_BLN[3], rel=1e-6)
     assert b[2] > b[1] + 0.004  # faint galaxies are much bluer than r ~ 21.5
     assert b[4] == MEAN_GALAXY_BLN_644 and b[5] == MEAN_GALAXY_BLN_644
     assert v[4] == MEAN_GALAXY_VDCR and v[5] == MEAN_GALAXY_VDCR
     assert g[1] == pytest.approx(GALAXY_MAG_BLN_HSC_G[3]) and g[4] == MEAN_GALAXY_BLN_HSC_G
-    b_none, v_none, _ = galaxy_fallback_spectral_moments(None, n=4).values()
+    assert z[1] == pytest.approx(GALAXY_MAG_BLN_HSC_Z[3]) and z[4] == MEAN_GALAXY_BLN_HSC_Z
+    b_none, v_none, _, _ = galaxy_fallback_spectral_moments(None, n=4).values()
     np.testing.assert_array_equal(b_none, MEAN_GALAXY_BLN_644)
     np.testing.assert_array_equal(v_none, MEAN_GALAXY_VDCR)
 
@@ -313,6 +318,7 @@ def test_galaxy_mag_fallback_and_r_alone_chromatic_psf(tmp_path):
         "B_LN": own_b,
         "V_DCR": own_v,
         "B_LN_HSC_G": np.array([-0.03, np.nan, np.nan], dtype=np.float32),
+        "B_LN_HSC_Z": np.array([-0.001, np.nan, np.nan], dtype=np.float32),
         "CHROM_VALID": [True, False, True],
     }), sed_path)
     mixed = load_tile_sed(cat, "-144-300", str(sed_path), log, chromatic=True)
@@ -325,6 +331,8 @@ def test_galaxy_mag_fallback_and_r_alone_chromatic_psf(tmp_path):
     # weights without the g moment leave it at the sample's mean
     np.testing.assert_allclose(
         mixed["b_ln_hsc_g"], [-0.03, GALAXY_MAG_BLN_HSC_G[8], MEAN_GALAXY_BLN_HSC_G], atol=1e-6)
+    np.testing.assert_allclose(
+        mixed["b_ln_hsc_z"], [-0.001, GALAXY_MAG_BLN_HSC_Z[8], MEAN_GALAXY_BLN_HSC_Z], atol=1e-6)
 
     # Chromatic r-alone run without frostz_sed writes PSF_COLOUR_OWN = 0 everywhere
     cat_path, store = _tile_psf(tmp_path / "ralone", None, mag_auto=(22.3, 24.7, 99.0), chromatic_psf=True)
@@ -513,6 +521,7 @@ def test_load_tile_sed_applies_milky_way_dust_and_dereddens_fallback_mag(tmp_pat
             "B_LN": np.array([0.006, np.nan, np.nan], dtype=np.float32),
             "V_DCR": np.array([0.00485, np.nan, np.nan], dtype=np.float32),
             "B_LN_HSC_G": np.array([-0.03, np.nan, np.nan], dtype=np.float32),
+            "B_LN_HSC_Z": np.array([-0.001, np.nan, np.nan], dtype=np.float32),
             "CHROM_VALID": [True, False, False],
         }),
         sed_path,
@@ -529,7 +538,7 @@ def test_load_tile_sed_applies_milky_way_dust_and_dereddens_fallback_mag(tmp_pat
     dusted = load_tile_sed(
         cat, "-144-300", str(sed_path), log, chromatic=True, dust_map=str(dust_path)
     )
-    fb_at_23, fv_at_23, _ = galaxy_fallback_spectral_moments(np.array([23.0])).values()
+    fb_at_23, fv_at_23, _, _ = galaxy_fallback_spectral_moments(np.array([23.0])).values()
     expected_b = np.array([
         0.006 + MW_DUST_DBLN_PER_EBV * ebv_val,
         float(fb_at_23[0]) + MW_DUST_DBLN_PER_EBV * ebv_val,
@@ -545,6 +554,8 @@ def test_load_tile_sed_applies_milky_way_dust_and_dereddens_fallback_mag(tmp_pat
     np.testing.assert_allclose(dusted["ebv"], ebv_val, atol=1e-6)
     assert dusted["b_ln_hsc_g"][0] == pytest.approx(
         -0.03 + MW_DUST_DBLN_HSC_G_PER_EBV * ebv_val, abs=1e-7)
+    assert dusted["b_ln_hsc_z"][0] == pytest.approx(
+        -0.001 + MW_DUST_DBLN_HSC_Z_PER_EBV * ebv_val, abs=1e-7)
 
     # r-alone (no frostz_sed) gets the same dereddened-mag lookup + reddening
     r_alone = load_tile_sed(

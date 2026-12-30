@@ -223,6 +223,7 @@ rule tile_ngmix:
                  "SP_NGMIX_WEIGHT_SOURCE": NGMIX_WEIGHT_SOURCE,
                  **hsc_env(wc.tile),
                  "SP_HSC_G_COLOUR": int(G_PSF_COLOUR),
+                 "SP_HSC_Z_COLOUR": int(Z_PSF_COLOUR),
                  "SP_NGMIX_BACKEND": NGMIX_BACKEND,
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.

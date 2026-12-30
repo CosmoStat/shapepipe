@@ -183,6 +183,9 @@ def ngmix_runner(
         hsc_g_colour=config.getexpandedboolean(
             module_config_sec, "HSC_G_COLOUR", fallback=False
         ),
+        hsc_z_colour=config.getexpandedboolean(
+            module_config_sec, "HSC_Z_COLOUR", fallback=False
+        ),
     )
 
     w_log.info("ngmix processing start")

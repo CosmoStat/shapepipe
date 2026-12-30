@@ -1,4 +1,4 @@
-"""Empirical r-band and Subaru g galaxy PSF spectral-moment lookup tables.
+"""Empirical r-band and Subaru g, z galaxy PSF spectral-moment lookup tables.
 
 Fitted by ``shapepipe.modules.frostz_package.fit_colour_relation`` on
 291 tiles (5,416,703 shear galaxies; 5,416,703 with u, r)
@@ -12,6 +12,7 @@ import numpy as np
 MEAN_GALAXY_BLN_644: float = 0.004460
 MEAN_GALAXY_VDCR: float = 0.0047909
 MEAN_GALAXY_BLN_HSC_G: float = -0.00378
+MEAN_GALAXY_BLN_HSC_Z: float = -0.00140
 
 GALAXY_MAG_KNOTS = np.array(
     [19.0000, 20.0000, 21.0000, 21.5000, 22.0000, 22.5000, 23.0000, 23.5000, 24.0000, 24.8000],
@@ -27,6 +28,10 @@ GALAXY_MAG_VDCR = np.array(
 )
 GALAXY_MAG_BLN_HSC_G = np.array(
     [-0.02449, -0.02195, -0.01700, -0.01445, -0.01190, -0.00902, -0.00578, -0.00282, -0.00084, 0.00072],
+    dtype=np.float64,
+)
+GALAXY_MAG_BLN_HSC_Z = np.array(
+    [-0.00142, -0.00131, -0.00126, -0.00120, -0.00115, -0.00116, -0.00124, -0.00136, -0.00149, -0.00157],
     dtype=np.float64,
 )
 

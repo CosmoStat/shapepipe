@@ -573,23 +573,28 @@ class Postage_stamp:
         }
 
 
-def hsc_g_psf(psf, offset, scale, b_ln):
-    """A Subaru g coadd's PSF stamp, stretched to the size of an object's of
-    colour ``b_ln`` (``b_ln_hsc_g``) about its centre, ``offset`` ``(row, col)``
+def hsc_psf(psf, offset, scale, b_ln, band="g"):
+    """A Subaru ``band`` ('g' or 'z') coadd's PSF stamp, stretched to the size
+    of an object's of colour ``b_ln`` about its centre, ``offset`` ``(row, col)``
     from the middle pixel; ``None`` where the stamp has no size to stretch.
     ``scale`` is that of its pixels [arcsec]."""
-    from shapepipe.modules.jax_psf_package.colour_term import hsc_g_dlnT
+    from shapepipe.modules.jax_psf_package.colour_term import hsc_dlnT
 
     shape = galsim.hsm.FindAdaptiveMom(galsim.ImageD(psf), strict=False)
     if shape.error_message:
         return None
     e = shape.observed_shape.e
     T = 2 * (shape.moments_sigma * scale) ** 2 / np.sqrt(1 - e**2)
-    stretch = np.exp(hsc_g_dlnT(b_ln, T) / 2)
+    stretch = np.exp(hsc_dlnT(band, b_ln, T) / 2)
     centre = np.add(offset, (np.array(psf.shape) - 1) / 2)
     return affine_transform(
         psf, np.full(2, 1 / stretch), centre * (1 - 1 / stretch), order=5,
     ) / stretch**2
+
+
+def hsc_g_psf(psf, offset, scale, b_ln):
+    """A Subaru g coadd's PSF stamp, stretched for colour ``b_ln_hsc_g``."""
+    return hsc_psf(psf, offset, scale, b_ln, band="g")
 
 
 class HscBand:
@@ -604,6 +609,8 @@ class HscBand:
     @sc [decision:shape_measurement.hsc_z_band]
     """
 
+    band = "g"
+
     def __init__(self, path):
         from shapepipe.utilities.hsc import HscCoadd
 
@@ -616,8 +623,9 @@ class HscBand:
     def stamps(self, ra, dec, noise, b_ln=None):
         """Yield a stamp dict per position, or ``None`` where unusable.
 
-        ``b_ln``, in g alone, is each position's colour (``b_ln_hsc_g``), which
-        the coadd's PSF is stretched to; without it the PSF is the coadd's.
+        ``b_ln``, in g or z, is each position's colour (``b_ln_hsc_g`` or
+        ``b_ln_hsc_z``), which the coadd's PSF is stretched to; without it the
+        PSF is the coadd's.
         Either has the light that the coadd's stars have beyond it. The coadd's
         zero point holds for the PSF without that light, so the pixels are
         divided by what the light adds to the PSF's sum, and a star keeps its flux.
@@ -645,7 +653,9 @@ class HscBand:
                 continue
             psf = b.psf[k]
             if b_ln is not None:
-                psf = hsc_g_psf(psf, b.offsets[k], self._pixel_scale, b_ln[k])
+                psf = hsc_psf(
+                    psf, b.offsets[k], self._pixel_scale, b_ln[k], band=self.band,
+                )
                 if psf is None:
                     yield None
                     continue
@@ -750,7 +760,7 @@ class Ngmix:
     _weight_source = WEIGHT_SOURCE
     _backend = NGMIX_BACKEND
     _hsc_paths = {}
-    _hsc_g_colour = False
+    _hsc_colour: frozenset[str] = frozenset()
 
     def __init__(
         self,
@@ -767,6 +777,7 @@ class Ngmix:
         backend=NGMIX_BACKEND,
         hsc_paths=None,
         hsc_g_colour=False,
+        hsc_z_colour=False,
     ):
         if weight_source not in WEIGHT_SOURCES:
             raise ValueError(
@@ -791,7 +802,10 @@ class Ngmix:
         self._weight_source = weight_source
         self._backend = resolve_ngmix_backend(backend)
         self._hsc_paths = hsc_paths or {}
-        self._hsc_g_colour = hsc_g_colour and sed is not None
+        self._hsc_colour = frozenset(
+            band for band, on in (("g", hsc_g_colour), ("z", hsc_z_colour))
+            if on and sed is not None
+        )
 
         self._w_log.info(
             "Per-object RNG seeded from sky position (ngmix#796): results are"
@@ -1118,6 +1132,7 @@ class Ngmix:
         for band, path in self._hsc_paths.items():
             try:
                 hsc = HscBand(path)
+                hsc.band = band
             except TooFewMatches as err:
                 self._w_log.info(f"HSC {band} band: no object fitted on it: {err}")
                 continue
@@ -1220,8 +1235,9 @@ class Ngmix:
                         size=STAMP_SIZE,
                     ),
                     b_ln=(
-                        sed["b_ln_hsc_g"]
-                        if band == "g" and self._hsc_g_colour else None
+                        sed[f"b_ln_hsc_{band}"]
+                        if band in self._hsc_colour and f"b_ln_hsc_{band}" in sed
+                        else None
                     ),
                 )
                 for band, coadd in hsc.items()

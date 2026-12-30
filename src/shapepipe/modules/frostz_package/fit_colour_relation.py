@@ -17,10 +17,12 @@ import numpy as np
 
 from shapepipe.modules.jax_psf_package.colour_term import (
     GALAXY_MAG_BLN_HSC_G,
+    GALAXY_MAG_BLN_HSC_Z,
     GALAXY_MAG_KNOTS,
     GALAXY_UR_BSOFT_R,
     GALAXY_UR_BSOFT_U,
     MEAN_GALAXY_BLN_HSC_G,
+    MEAN_GALAXY_BLN_HSC_Z,
     asinh_magnitude,
 )
 from shapepipe.modules.tractor_package.constants import EXT_COEFF
@@ -43,7 +45,7 @@ _REQUIRED = (
     "NGMIX_T_NOSHEAR", "NGMIX_T_PSF_ORIG_NOSHEAR", *SHEAR_MASKS,
 )
 _WANTED = (
-    *_REQUIRED, "OBJECT_ID", "EXTINCTION_r", "EBV", "B_LN_HSC_G",
+    *_REQUIRED, "OBJECT_ID", "EXTINCTION_r", "EBV", "B_LN_HSC_G", "B_LN_HSC_Z",
     "PSF_COLOUR_OWN", "CHROM_VALID", "NBAND",
     "NGMIX_SNR_R_NOSHEAR", "NGMIX_SNR_NOSHEAR",
     "FLUX_SW_u", "FLUX_SW_r", "FLUXERR_SW_u", "FLUXERR_SW_r",
@@ -207,8 +209,8 @@ def _select_shear(d: dict[str, np.ndarray], require_five_band: bool, path: Path)
     return sel & np.isfinite(d["B_LN"]) & np.isfinite(d["V_DCR"])
 
 
-def _recompute_moments(path: Path, d: dict[str, np.ndarray], sel: np.ndarray, bundle) -> tuple[np.ndarray, np.ndarray, np.ndarray]:
-    """Recompute (B_LN, V_DCR, B_LN_HSC_G) for selected rows from tractor_phot-<tile>.parquet."""
+def _recompute_moments(path: Path, d: dict[str, np.ndarray], sel: np.ndarray, bundle) -> tuple[np.ndarray, np.ndarray, np.ndarray, np.ndarray]:
+    """Recompute (B_LN, V_DCR, B_LN_HSC_G, B_LN_HSC_Z) for selected rows from tractor_phot-<tile>.parquet."""
     import pyarrow.parquet as pq
     from shapepipe.modules.frostz_package import BANDS
 
@@ -225,7 +227,12 @@ def _recompute_moments(path: Path, d: dict[str, np.ndarray], sel: np.ndarray, bu
     fr = np.where(ok[:, 2] & np.isfinite(fg) & (fg > 0), fg, flux[:, 2])
     mag = 23.9 - 2.5 * np.log10(np.maximum(np.where(np.isfinite(fr) & (fr > 0), fr, 1e-9), 1e-9))
     res = bundle.fit(flux, err, ok, mag, backend="cpu", n_workers=1)
-    return res["B_LN"].astype(np.float64), res["V_DCR"].astype(np.float64), res["B_LN_HSC_G"].astype(np.float64)
+    return (
+        res["B_LN"].astype(np.float64),
+        res["V_DCR"].astype(np.float64),
+        res["B_LN_HSC_G"].astype(np.float64),
+        res["B_LN_HSC_Z"].astype(np.float64),
+    )
 
 
 def fit_from_catalogues(
@@ -301,19 +308,20 @@ def fit_from_catalogues(
             return None
 
         if bundle is not None:
-            b_ln, v_dcr, b_g = _recompute_moments(path, d, sel, bundle)
-            b_ln, v_dcr, b_g = b_ln[gw], v_dcr[gw], b_g[gw]
+            b_ln, v_dcr, b_g, b_z = _recompute_moments(path, d, sel, bundle)
+            b_ln, v_dcr, b_g, b_z = b_ln[gw], v_dcr[gw], b_g[gw], b_z[gw]
             ok_m = np.isfinite(b_ln) & np.isfinite(v_dcr)
             if not np.any(ok_m):
                 return None
             r0, w = (mag - ext_r)[gw][ok_m], w[gw][ok_m]
-            b_ln, v_dcr, b_g = b_ln[ok_m], v_dcr[ok_m], b_g[ok_m]
+            b_ln, v_dcr, b_g, b_z = b_ln[ok_m], v_dcr[ok_m], b_g[ok_m], b_z[ok_m]
             gw_idx = np.flatnonzero(sel)[gw][ok_m]
         else:
             r0, w = (mag - ext_r)[gw], w[gw]
             b_ln = d["B_LN"][sel].astype(np.float64)[gw]
             v_dcr = d["V_DCR"][sel].astype(np.float64)[gw]
             b_g = d["B_LN_HSC_G"][sel].astype(np.float64)[gw] if "B_LN_HSC_G" in d else None
+            b_z = d["B_LN_HSC_Z"][sel].astype(np.float64)[gw] if "B_LN_HSC_Z" in d else None
             gw_idx = np.flatnonzero(sel)[gw]
 
         a1, (rb1, rv1) = _accum_1d(r0, (b_ln, v_dcr), w, r0_k)
@@ -322,6 +330,11 @@ def fit_from_catalogues(
             mg = np.isfinite(b_g)
             ag, (rbg,) = _accum_1d(r0[mg], (b_g[mg],), w[mg], r0_k)
             g_pack = (ag, rbg, float(w[mg].sum()), float((w[mg] * b_g[mg]).sum()))
+        z_pack = None
+        if b_z is not None and np.any(np.isfinite(b_z)):
+            mz = np.isfinite(b_z)
+            az, (rbz,) = _accum_1d(r0[mz], (b_z[mz],), w[mz], r0_k)
+            z_pack = (az, rbz, float(w[mz].sum()), float((w[mz] * b_z[mz]).sum()))
 
         ur_pack = None
         if "FLUX_SW_u" in d and "FLUX_SW_r" in d:
@@ -337,12 +350,13 @@ def fit_from_catalogues(
                 a2, rb2, rv2 = _accum_2d(r0[ok_ur], col, b2, v2, w2, r0_k, ur_k)
                 ur_pack = (a2, rb2, rv2, float(w2.sum()), float((w2 * b2).sum()), float((w2 * b2 * b2).sum()), int(ok_ur.sum()))
 
-        return (ti, a1, rb1, rv1, float(w.sum()), float((w * b_ln).sum()), float((w * v_dcr).sum()), float((w * b_ln * b_ln).sum()), len(w), ur_pack, g_pack)
+        return (ti, a1, rb1, rv1, float(w.sum()), float((w * b_ln).sum()), float((w * v_dcr).sum()), float((w * b_ln * b_ln).sum()), len(w), ur_pack, g_pack, z_pack)
 
     A1, rb1, rv1 = np.zeros((n1, n1)), np.zeros(n1), np.zeros(n1)
     Ag, rbg = np.zeros((n1, n1)), np.zeros(n1)
+    Az, rbz = np.zeros((n1, n1)), np.zeros(n1)
     A2, rb2, rv2 = np.zeros((p2, p2)), np.zeros(p2), np.zeros(p2)
-    w1 = wb1 = wv1 = wb2_1 = wg = wbg = w2 = wb2 = wb2_2 = 0.0
+    w1 = wb1 = wv1 = wb2_1 = wg = wbg = wz = wbz = w2 = wb2 = wb2_2 = 0.0
     n_tiles = n_gal = n_ur = 0
     kf = max(0, int(n_cv_folds))
     folds = [{"A1": np.zeros((n1, n1)), "rb1": np.zeros(n1), "A2": np.zeros((p2, p2)), "rb2": np.zeros(p2),
@@ -353,7 +367,7 @@ def fit_from_catalogues(
     for item in it:
         if item is None:
             continue
-        ti, a1_t, rb1_t, rv1_t, ws_t, wb_t, wv_t, wb2_t, ng_t, ur_p, g_p = item
+        ti, a1_t, rb1_t, rv1_t, ws_t, wb_t, wv_t, wb2_t, ng_t, ur_p, g_p, z_p = item
         A1 += a1_t; rb1 += rb1_t; rv1 += rv1_t
         w1 += ws_t; wb1 += wb_t; wv1 += wv_t; wb2_1 += wb2_t
         n_tiles += 1; n_gal += ng_t
@@ -362,6 +376,8 @@ def fit_from_catalogues(
             fs["A1"] += a1_t; fs["rb1"] += rb1_t; fs["w1"] += ws_t; fs["wb1"] += wb_t; fs["wb2_1"] += wb2_t
         if g_p is not None:
             Ag += g_p[0]; rbg += g_p[1]; wg += g_p[2]; wbg += g_p[3]
+        if z_p is not None:
+            Az += z_p[0]; rbz += z_p[1]; wz += z_p[2]; wbz += z_p[3]
         if ur_p is not None:
             A2 += ur_p[0]; rb2 += ur_p[1]; rv2 += ur_p[2]
             w2 += ur_p[3]; wb2 += ur_p[4]; wb2_2 += ur_p[5]; n_ur += ur_p[6]
@@ -377,6 +393,9 @@ def fit_from_catalogues(
     hsc_g_fitted = wg > 0.0
     mean_g = wbg / wg if hsc_g_fitted else float(MEAN_GALAXY_BLN_HSC_G)
     mag_g = solve_1d_table(Ag, rbg, wg, mean_g) if hsc_g_fitted else np.interp(r0_k, GALAXY_MAG_KNOTS, GALAXY_MAG_BLN_HSC_G)
+    hsc_z_fitted = wz > 0.0
+    mean_z = wbz / wz if hsc_z_fitted else float(MEAN_GALAXY_BLN_HSC_Z)
+    mag_z = solve_1d_table(Az, rbz, wz, mean_z) if hsc_z_fitted else np.interp(r0_k, GALAXY_MAG_KNOTS, GALAXY_MAG_BLN_HSC_Z)
     ur_b = solve_2d_table(A2, rb2, w2, n1, n2, mag_b) if n_ur > 0 else np.repeat(mag_b[:, None], n2, axis=1)
     ur_v = solve_2d_table(A2, rv2, w2, n1, n2, mag_v) if n_ur > 0 else np.repeat(mag_v[:, None], n2, axis=1)
 
@@ -405,10 +424,13 @@ def fit_from_catalogues(
 
     return {
         "n_tiles": n_tiles, "n_galaxies": n_gal, "n_galaxies_ur": n_ur,
-        "require_five_band": require_five_band, "dust_corrected": not no_dust, "hsc_g_fitted": hsc_g_fitted,
-        "mean_galaxy_bln_644": mean_b, "mean_galaxy_vdcr": mean_v, "mean_galaxy_bln_hsc_g": mean_g,
+        "require_five_band": require_five_band, "dust_corrected": not no_dust,
+        "hsc_g_fitted": hsc_g_fitted, "hsc_z_fitted": hsc_z_fitted,
+        "mean_galaxy_bln_644": mean_b, "mean_galaxy_vdcr": mean_v,
+        "mean_galaxy_bln_hsc_g": mean_g, "mean_galaxy_bln_hsc_z": mean_z,
         "galaxy_mag_knots": r0_k.tolist(), "galaxy_mag_bln": mag_b.tolist(),
         "galaxy_mag_vdcr": mag_v.tolist(), "galaxy_mag_bln_hsc_g": mag_g.tolist(),
+        "galaxy_mag_bln_hsc_z": mag_z.tolist(),
         "galaxy_ur_colour_knots": ur_k.tolist(), "galaxy_ur_bsoft_u": bu, "galaxy_ur_bsoft_r": br,
         "galaxy_ur_bln": ur_b.tolist(), "galaxy_ur_vdcr": ur_v.tolist(), "cv": cv,
     }
@@ -419,18 +441,20 @@ def render_tables_module(fit: dict) -> str:
     f1 = lambda vals, p: ", ".join(f"{v:.{p}f}" for v in vals)
     f2 = lambda rows, p: "\n".join(f"        [{f1(row, p)}]," for row in rows)
     return (
-        '"""Empirical r-band and Subaru g galaxy PSF spectral-moment lookup tables.\n\n'
+        '"""Empirical r-band and Subaru g, z galaxy PSF spectral-moment lookup tables.\n\n'
         f"Fitted by ``shapepipe.modules.frostz_package.fit_colour_relation`` on\n"
         f"{fit['n_tiles']} tiles ({fit['n_galaxies']:,} shear galaxies; {fit['n_galaxies_ur']:,} with u, r)\n"
         'against dereddened Kron ``r_0`` and Tractor ``u - r`` luptitude colour on ``LAM_REF_NM = 644.20 nm``.\n'
         '"""\n\nfrom __future__ import annotations\n\nimport numpy as np\n\n'
         f"MEAN_GALAXY_BLN_644: float = {fit['mean_galaxy_bln_644']:.6f}\n"
         f"MEAN_GALAXY_VDCR: float = {fit['mean_galaxy_vdcr']:.7f}\n"
-        f"MEAN_GALAXY_BLN_HSC_G: float = {fit['mean_galaxy_bln_hsc_g']:.5f}\n\n"
+        f"MEAN_GALAXY_BLN_HSC_G: float = {fit['mean_galaxy_bln_hsc_g']:.5f}\n"
+        f"MEAN_GALAXY_BLN_HSC_Z: float = {fit['mean_galaxy_bln_hsc_z']:.5f}\n\n"
         f"GALAXY_MAG_KNOTS = np.array(\n    [{f1(fit['galaxy_mag_knots'], 4)}],\n    dtype=np.float64,\n)\n"
         f"GALAXY_MAG_BLN = np.array(\n    [{f1(fit['galaxy_mag_bln'], 7)}],\n    dtype=np.float64,\n)\n"
         f"GALAXY_MAG_VDCR = np.array(\n    [{f1(fit['galaxy_mag_vdcr'], 8)}],\n    dtype=np.float64,\n)\n"
-        f"GALAXY_MAG_BLN_HSC_G = np.array(\n    [{f1(fit['galaxy_mag_bln_hsc_g'], 5)}],\n    dtype=np.float64,\n)\n\n"
+        f"GALAXY_MAG_BLN_HSC_G = np.array(\n    [{f1(fit['galaxy_mag_bln_hsc_g'], 5)}],\n    dtype=np.float64,\n)\n"
+        f"GALAXY_MAG_BLN_HSC_Z = np.array(\n    [{f1(fit['galaxy_mag_bln_hsc_z'], 5)}],\n    dtype=np.float64,\n)\n\n"
         f"GALAXY_UR_BSOFT_U: float = {fit['galaxy_ur_bsoft_u']:.4f}\n"
         f"GALAXY_UR_BSOFT_R: float = {fit['galaxy_ur_bsoft_r']:.4f}\n"
         f"GALAXY_UR_COLOUR_KNOTS = np.array(\n    [{f1(fit['galaxy_ur_colour_knots'], 4)}],\n    dtype=np.float64,\n)\n"
@@ -469,7 +493,7 @@ def main(argv: list[str] | None = None) -> None:
     msg = (
         f"Fitted {fit['n_tiles']} tiles ({fit['n_galaxies']:,} gal, {fit['n_galaxies_ur']:,} u,r) "
         f"in {time.time() - t0:.1f}s | mean B_LN={fit['mean_galaxy_bln_644']:+.6f} "
-        f"V_DCR={fit['mean_galaxy_vdcr']:.7f} B_LN_HSC_G={fit['mean_galaxy_bln_hsc_g']:+.5f}"
+        f"V_DCR={fit['mean_galaxy_vdcr']:.7f} B_LN_HSC_G={fit['mean_galaxy_bln_hsc_g']:+.5f} B_LN_HSC_Z={fit['mean_galaxy_bln_hsc_z']:+.5f}"
     )
     for k, lbl in (("1d_r0", "1D r0"), ("2d_r0_ur", "2D u-r")):
         if k in cv:

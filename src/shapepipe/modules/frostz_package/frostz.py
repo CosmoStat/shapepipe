@@ -42,7 +42,12 @@ FLUX_MODES = ("shape_weighted", "tractor", "gaap")
 
 # The spectral moments that a fit averages over the posterior: output column, and
 # name in the weights. Weights without one give NaN.
-MOMENTS = {"B_LN": "b_ln", "V_DCR": "v_dcr", "B_LN_HSC_G": "b_ln_hsc_g"}
+MOMENTS = {
+    "B_LN": "b_ln",
+    "V_DCR": "v_dcr",
+    "B_LN_HSC_G": "b_ln_hsc_g",
+    "B_LN_HSC_Z": "b_ln_hsc_z",
+}
 SUMMARIES = ("Z_PHOT", "Z_MC", "Z_SIGMA", "ODDS", "CHI2_MIN")
 
 MAG_PIVOT = 22.0
@@ -507,13 +512,19 @@ class FrostzBundle:
             self.nz = len(self.z_grid)
             self.n_template = len(self.group)
             self.flux = flux_3d.reshape(-1, len(BANDS))
-            self.moments = {
-                col: np.asarray(
-                    data[key] if key in data else np.full(flux_3d.shape[:2], np.nan),
-                    dtype=np.float32,
-                )
-                for col, key in MOMENTS.items()
-            }
+            from ._hsc_z_moment_fsps512 import fsps512_hsc_z_moment
+
+            self.moments = {}
+            for col, key in MOMENTS.items():
+                if key in data:
+                    arr = data[key]
+                elif key == "b_ln_hsc_z":
+                    arr = fsps512_hsc_z_moment(self.z_grid, self.n_template)
+                    if arr is None:
+                        arr = np.full(flux_3d.shape[:2], np.nan)
+                else:
+                    arr = np.full(flux_3d.shape[:2], np.nan)
+                self.moments[col] = np.asarray(arr, dtype=np.float32)
             self.err_scale = np.asarray(data["err_scale"], dtype=np.float32)
             self.err_floor = np.asarray(data["err_floor"], dtype=np.float32)
             mix = float(data["prior_mix"])
@@ -1032,21 +1043,31 @@ def load_frostz_sed(path, cat, tile_token):
     Returns
     -------
     dict of str to numpy.ndarray
-        ``b_ln``, ``v_dcr_45``, ``b_ln_hsc_g`` and ``valid``.
+        ``b_ln``, ``v_dcr_45``, ``b_ln_hsc_g``, ``b_ln_hsc_z`` and ``valid``.
 
     """
     import pyarrow.parquet as pq
 
-    sed = pq.read_table(
-        path, columns=["OBJECT_ID", *MOMENTS, "CHROM_VALID"]
-    )
+    available = set(pq.read_schema(path).names)
+    cols = ["OBJECT_ID", *(c for c in MOMENTS if c in available), "CHROM_VALID"]
+    sed = pq.read_table(path, columns=cols)
     if not np.array_equal(
         sed["OBJECT_ID"].to_numpy(), object_ids(cat, tile_token)
     ):
         raise ValueError(f"{path} does not hold the objects of {tile_token}")
+    n_row = len(sed)
     return dict(
         b_ln=sed["B_LN"].to_numpy(),
         v_dcr_45=sed["V_DCR"].to_numpy(),
-        b_ln_hsc_g=sed["B_LN_HSC_G"].to_numpy(),
+        b_ln_hsc_g=(
+            sed["B_LN_HSC_G"].to_numpy()
+            if "B_LN_HSC_G" in available
+            else np.full(n_row, np.nan, dtype=np.float32)
+        ),
+        b_ln_hsc_z=(
+            sed["B_LN_HSC_Z"].to_numpy()
+            if "B_LN_HSC_Z" in available
+            else np.full(n_row, np.nan, dtype=np.float32)
+        ),
         valid=sed["CHROM_VALID"].to_numpy(),
     )

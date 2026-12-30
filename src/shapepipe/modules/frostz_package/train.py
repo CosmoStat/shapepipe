@@ -36,7 +36,7 @@ from .frostz import (
     MAG_PIVOT,
     MAG_RANGE,
 )
-from .moments import LAM_REF_HSC_G_NM, spectral_moments_from_sed
+from .moments import LAM_REF_HSC_G_NM, LAM_REF_HSC_Z_NM, spectral_moments_from_sed
 
 N_GROUPS = 6
 LAM_MAX_REST_UM = 1.2
@@ -108,11 +108,16 @@ def r_band_moments(wave, f_nu, z_grid):
     return b_ln, v_dcr
 
 
-def hsc_g_moment(wave_um, f_nu, z_grid, response):
-    """``-<ln(lam / LAM_REF_HSC_G_NM)>`` of every template's photons in Subaru g,
+def hsc_band_moment(wave_um, f_nu, z_grid, response, lam_ref_nm):
+    """``-<ln(lam / lam_ref_nm)>`` of every template's photons in a Subaru band,
     at every redshift node. ``response`` is that band's ``resp_cube``."""
-    ln_lam = np.log(wave_um * 1e3 * (1 + z_grid[:, None]) / LAM_REF_HSC_G_NM)
+    ln_lam = np.log(wave_um * 1e3 * (1 + z_grid[:, None]) / lam_ref_nm)
     return (-(response * ln_lam) @ f_nu.T / (response @ f_nu.T)).astype(np.float32)
+
+
+def hsc_g_moment(wave_um, f_nu, z_grid, response):
+    """``-<ln(lam / LAM_REF_HSC_G_NM)>`` of every template's photons in Subaru g."""
+    return hsc_band_moment(wave_um, f_nu, z_grid, response, LAM_REF_HSC_G_NM)
 
 
 def _calzetti_k(wave_um: np.ndarray) -> np.ndarray:
@@ -908,9 +913,15 @@ class FrostzTrainer:
             flux=lik["flux"].astype(np.float32),
             b_ln=b_ln.astype(np.float32),
             v_dcr=v_dcr.astype(np.float32),
-            b_ln_hsc_g=hsc_g_moment(
+            b_ln_hsc_g=hsc_band_moment(
                 self.wave_um, f_nu, self.z_grid,
                 np.asarray(self.resp_cube[:, BANDS.index("g")]),
+                LAM_REF_HSC_G_NM,
+            ),
+            b_ln_hsc_z=hsc_band_moment(
+                self.wave_um, f_nu, self.z_grid,
+                np.asarray(self.resp_cube[:, BANDS.index("z")]),
+                LAM_REF_HSC_Z_NM,
             ),
             err_scale=np.exp(lik["lnalpha"]).astype(np.float32),
             err_floor=np.exp(lik["lnsig"]).astype(np.float32),

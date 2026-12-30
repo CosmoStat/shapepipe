@@ -99,6 +99,7 @@ psf_model: fitted
 # @sc [decision:masking.pixel_mask_source]
 exposure_masking: weightmask
 hsc_g_colour: true
+hsc_z_colour: true
 psf_dict:
 input_types:
   data:
@@ -233,9 +234,9 @@ gaia_colour_cat:
 # took the same bands; NGMIX_SNR_R_<TYPE> is that of r. Cut the light of stars out of the
 # sample too (sp_validation's MASK_STAR_LIGHT): in g and z it reaches past the coadds' PSF,
 # and the search takes some of it for galaxies.
-# With hsc_g_colour the g PSF follows each galaxy's colour, from photo-z weights that hold
-# b_ln_hsc_g. It is on for data; turn it on for simulations whose g images have that
-# dependence, as Narcissus draws them from truth files with B_LN_HSC_G.
+# With hsc_g_colour and hsc_z_colour the Subaru g and z PSFs follow each galaxy's colour,
+# from photo-z weights that hold b_ln_hsc_g and b_ln_hsc_z. Both are on by default for real
+# and simulated tiles.
 # The folders hold the coadds, WISHES.<x>.<yyy>.z.fits and calexp-CFIS_<x>_<y>.fits:
 # inputs.tiles unless set, on data with photometry. With "", or unset on a simulation, that
 # band stays out.

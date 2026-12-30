@@ -111,6 +111,7 @@ FAINT_STAR_MAG_VDCR = _vdcr_from_bln(FAINT_STAR_MAG_BLN)
 from shapepipe.modules.jax_psf_package._galaxy_colour_tables import (
     GALAXY_MAG_BLN,
     GALAXY_MAG_BLN_HSC_G,
+    GALAXY_MAG_BLN_HSC_Z,
     GALAXY_MAG_KNOTS,
     GALAXY_MAG_VDCR,
     GALAXY_UR_BLN,
@@ -120,6 +121,7 @@ from shapepipe.modules.jax_psf_package._galaxy_colour_tables import (
     GALAXY_UR_VDCR,
     MEAN_GALAXY_BLN_644,
     MEAN_GALAXY_BLN_HSC_G,
+    MEAN_GALAXY_BLN_HSC_Z,
     MEAN_GALAXY_VDCR,
 )
 
@@ -143,6 +145,25 @@ HSC_G_DT_OPT_ARCSEC2: float = -0.0181
 HSC_G_BLN_REF: float = -0.02445
 HSC_G_OFFSET: float = -0.00201
 MW_DUST_DBLN_HSC_G_PER_EBV: float = -0.0253
+
+# The colour term of Subaru z. Fitted on 88,362 clean single Gaia DR4 stars
+# (G = 18 to 19.5 for slopes; 127,372 stars G = 18 to 20 for offset) in 742
+# coadds, using the coadd WCS pixel scale and 51x51 stamps matching ngmix.
+# ``b_ln_hsc_z`` is -<ln(lam / 890 nm)> of the photons in the band;
+# HSC_Z_BLN_REF is the mean of stars of G = 18 to 20, and HSC_Z_OFFSET the
+# model's error there. HSC_Z_P_SEE and HSC_Z_DT_OPT_ARCSEC2 are strongly
+# anti-correlated (r = -0.95) and must be used together.
+LAM_REF_HSC_Z_NM: float = 890.0
+HSC_Z_P_SEE: float = 0.249
+HSC_Z_DT_OPT_ARCSEC2: float = 0.1119
+HSC_Z_BLN_REF: float = -0.00160
+HSC_Z_OFFSET: float = 0.00085
+MW_DUST_DBLN_HSC_Z_PER_EBV: float = -0.00137
+
+_HSC_COLOUR_LAW: dict[str, tuple[float, float, float, float]] = {
+    "g": (HSC_G_OFFSET, HSC_G_P_SEE, HSC_G_DT_OPT_ARCSEC2, HSC_G_BLN_REF),
+    "z": (HSC_Z_OFFSET, HSC_Z_P_SEE, HSC_Z_DT_OPT_ARCSEC2, HSC_Z_BLN_REF),
+}
 
 
 @dataclass(frozen=True)
@@ -245,10 +266,21 @@ def gaia_star_spectral_moments(
     return b_ln, v_dcr, valid
 
 
+def hsc_dlnT(band: str, b_ln, T_psf_arcsec2):
+    """ln(T of an object's PSF in Subaru ``band`` / T of the coadd's PSF model)."""
+    offset, p_see, dt_opt, b_ref = _HSC_COLOUR_LAW[band]
+    slope = p_see + dt_opt / T_psf_arcsec2
+    return offset + slope * (b_ln - b_ref)
+
+
 def hsc_g_dlnT(b_ln_hsc_g, T_psf_arcsec2):
     """ln(T of an object's PSF in Subaru g / T of the coadd's PSF model)."""
-    slope = HSC_G_P_SEE + HSC_G_DT_OPT_ARCSEC2 / T_psf_arcsec2
-    return HSC_G_OFFSET + slope * (b_ln_hsc_g - HSC_G_BLN_REF)
+    return hsc_dlnT("g", b_ln_hsc_g, T_psf_arcsec2)
+
+
+def hsc_z_dlnT(b_ln_hsc_z, T_psf_arcsec2):
+    """ln(T of an object's PSF in Subaru z / T of the coadd's PSF model)."""
+    return hsc_dlnT("z", b_ln_hsc_z, T_psf_arcsec2)
 
 
 def galaxy_fallback_spectral_moments(
@@ -275,19 +307,23 @@ def galaxy_fallback_spectral_moments(
             ("b_ln", GALAXY_MAG_BLN, MEAN_GALAXY_BLN_644),
             ("v_dcr_45", GALAXY_MAG_VDCR, MEAN_GALAXY_VDCR),
             ("b_ln_hsc_g", GALAXY_MAG_BLN_HSC_G, MEAN_GALAXY_BLN_HSC_G),
+            ("b_ln_hsc_z", GALAXY_MAG_BLN_HSC_Z, MEAN_GALAXY_BLN_HSC_Z),
         )
     }
 
 
 def redden_moments(moments, ebv):
     """Galaxy spectral ``moments`` as seen through the Milky Way's dust ``ebv``."""
+    slopes = (
+        ("b_ln", MW_DUST_DBLN_PER_EBV),
+        ("v_dcr_45", MW_DUST_DVDCR_PER_EBV),
+        ("b_ln_hsc_g", MW_DUST_DBLN_HSC_G_PER_EBV),
+        ("b_ln_hsc_z", MW_DUST_DBLN_HSC_Z_PER_EBV),
+    )
     return {
         name: np.asarray(moments[name], dtype=np.float64) + slope * ebv
-        for name, slope in (
-            ("b_ln", MW_DUST_DBLN_PER_EBV),
-            ("v_dcr_45", MW_DUST_DVDCR_PER_EBV),
-            ("b_ln_hsc_g", MW_DUST_DBLN_HSC_G_PER_EBV),
-        )
+        for name, slope in slopes
+        if name in moments
     }
 
 

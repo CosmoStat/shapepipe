@@ -214,6 +214,7 @@ def test_load_sed_checks_the_objects(tmp_path):
     sed = load_frostz_sed(path, cat, "-144-300")
     np.testing.assert_array_equal(sed["valid"], [True, False])
     assert sed["b_ln"][0] == 0.01
+    assert np.all(np.isnan(sed["b_ln_hsc_z"]))
     with pytest.raises(ValueError, match="does not hold"):
         load_frostz_sed(path, cat[::-1], "-144-300")
 

@@ -835,7 +835,7 @@ def load_tile_sed(
     Returns
     -------
     dict of numpy.ndarray or None
-        ``b_ln``, ``v_dcr_45``, ``b_ln_hsc_g``, ``valid`` (and ``ebv`` when ``dust_map`` is
+        ``b_ln``, ``v_dcr_45``, ``b_ln_hsc_g``, ``b_ln_hsc_z``, ``valid`` (and ``ebv`` when ``dust_map`` is
         given) per row; ``None`` for a PSF model without a colour term.
     """
     if not frostz_sed and not chromatic:

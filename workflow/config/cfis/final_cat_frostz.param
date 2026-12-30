@@ -18,6 +18,7 @@ CHI2_MIN
 B_LN
 V_DCR
 B_LN_HSC_G
+B_LN_HSC_Z
 CHROM_VALID
 
 # usable bands
