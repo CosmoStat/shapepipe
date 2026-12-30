@@ -83,10 +83,10 @@ decisions:
       reconvolution PSF's size at 4 sigma, both in units of the filtered noise computed from the
       metacalibration operator. In the halo of a bright star or galaxy noise alone passes both,
       so a detection's centre must also stand 3 sigma above the median light around it. On 26 real tiles
-      the share of detections at r < 24.5 where Euclid's own image shows nothing falls from 1.9%
-      to 0.7% (0.4% in the DR6 catalog), and completeness for Euclid's galaxies from 95.1 to
-      94.9%. On 6 simulated pairs m moves by (+0.6 +- 0.5)e-3 in r + g + z and by
-      (-0.9 +- 0.8)e-3 in r alone. A Subaru coadd enters in units in which a typical faint galaxy
+      the share of detections at r < 24.5 where Euclid's own image shows nothing falls from 1.90%
+      to 0.65% (0.40% in the DR6 catalog), empty shear weight from 0.16% to 0.07%, and completeness
+      for Euclid's galaxies from 95.14% to 94.92%. On 6 simulated pairs m moves by (+0.10 +- 0.42)e-3
+      in r + g + z and by (-1.03 +- 0.73)e-3 in r alone (0.03e-3 past the 1e-3 limit, 1.4 sigma). A Subaru coadd enters in units in which a typical faint galaxy
       (g - r = 0.6, r - z = 0.55) has its r flux, with its inverse variance as weight, so the sum
       is linear and fixed before anything is detected. Its PSF includes the light that the
       coadd's stars have beyond the PSF model. On 20 simulated tiles m of r + g + z is
