@@ -63,20 +63,15 @@ def test_star_mask_is_the_manual_map_or_none():
 
 
 def test_sims_share_the_masked_star_selection():
-    """Sims with stars run the data star selection, whose MASK_EXT cuts need the
-    column: mask_query writes zeros when the workflow exports `none`."""
+    """Sims with stars run the exact same star selection as data, whose MASK_EXT
+    cuts need the column: mask_query writes zeros when the workflow exports `none`."""
     sims = REPO_ROOT / "workflow/config/cfis_image_sims"
     data = REPO_ROOT / "workflow/config/cfis"
     ini, setools = "config_exp_jax_psf.ini", "star_selection_gaia_single.setools"
     assert (sims / ini).resolve() == (data / ini).resolve()
+    assert (sims / setools).resolve() == (data / setools).resolve()
     assert "MASK_PATHS = $SP_STAR_MASK" in (data / ini).read_text()
-
-    def lines(path):
-        return {line for line in path.read_text().splitlines() if not line.startswith("#")}
-
-    # On data the PSF is fitted to 200 stars of a CCD at most.
-    assert lines(sims / setools) ^ lines(data / setools) == {"MAX_TRAIN = 200"}
-    assert "MASK_EXT == 0" in lines(data / setools)
+    assert "MASK_EXT == 0" in (data / setools).read_text().splitlines()
 
 
 def test_mask_guard_runs_on_the_parsed_run():

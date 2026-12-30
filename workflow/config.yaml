@@ -83,17 +83,22 @@ shards:
 # the machine's kind `gpu`.
 nodes:
 
-# What differs between real and simulated images. Detection, metacalibration and the
-# fitting engine are the same, but for the detection filter, which is made from the fitted
-# PSF, or round where psf_model is fake (config_tile_Ph.ini).
-# - psf_model: `fitted`, fitted to the exposures' stars; `fake`, read from psf_dict.
+# PSF model and exposure masking, shared by real and simulated images. Detection,
+# metacalibration and the fitting engine are the same, except where psf_model is `fake`,
+# which uses a round detection filter instead of the exposures' fitted PSFs (config_tile_Ph.ini).
+# - psf_model: `fitted`, fitted to the exposures' stars; `fake`, read from psf_dict (for
+#   simulations without stars or a smooth focal-plane PSF, such as SKiLLS).
 # - exposure_masking: `weightmask` masks saturation, bleed trails, cosmic rays and satellite
 #   trails and scales the inverse-variance maps by which ngmix then weights pixels
 #   (astroai/weightmask);
 #   `survey` reads the weights and flags delivered with the images, and ngmix weights by
-#   1/BACKGROUND_RMS^2. Simulated exposures drawn with a sky level take `weightmask`, which
-#   reads the noise from the sky.
+#   1/BACKGROUND_RMS^2 (for simulated exposures drawn without a sky level).
 # - psf_dict: the simulation's PSF stamps, a pickled dictionary, for `fake`.
+# @sc [decision:star_selection_psf.psf_modelling_software]
+psf_model: fitted
+# @sc [decision:masking.pixel_mask_source]
+exposure_masking: weightmask
+hsc_g_colour: true
 psf_dict:
 input_types:
   data:
@@ -107,16 +112,9 @@ input_types:
     # both, since Subaru's covers only part of some.
     photometry:
       bands: u,g,r,i,z/z2
-    # @sc [decision:star_selection_psf.psf_modelling_software]
-    psf_model: fitted
-    # @sc [decision:masking.pixel_mask_source]
-    exposure_masking: weightmask
-    hsc_g_colour: true
-  image_sims:
-    # @sc [decision:star_selection_psf.psf_modelling_software]
-    psf_model: fake
-    exposure_masking: survey
-    hsc_g_colour: false
+  # Simulated tiles leave out only archive paths (no CADC tiles/exposures/flats/aux or
+  # UNIONS sky masks) and default photometry bands (each simulation names the bands it drew).
+  image_sims: {}
 
 # - base_dir: where the paths above are, on a disk all nodes see
 # - binds: the disks the image sees

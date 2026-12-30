@@ -77,9 +77,12 @@ if PSF_MODEL == "fake" and INPUT_TYPE != "image_sims":
         "psf_model=fake is the image-simulation true PSF; it needs "
         "input_type=image_sims.")
 PSF_DICT = config.get("psf_dict") or ""
-if PSF_MODEL == "fake" and not PSF_DICT:
-    raise WorkflowError("psf_model=fake needs `psf_dict:` (the simulation's "
-                        "pickled PSF dictionary) in the run config.")
+if PSF_MODEL == "fake":
+    if not PSF_DICT:
+        raise WorkflowError("psf_model=fake needs `psf_dict:` (the simulation's "
+                            "pickled PSF dictionary) in the run config.")
+    if not Path(PSF_DICT).is_file():
+        raise WorkflowError(f"psf_dict {PSF_DICT!r} does not exist on disk.")
 
 _WHERE = (f"machine={config.get('machine')!r}, input_type={INPUT_TYPE!r}, "
           f"psf_model={PSF_MODEL!r}")
@@ -250,6 +253,10 @@ else:
                 "photometry only, no multi-band photometry.")
 
 HSC_DIRS = {band: config.get(f"hsc_{band}_dir") or "" for band in "zg"}
+for _band, _dir in HSC_DIRS.items():
+    if _dir and not Path(_dir).is_dir():
+        raise WorkflowError(
+            f"hsc_{_band}_dir entry {_dir!r} does not exist on disk.")
 # The PSF of Subaru g follows each galaxy's colour; without these numbers in the
 # weights every galaxy would take the mean colour of its magnitude.
 G_PSF_COLOUR = bool(HSC_DIRS["g"]) and CHROMATIC_PSF and config["hsc_g_colour"]

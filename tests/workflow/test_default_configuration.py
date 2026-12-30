@@ -222,3 +222,14 @@ def test_image_sims_with_a_fitted_psf_say_which_images_it_suits(plan):
 def test_old_psf_model_name_is_refused_with_rename_hint(plan):
     with pytest.raises(WorkflowError, match="renamed to 'fitted'"):
         plan("data", "psfex")
+
+
+@pytest.mark.parametrize("mode, psf, extra, match", [
+    ("image_sims", "fake", {"psf_dict": "/no/such/psf_dict.pickle"}, "psf_dict .*does not exist"),
+    ("data", "fitted", {"hsc_z_dir": "/no/such/hsc_z"}, "hsc_z_dir .*does not exist"),
+    ("image_sims", "fitted", {"hsc_g_dir": "/no/such/hsc_g"}, "hsc_g_dir .*does not exist"),
+])
+def test_missing_psf_dict_or_hsc_dirs_stop_at_parse(plan, mode, psf, extra, match):
+    """A nonexistent psf_dict or hsc_{z,g}_dir stops before any stage runs."""
+    with pytest.raises(WorkflowError, match=match):
+        plan(mode, psf, **extra)

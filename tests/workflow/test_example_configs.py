@@ -26,7 +26,9 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     each metacal image, for data and simulations alike."""
     campaign = Campaign(tmp_path / "campaign", input_type, psf_model)
     if example:
-        campaign.apply_example(example)
+        extra = ({"psf_dict": str(campaign.root / "psf_dict.pickle")}
+                 if psf_model == "fake" else {})
+        campaign.apply_example(example, **extra)
     with resolve_dag(campaign) as dag:
         ph_pre = dag.jobs_for("tile_photometry")[0].params.pre
         ngmix = dag.jobs_for("tile_ngmix")[0].shellcmd
@@ -36,21 +38,30 @@ def test_default_detects_and_fits_the_same_on_data_and_sims(
     assert "final_cat_per_image.param" in merge
 
 
-def test_only_the_pixel_weights_differ_between_data_and_sims_shape_fits(
+def test_data_and_sims_shape_fits_share_the_same_default_options(
         tmp_path, resolve_dag):
-    """What README.md ("Image simulations") and config.yaml state: of the
-    options tile_ngmix is given by default, the weight source alone differs."""
+    """Default data and default image_sims export identical tile_ngmix options,
+    including exposure_weight; setting exposure_masking: survey switches to bkg_rms."""
     options = {}
-    for input_type, psf_model in (("data", "fitted"), ("image_sims", "fake")):
+    for input_type, psf_model in (("data", "fitted"), ("image_sims", "fitted")):
         campaign = Campaign(tmp_path / input_type, input_type, psf_model)
         _, ngmix, _ = _plan(campaign, resolve_dag)
         options[input_type] = dict(re.findall(
             r"^export (SP_(?:NGMIX|METACAL|PER_IMAGE|BLEND|DEFECT|SEED|SINGLE|HSC)"
             r"\w*)='(.*)'$", ngmix, re.MULTILINE))
-    data, sims = options["data"], options["image_sims"]
-    assert data.pop("SP_NGMIX_WEIGHT_SOURCE") == "exposure_weight"
-    assert sims.pop("SP_NGMIX_WEIGHT_SOURCE") == "bkg_rms"
-    assert data == sims
+    assert options["data"] == options["image_sims"]
+    assert options["data"]["SP_NGMIX_WEIGHT_SOURCE"] == "exposure_weight"
+
+    skills = Campaign(tmp_path / "skills", "image_sims", "fake")
+    skills.apply_example("image_sims", psf_dict=str(skills.root / "psf_dict.pickle"))
+    _, ngmix, _ = _plan(skills, resolve_dag)
+    skills_opts = dict(re.findall(
+        r"^export (SP_(?:NGMIX|METACAL|PER_IMAGE|BLEND|DEFECT|SEED|SINGLE|HSC)"
+        r"\w*)='(.*)'$", ngmix, re.MULTILINE))
+    assert skills_opts.pop("SP_NGMIX_WEIGHT_SOURCE") == "bkg_rms"
+    data_without_weight = dict(options["data"])
+    data_without_weight.pop("SP_NGMIX_WEIGHT_SOURCE")
+    assert data_without_weight == skills_opts
 
 
 def test_a_name_and_a_tile_list_give_the_five_band_survey(tmp_path, resolve_dag):

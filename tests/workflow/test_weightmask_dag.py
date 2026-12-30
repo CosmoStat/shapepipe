@@ -24,34 +24,27 @@ def test_weightmask_default_matches_explicit_weightmask_on_data(
     assert "exp_weightmask" in rules
 
 
-def test_survey_opt_out_omits_weightmask_and_image_sims_defaults_to_survey(
+def test_survey_opt_out_omits_weightmask_on_data_and_sims(
     tmp_path, resolve_dag
 ):
-    """Explicit exposure_masking=survey and image_sims omit weightmask."""
-    survey = Campaign(tmp_path / "survey", "data", "fitted")
-    survey.config["exposure_masking"] = "survey"
-    survey.write_config()
-    with resolve_dag(survey) as dag:
-        assert "exp_weightmask" not in dag.rule_names
-        for shell, _ in dag.commands().values():
-            assert "SP_EXP_MASK_" not in shell
-            assert "SP_SPLIT_OUTPUTS" not in shell
-            assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in shell
-            assert "--flag-dir" not in shell
-
-    sims = Campaign(tmp_path / "sims-default", "image_sims", "fake")
-    with resolve_dag(sims) as dag:
-        assert "exp_weightmask" not in dag.rule_names
-        for shell, _ in dag.commands().values():
-            assert "SP_SPLIT_OUTPUTS" not in shell
-            assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in shell
+    """Explicit exposure_masking=survey omits weightmask on both data and image_sims."""
+    for name, mode, psf in (("data-survey", "data", "fitted"),
+                            ("sims-survey", "image_sims", "fake")):
+        survey = Campaign(tmp_path / name, mode, psf)
+        survey.config["exposure_masking"] = "survey"
+        survey.write_config()
+        with resolve_dag(survey) as dag:
+            assert "exp_weightmask" not in dag.rule_names
+            for shell, _ in dag.commands().values():
+                assert "SP_EXP_MASK_" not in shell
+                assert "SP_SPLIT_OUTPUTS" not in shell
+                assert "SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" not in shell
+                assert "--flag-dir" not in shell
 
 
-def test_weightmask_runs_on_simulated_exposures(tmp_path, resolve_dag):
-    """exposure_masking=weightmask masks and weights image_sims without master flats."""
+def test_weightmask_runs_by_default_on_simulated_exposures(tmp_path, resolve_dag):
+    """image_sims defaults to weightmask without master flats."""
     sims = Campaign(tmp_path / "sims-weightmask", "image_sims", "fitted")
-    sims.config["exposure_masking"] = "weightmask"
-    sims.write_config()
     with resolve_dag(sims) as dag:
         assert "exp_weightmask" in dag.rule_names
         assert any("SP_NGMIX_WEIGHT_SOURCE='exposure_weight'" in shell
