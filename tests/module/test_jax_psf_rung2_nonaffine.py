@@ -5,7 +5,7 @@ from dataclasses import replace
 
 import numpy as np
 import pytest
-from scipy.ndimage import gaussian_filter
+from scipy.ndimage import convolve1d
 
 import jax
 import jax.numpy as jnp
@@ -308,7 +308,8 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
     # Half of the fitted stars wider than the PSF: they widen it, unless they are marked as not certainly single.
     pair = ~exp.reserve & (np.arange(exp.n_stars) % 2 == 0)
     vignets = exp.vignets.copy()
-    vignets[pair] = gaussian_filter(vignets[pair], (0, 0.2, 0.2))
+    for axis in (1, 2):
+        vignets[pair] = convolve1d(vignets[pair], [0.02, 0.96, 0.02], axis=axis)
     wider = {}
     for name, single in (("taken for single", np.ones_like(pair)), ("marked", ~pair)):
         fit = fit_rung2_nonaffine_exposure(replace(exp, vignets=vignets, single=single), cfg)

@@ -84,6 +84,7 @@ jax.config.update("jax_enable_x64", True)
 
 
 # Added to the variance of ln T of a star that is not certainly single: its size has no say.
+# @sc [decision:star_selection_psf.star_selection_box]
 UNSURE_SIZE_VAR = 100.0
 
 
@@ -864,7 +865,6 @@ def prepare_stage2_inputs(
         & (np.abs(theta3_mle[:, 2]) < 0.35)
     )
     # A star that is not certainly single may be a pair, wider than the PSF: it counts for the shape alone.
-    # @sc [decision:star_selection_psf.star_selection_box]
     k = good_star & ~exp.single
     F3_inv[k, 2, 2] += UNSURE_SIZE_VAR
     F3_np, h3_np = F3_np.copy(), h3_np.copy()

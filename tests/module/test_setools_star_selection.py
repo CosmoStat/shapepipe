@@ -259,3 +259,9 @@ def test_the_fit_reads_stars_by_their_flag(tmp_path):
         read_star_fits(path)["snr"], [100.0, 102.0, 104.0]
     )
     np.testing.assert_array_equal(read_star_fits(path, flag=2)["snr"], [103.0])
+
+    # a catalogue that was never matched to Gaia: every star counts as certain
+    stars = fits.BinTableHDU.from_columns(columns[:-1], name="LDAC_OBJECTS")
+    fits.HDUList([fits.PrimaryHDU(), imhead, stars]).writeto(path, overwrite=True)
+    assert len(read_star_fits(path)["snr"]) == n
+    assert read_star_fits(path, flag=2) is None

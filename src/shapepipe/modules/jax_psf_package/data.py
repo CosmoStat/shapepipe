@@ -145,6 +145,8 @@ def read_star_fits(source: str | Path | bytes, flag: int = CERTAIN) -> Optional[
         names = set(d.names)
         if "GAIA_BINARY" in names:
             d = d[d["GAIA_BINARY"] == flag]
+        elif flag != CERTAIN:  # no star was looked up in Gaia: all count as certain
+            return None
         if len(d) == 0:
             return None
         n = len(d)
