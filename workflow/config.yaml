@@ -192,10 +192,10 @@ psf_galaxies_held_out:
 
 # The PSF stars, where psf_model is fitted: adaptive-moment size within 12% of the
 # bright-star locus, 18 < r < 22.5 (config/<input>/star_selection_gaia_single.setools).
-# The PSF is fitted only to those that Gaia DR4 shows to be single stars (they move,
-# nothing lies within 4 arcsec, no binary, no galaxy candidate). The others stay in the
-# star catalogue, with GAIA_BINARY = 1 (a binary) or 2 (not certainly single); the 10%
-# held out as a test have 0.
+# The PSF's size is fitted only to those that Gaia DR4 shows to be single stars (they move,
+# nothing lies within 4 arcsec, no binary, no galaxy candidate), its shape also to those
+# Gaia is not sure of. Both the binaries (GAIA_BINARY = 1) and the latter (2) are in the
+# star catalogue beside the 10% of the certain ones held out as a test (0).
 # gaia_binary_cat names the binaries (.h5, or .npz or FITS with ra, dec in
 # degrees; one with no rows vetoes nothing). A simulation's .npz can also carry
 # single_ra and single_dec for its certified single stars, keeping STAR_FLAG's

@@ -653,11 +653,13 @@ def solve_stage2_fisher_gp(
     eb_max_stars: int = 1024,
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
+    single_tr: Optional[np.ndarray] = None,
 ) -> dict:
     """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
     ``chrom_shift_tr`` is the change of each star's PSF with its colour, None for a model
-    without a colour term. Used identically by ``pixel_field`` (at star targets) and ``pipeline`` (at CCD grid nodes).
+    without a colour term. ``single_tr`` marks the stars that set the size's brighter-fatter slope and
+    hyperparameters, all of them by default. Used identically by ``pixel_field`` (at star targets) and ``pipeline`` (at CCD grid nodes).
     """
     n_tr = len(F3_tr)
     n_te = len(geom_te_raw["ccd"])
@@ -671,7 +673,8 @@ def solve_stage2_fisher_gp(
     fv_t_tr = F3_inv_diag[:, 2]
 
     x_bf_tr = flux_linear_bf_coord(mag_tr)
-    bf_fit_mask = (mag_tr > 18.3) & (mag_tr < 22.3)
+    single = np.ones(n_tr, dtype=bool) if single_tr is None else single_tr
+    bf_fit_mask = single & (mag_tr > 18.3) & (mag_tr < 22.3)
 
     bf_slopes_3 = np.zeros(3, dtype=np.float64)
 
@@ -702,7 +705,8 @@ def solve_stage2_fisher_gp(
             eb_max_stars=eb_max_stars,
         )
         p_size, c_noise_t, floor_t = fit_eb_gp(
-            geom_tr_raw, y3_nobf[:, 2:3] - float(np.mean(y3_nobf[:, 2:3])), fv_t_tr, p_size,
+            {k: v[single] for k, v in geom_tr_raw.items()},
+            y3_nobf[single, 2:3] - float(np.mean(y3_nobf[single, 2:3])), fv_t_tr[single], p_size,
             init_c_noise=1.0, init_floor=size_floor, kernel=kernel,
             eb_max_stars=eb_max_stars,
         )

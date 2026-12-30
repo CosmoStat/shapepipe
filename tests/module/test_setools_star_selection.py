@@ -231,8 +231,8 @@ def test_only_certain_singles_are_fitted_and_every_other_star_is_kept(
         )
 
 
-def test_the_fit_reads_no_flagged_star(tmp_path):
-    """read_star_fits leaves out the stars flagged in GAIA_BINARY."""
+def test_the_fit_reads_stars_by_their_flag(tmp_path):
+    """read_star_fits takes certain single stars, or on request those Gaia is not sure of."""
     from astropy.io import fits
 
     from shapepipe.modules.jax_psf_package.data import read_star_fits
@@ -258,3 +258,4 @@ def test_the_fit_reads_no_flagged_star(tmp_path):
     np.testing.assert_array_equal(
         read_star_fits(path)["snr"], [100.0, 102.0, 104.0]
     )
+    np.testing.assert_array_equal(read_star_fits(path, flag=2)["snr"], [103.0])

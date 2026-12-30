@@ -9,6 +9,8 @@ galaxies' fit on that CCD:
 - photometry ``SNR`` (``SNR_WIN``) and ``MAG`` (``MAG_AUTO``),
 - the final-solve data values ``(Y_G1, Y_G2, Y_T)`` and diagonal noise
   variances ``(N_G1, N_G2, N_T)`` in the focal-plane frame,
+- ``SINGLE``, 1 for a certain single star and 0 for one that counted for the shape
+  alone (its ``N_T`` is of order 100); statistics of the PSF take 1,
 - the leave-one-out shift ``(DG1_LOO, DG2_LOO, DT_LOO)`` of the model at that
   star when it is removed from the second-stage fit (model without star minus
   model with star, in the focal-plane frame).
@@ -50,6 +52,7 @@ STAR_FIT_COLUMNS = (
     ("DG1_LOO", "D", np.float64),
     ("DG2_LOO", "D", np.float64),
     ("DT_LOO", "D", np.float64),
+    ("SINGLE", "I", np.int16),
 )
 
 STAR_FIT_DTYPE = np.dtype([(name, dt) for name, _, dt in STAR_FIT_COLUMNS])
@@ -69,6 +72,7 @@ def make_star_fit_table(
     y_val: np.ndarray,
     n_var: np.ndarray,
     loo_shift: np.ndarray,
+    single: np.ndarray,
 ) -> np.ndarray:
     """Pack per-star fit arrays into a structured array with :data:`STAR_FIT_DTYPE`."""
     n = len(x)
@@ -82,6 +86,7 @@ def make_star_fit_table(
     y_arr = np.asarray(y_val, dtype=np.float64)
     n_arr = np.asarray(n_var, dtype=np.float64)
     s_arr = np.asarray(loo_shift, dtype=np.float64)
+    out["SINGLE"] = single
     out["Y_G1"], out["Y_G2"], out["Y_T"] = y_arr[:, 0], y_arr[:, 1], y_arr[:, 2]
     out["N_G1"], out["N_G2"], out["N_T"] = n_arr[:, 0], n_arr[:, 1], n_arr[:, 2]
     out["DG1_LOO"], out["DG2_LOO"], out["DT_LOO"] = s_arr[:, 0], s_arr[:, 1], s_arr[:, 2]
@@ -219,7 +224,8 @@ def read_star_fit_exposure(
             n = len(data)
             block = np.empty(n, dtype=EXPOSURE_STAR_FIT_DTYPE)
             for name, _, dt in STAR_FIT_COLUMNS:
-                block[name] = np.asarray(data[name], dtype=dt)
+                # a model without the column was fitted to certain single stars only
+                block[name] = data[name] if name in data.names else 1
             block["CCD_NB"] = ccd
             chunks.append((ccd, block))
         finally:

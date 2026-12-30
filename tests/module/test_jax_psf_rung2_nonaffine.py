@@ -1,9 +1,11 @@
 """Unit & physics invariant tests for unified standalone zero-PSFEx Rung 2 non-affine PSF."""
 
 import logging
+from dataclasses import replace
 
 import numpy as np
 import pytest
+from scipy.ndimage import gaussian_filter
 
 import jax
 import jax.numpy as jnp
@@ -302,6 +304,19 @@ def test_nonaffine_mode_recovery_and_top_bottom_ccd_orientation():
     pred_odd_c = 0.5 * (pred_mod_c - pred_mod_c[:, ::-1, ::-1])
     odd_r2 = 1.0 - np.sum((pred_odd_c - true_odd_c) ** 2) / np.sum(true_odd_c ** 2)
     assert odd_r2 > 0.75, f"Non-affine odd-parity (coma+trefoil) R^2 too low: {odd_r2:.3f}"
+
+    # Half of the fitted stars wider than the PSF: they widen it, unless they are marked as not certainly single.
+    pair = ~exp.reserve & (np.arange(exp.n_stars) % 2 == 0)
+    vignets = exp.vignets.copy()
+    vignets[pair] = gaussian_filter(vignets[pair], (0, 0.2, 0.2))
+    wider = {}
+    for name, single in (("taken for single", np.ones_like(pair)), ("marked", ~pair)):
+        fit = fit_rung2_nonaffine_exposure(replace(exp, vignets=vignets, single=single), cfg)
+        T_f = np.asarray(jax_adaptive_moments(jnp.asarray(fit["pred_native_fp"][te]))[2])
+        wider[name] = float(np.mean(np.log(T_f / T_p)))
+        assert set(fit["train_idx"]) >= set(np.flatnonzero(pair))
+    assert wider["taken for single"] > 0.01
+    assert abs(wider["marked"]) < 0.002
 
 
 def test_flux_linear_bf_asymptote_and_sparse_empty_ccds():

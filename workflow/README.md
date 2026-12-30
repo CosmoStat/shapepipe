@@ -134,8 +134,8 @@ Set `input_type: image_sims` (`workflow/examples/image_sims.yaml`). Differences 
   (`.npz` with `ra`, `dec`, plus `phot_g_mean_mag` for `gaia_star_cat` and `bp_rp` for
   `gaia_colour_cat`) for the default `psf_model: fitted` (or `psf_model: fake` with `psf_dict`,
   using a round detection filter, for simulations without stars or a smooth focal-plane PSF).
-- `gaia_binary_cat` lists the binaries in `ra`, `dec`; name the certain single stars, which the PSF is
-  fitted to, in `single_ra`, `single_dec`, or every star that is no binary is fitted.
+- `gaia_binary_cat` lists the binaries in `ra`, `dec`; name the certain single stars, which set
+  the PSF's size, in `single_ra`, `single_dec`, or every star that is no binary counts as one.
 - Weights/flags default to `exposure_masking: weightmask`, as on data (set `exposure_masking: survey`
   for simulated exposures drawn without a sky level).
 - Photometry, photo-z and joint fits with Subaru's z and g run only when `photometry: {bands: }` is set.

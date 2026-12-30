@@ -159,6 +159,7 @@ def test_star_fit_in_psf_merges_and_rebuilds_precision(tmp_path):
             mag=np.array([20.5, 19.8, 19.1]),
             y_val=np.array([[0.01, -0.005, 0.02], [-0.01, 0.004, -0.01], [0.002, 0.008, 0.005]]),
             n_var=np.full((3, 3), 1e-4),
+            single=np.array([1, 0, 1]),
             loo_shift=np.array([[-0.002, 0.001, -0.003], [0.002, -0.001, 0.001], [0.0, -0.002, -0.001]]),
         )
         hdul = fits.HDUList([fits.PrimaryHDU()])
@@ -181,6 +182,7 @@ def test_star_fit_in_psf_merges_and_rebuilds_precision(tmp_path):
         assert list(f[f"exposures/{EXP}"]["CCD_NB"]) == [22, 22, 4, 4]
     assert len(rows) == 6
     assert np.isnan(rows["SNR_PSF"]).all()
+    assert list(rows["SINGLE"]) == [1, 0, 1, 1, 0, 1]
     assert np.all(np.isfinite(rows["RA"])) and np.all(np.isfinite(rows["DEC"]))
     assert attrs["sf_kernel"] == "aniso_exp"
     np.testing.assert_allclose(attrs["sf_p_shape"], p_sh)

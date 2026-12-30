@@ -187,7 +187,7 @@ def jax_nonaffine_star_fields(
     single_pass = not has_reserve
     tr_base_all = exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
     tr_base_s1 = tr_base_all if single_pass else (tr_base_all & (~exp.reserve))
-    if int(np.sum(tr_base_s1)) < 20:
+    if int(np.sum(tr_base_s1 & exp.single)) < 20:
         return {}
 
     exp, pre = without_leftover_sky(exp, cfg, tr_base_s1, _return_pre=True)
@@ -293,6 +293,7 @@ def jax_nonaffine_star_fields(
             eb_max_stars=cfg.eb_max_stars,
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
+            single_tr=exp.single[tr_idx],
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]
@@ -326,6 +327,7 @@ def jax_nonaffine_star_fields(
                     y_val=y_tr_all[sel_c],
                     n_var=r_diag[sel_c],
                     loo_shift=loo_shift_all[sel_c],
+                    single=exp.single[idx_c],
                 )
 
         slots = _evaluated_slots(which, single_pass, cfg.use_brighter_fatter)
@@ -339,7 +341,7 @@ def jax_nonaffine_star_fields(
                 sig_c = np.sqrt(
                     np.maximum(np.diagonal(pred_cov_nodes[3 * ci : 3 * (ci + 1)], axis1=1, axis2=2), 0.0)
                 )
-                n_c_tr = int(np.sum((exp.ccd == c) & tr_base_s1))
+                n_c_tr = int(np.sum((exp.ccd == c) & tr_base_s1 & exp.single))
                 meta_by_ccd[c] = _build_ccd_meta(
                     s2, sig_c,
                     model_name="rung2_nonaffine",
@@ -406,7 +408,7 @@ def jax_nonaffine_star_fields(
             else ccd_deriv3_fp[c]
         )
         stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
-        sel_c = (exp.ccd == c) & tr_base_s1
+        sel_c = (exp.ccd == c) & tr_base_s1 & exp.single
         n_c_tr = int(np.sum(sel_c))
         ok_c = sel_c & np.isfinite(star_chi2_eff) & (f_np > 100.0)
         chi2_c = float(np.median(star_chi2_eff[ok_c])) if np.any(ok_c) else 1.0
@@ -502,8 +504,8 @@ def _psf_table(stamps, sampling: float, n_stars: int, chi2: float, prior_mode: s
     hdr["PSF_NAX1"] = (n_mod, "PSF stamp width")
     hdr["PSF_NAX2"] = (n_mod, "PSF stamp height")
     hdr["PSF_NAX3"] = (n_basis, "Number of PSF basis components")
-    hdr["LOADED"] = (n_stars, "Training stars loaded on CCD")
-    hdr["ACCEPTED"] = (n_stars, "Training stars used on CCD")
+    hdr["LOADED"] = (n_stars, "Certain single stars fitted on CCD")
+    hdr["ACCEPTED"] = (n_stars, "Certain single stars fitted on CCD")
     hdr["CHI2"] = (round(chi2, 4), "Median core reduced chi2 on CCD")
     hdr["PSFREG_P"] = (prior_mode, "JAX standalone non-affine 40-CCD model")
     return tbl

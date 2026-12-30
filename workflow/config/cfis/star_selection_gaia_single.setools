@@ -1,9 +1,10 @@
 ## PSF star selection:
 ## adaptive-moment size within 12% of the bright-star locus (18 < r < 22.5). The PSF
-## is fitted only to those that Gaia DR4 shows to be single stars (gaia_single in
-## str_handler.py, backed by $SP_GAIA_BINARY_CAT). The others stay in the validation
-## star catalogue with GAIA_BINARY = 1 (a Gaia binary) or 2 (not certainly a single
-## star), apart from the 10% of the stars held out as a test, which have 0.
+## is fitted to those that Gaia DR4 shows to be single stars (gaia_single in
+## str_handler.py, backed by $SP_GAIA_BINARY_CAT). The others go to the file of the
+## 10% held out as a test (GAIA_BINARY = 0), with GAIA_BINARY = 1 (a Gaia binary, not
+## fitted) or 2 (not certainly a single star). The fit reads the last from there, for
+## the PSF's shape and not for its size.
 ##
 ## Candidates are rejected on instrument flags (IMAFLAGS_ISO, corrupted pixels) and
 ## on the UNIONS manual mask (MASK_EXT, written by mask_query from its MASK_PATHS),

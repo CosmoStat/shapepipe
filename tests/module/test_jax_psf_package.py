@@ -313,18 +313,25 @@ def test_assemble_exposure_caps_reserve_stars_independently_of_training(monkeypa
         "t1": _fake_block(240, 20),
         "r1": _fake_block(70, 21),
         "t2": _fake_block(100, 30),
+        "r2": None,
+        "u2": _fake_block(170, 31),
     }
-    monkeypatch.setattr(jdata, "read_star_fits", lambda key: blocks[key])
+    monkeypatch.setattr(
+        jdata, "read_star_fits",
+        lambda key, flag=jdata.CERTAIN: blocks[key] if flag == jdata.CERTAIN else blocks["u2"],
+    )
 
     exp = jdata._assemble_exposure(
         2600000,
         {0: "t0", 1: "t1", 2: "t2"},
-        {0: "r0", 1: "r1"},
+        {0: "r0", 1: "r1", 2: "r2"},
         max_stars_per_ccd=200,
     )
     assert exp.external_reserve_ccds == frozenset({0, 1})
-    for c, n_tr, n_te in ((0, 200, 30), (1, 200, 50), (2, 100, 0)):
-        assert int(np.sum((exp.ccd == c) & (~exp.reserve))) == n_tr
+    # stars that are not certainly single fill a CCD up to the limit
+    for c, n_tr, n_te, n_unsure in ((0, 200, 30, 0), (1, 200, 50, 0), (2, 100, 0, 100)):
+        assert int(np.sum((exp.ccd == c) & (~exp.reserve) & exp.single)) == n_tr
+        assert int(np.sum((exp.ccd == c) & (~exp.single))) == n_unsure
         assert int(np.sum((exp.ccd == c) & exp.reserve)) == n_te
 
     # Training star selection is bit-for-bit unchanged by the presence of reserve stars
@@ -332,8 +339,8 @@ def test_assemble_exposure_caps_reserve_stars_independently_of_training(monkeypa
         2600000, {0: "t0", 1: "t1", 2: "t2"}, {}, max_stars_per_ccd=200
     )
     np.testing.assert_array_equal(
-        exp.pos_ccd[~exp.reserve], exp_no_res.pos_ccd
+        exp.pos_ccd[~exp.reserve & exp.single], exp_no_res.pos_ccd
     )
     np.testing.assert_array_equal(
-        exp.vignets[~exp.reserve], exp_no_res.vignets
+        exp.vignets[~exp.reserve & exp.single], exp_no_res.vignets
     )

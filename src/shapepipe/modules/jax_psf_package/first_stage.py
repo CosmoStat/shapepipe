@@ -19,7 +19,8 @@ property of the PSF model: measure it once per version, on about 80 exposures.
 
 An EXPOSURE is a tar or a directory of ``star_split_ratio_*`` star catalogues.
 Parts can run at the same time; the one that finds every exposure done writes
-``DIR/first_stage.npz`` and prints it. Star colors are not used.
+``DIR/first_stage.npz`` and prints it. Star colors are not used. Stars that are not
+certainly single have no fold: they stay in every fit and are not tested.
 """
 
 import argparse
@@ -103,6 +104,7 @@ def refit_exposure(exp, cfg, fold):
     that can be used.
     """
     exp.acc = np.ones(exp.n_stars, bool)
+    fold = np.where(exp.single, fold, -1)
     star = star_field.moments(exp.vignets.astype(float), ~exp.masks)
     star[:, 2] = np.log(star[:, 2])
 
@@ -112,12 +114,12 @@ def refit_exposure(exp, cfg, fold):
     algebra = star - model_moments(fit["pred_native_fp"])
     P, u = star_fit.rebuild_exposure_precision(*fit["star_fit"])
     N = np.stack([fit["star_fit"][0][k] for k in ("N_G1", "N_G2", "N_T")])
-    for k in np.unique(fold[in_fit]):
+    for k in np.unique(fold[in_fit][exp.single[in_fit]]):
         members = np.flatnonzero(fold[in_fit] == k)
         algebra[in_fit[members]] -= fold_out_of_second_stage(P, u, N, members)
 
     refit = np.full_like(star, np.nan)
-    for k in np.unique(fold):
+    for k in np.unique(fold[exp.single]):
         exp.reserve = fold == k
         pred = fit_rung2_nonaffine_exposure(exp, cfg)["pred_native_fp"]
         refit[exp.reserve] = star[exp.reserve] - model_moments(

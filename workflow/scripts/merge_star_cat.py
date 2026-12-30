@@ -17,7 +17,8 @@ limit galaxies receive it in (``HSM_*_PSF_GAL_ZEROFLUX``).
 position ``(X, Y)``, sky position ``(RA, DEC)``, ``SNR_WIN``, ``MAG_AUTO``, the
 second-stage fit values ``(Y_G1, Y_G2, Y_T)``, noise variances
 ``(N_G1, N_G2, N_T)``, leave-one-out model shifts
-``(DG1_LOO, DG2_LOO, DT_LOO)``, ``CCD_NB``, and ``SNR_PSF``, which only PSFEx
+``(DG1_LOO, DG2_LOO, DT_LOO)``, ``SINGLE`` (0 for a star that counted for the
+PSF's shape alone, because Gaia cannot show it to be single), ``CCD_NB``, and ``SNR_PSF``, which only PSFEx
 measures: NaN. The attributes ``sf_*`` hold the kernel of the fit.
 
 Required columns retain their stored dtypes; optional columns use ``OPTIONAL``'s
@@ -71,6 +72,7 @@ FIT_DTYPE = np.dtype([
     ("Y_G1", np.float64), ("Y_G2", np.float64), ("Y_T", np.float64),
     ("N_G1", np.float64), ("N_G2", np.float64), ("N_T", np.float64),
     ("DG1_LOO", np.float64), ("DG2_LOO", np.float64), ("DT_LOO", np.float64),
+    ("SINGLE", np.int16),
     ("CCD_NB", np.int32),
 ])
 

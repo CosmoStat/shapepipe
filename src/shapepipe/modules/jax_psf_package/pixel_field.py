@@ -83,6 +83,10 @@ from shapepipe.modules.psfex_reg_package import star_fit
 jax.config.update("jax_enable_x64", True)
 
 
+# Added to the variance of ln T of a star that is not certainly single: its size has no say.
+UNSURE_SIZE_VAR = 100.0
+
+
 @dataclass
 class Rung2NonAffineConfig:
     """Configuration for standalone zero-PSFEx non-affine 40-CCD JAX pixel PSF."""
@@ -859,6 +863,13 @@ def prepare_stage2_inputs(
         & (np.abs(theta3_mle[:, 1]) < 0.10)
         & (np.abs(theta3_mle[:, 2]) < 0.35)
     )
+    # A star that is not certainly single may be a pair, wider than the PSF: it counts for the shape alone.
+    # @sc [decision:star_selection_psf.star_selection_box]
+    k = good_star & ~exp.single
+    F3_inv[k, 2, 2] += UNSURE_SIZE_VAR
+    F3_np, h3_np = F3_np.copy(), h3_np.copy()
+    F3_np[k] = np.linalg.inv(F3_inv[k])
+    h3_np[k] = np.einsum("nij,nj->ni", F3_np[k], theta3_mle[k])
     geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
     use_chrom = cfg.chromatic.mode != "none"
     P0_np = np.asarray(P0)
@@ -935,6 +946,7 @@ def fit_rung2_nonaffine_exposure(
         use_brighter_fatter=cfg.use_brighter_fatter,
         chrom_shift_tr=chrom_ctx["shift"][tr_idx] if use_chrom else None,
         eb_max_stars=cfg.eb_max_stars,
+        single_tr=exp.single[tr_idx],
     )
 
     pred_tot_3 = s2["pred_mean"]

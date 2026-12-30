@@ -68,8 +68,9 @@ independent cuts.
 ## Stars
 
 Each row of `exposures/<exp>` is a validation star: one of the 10% held out of the PSF fit,
-or one kept out of it because it is not certainly single: `GAIA_BINARY` is 0 for the stars held out as a test, 1 for a
-binary and 2 for a star Gaia DR4 does not show to be single. Statistics of the PSF take 0.
+or one that Gaia DR4 does not show to be single: `GAIA_BINARY` is 0 for the stars held out as a test, 1 for a
+binary, kept out of the fit, and 2 for a star Gaia is not sure of, which counts for the PSF's shape and not for its size.
+Statistics of the PSF take 0.
 `HSM_*_STAR` are the star's moments; `HSM_*_PSF` are those of the PSF model without this star
 (the fit without the held-out reserve); `HSM_*_PSF_GAL` those of the PSF model galaxies receive, at the
 magnitude `HSM_*_PSF` is evaluated at, so that `PSF_GAL` minus `PSF` is the
@@ -93,7 +94,8 @@ Each `.psf` file carries a
 `STAR_FIT` binary table (one row per fitted star on that CCD): pixel position
 (`X`, `Y`), sky position (`RA`, `DEC`), `SNR`, `MAG`, final-solve values
 (`Y_G1`, `Y_G2`, `Y_T`) and diagonal noise variances (`N_G1`, `N_G2`, `N_T`)
-in the focal-plane frame, and the leave-one-out model shifts (`DG1_LOO`,
+in the focal-plane frame, `SINGLE` (0 for a star that counted for the PSF's shape
+alone; statistics take 1), and the leave-one-out model shifts (`DG1_LOO`,
 `DG2_LOO`, `DT_LOO`, model without star minus model with star in the
 focal-plane frame). Its header stores the CCD id (`SF_CCD`), kernel name
 (`SF_KERN`), shape and size kernel hyperparameters (`SF_PS0`..`SF_PS6`,
@@ -120,7 +122,7 @@ The same HDF5 file holds every exposure's fitted stars at `psfex_stars/<exp>`:
 `X`, `Y` (CCD pixels), `RA`, `DEC` (degrees), `SNR_PSF` (NaN but for PSFEx's
 models), `SNR_WIN`, `MAG_AUTO`,
 `Y_G1`, `Y_G2`, `Y_T`, `N_G1`, `N_G2`, `N_T`, `DG1_LOO`, `DG2_LOO`, `DT_LOO`,
-and `CCD_NB`, with the exposure's kernel parameters stored as `sf_*` dataset
+`SINGLE` and `CCD_NB`, with the exposure's kernel parameters stored as `sf_*` dataset
 attributes (`sf_kernel`, `sf_p_shape`, `sf_p_size`, `sf_has_reserve`,
 `sf_n_stars`, `sf_eps`, `sf_t_ref`).
 

@@ -23,6 +23,7 @@ from shapepipe.modules.psfex_reg_package import psfex_reg as R
 
 ARCMIN = 0.187 / 60.0  # arcmin per MegaCam pixel
 DEFAULT_MAX_STARS_PER_CCD = 200
+CERTAIN, UNSURE = 0, 2  # GAIA_BINARY of a certain single star, and of one that Gaia cannot show to be single
 
 
 class EmptyExposureError(RuntimeError):
@@ -58,6 +59,11 @@ class ExposureData:
     v_dcr_45: Optional[np.ndarray] = None
     chrom_valid: Optional[np.ndarray] = None
     external_reserve_ccds: frozenset[int] = field(default_factory=frozenset)
+    single: Optional[np.ndarray] = None  # (N,) bool, certainly a single star; the others count for shape alone
+
+    def __post_init__(self):
+        if self.single is None:
+            self.single = np.ones(len(self.ccd), dtype=bool)
 
     @property
     def n_stars(self) -> int:
@@ -125,8 +131,8 @@ def _vignet_valid_mask(
     return valid & in_y[:, :, None] & in_x[:, None, :]
 
 
-def read_star_fits(source: str | Path | bytes) -> Optional[dict]:
-    """Read one CCD's star FITS_LDAC catalogue from a path or raw bytes, without the stars flagged in ``GAIA_BINARY``."""
+def read_star_fits(source: str | Path | bytes, flag: int = CERTAIN) -> Optional[dict]:
+    """Read one CCD's star FITS_LDAC catalogue from a path or raw bytes: the stars whose ``GAIA_BINARY`` is ``flag``."""
     from shapepipe.modules.jax_psf_package.chromatic import exposure_geometry_from_header
 
     opener = io.BytesIO(source) if isinstance(source, (bytes, bytearray)) else source
@@ -138,7 +144,7 @@ def read_star_fits(source: str | Path | bytes) -> Optional[dict]:
         d = hdul["LDAC_OBJECTS"].data
         names = set(d.names)
         if "GAIA_BINARY" in names:
-            d = d[d["GAIA_BINARY"] == 0]
+            d = d[d["GAIA_BINARY"] == flag]
         if len(d) == 0:
             return None
         n = len(d)
@@ -162,8 +168,9 @@ def _append_ccd_rows(
     c: int,
     tr: dict,
     te: Optional[dict],
+    unsure: Optional[dict],
 ) -> None:
-    """Transform one CCD's train (and optional reserve) catalogues into sky-aligned FP rows."""
+    """Transform one CCD's train (and optional reserve and not certainly single) stars into sky-aligned FP rows."""
     tr_valid = _vignet_valid_mask(tr["vig"], tr["bary"], tr["datasec"])
     ccd_sky = _robust_sky_std(tr["vig"], tr_valid)
 
@@ -171,11 +178,11 @@ def _append_ccd_rows(
     sign = -1.0 if top else 1.0
     cx, cy = R.ccd_center_fp(c)
 
-    for is_res, block in ((False, tr), (True, te)):
+    for is_res, single, block in ((False, True, tr), (True, True, te), (False, False, unsure)):
         if block is None:
             continue
         k = len(block["snr"])
-        valid = tr_valid if not is_res else _vignet_valid_mask(block["vig"], block["bary"], block["datasec"])
+        valid = tr_valid if block is tr else _vignet_valid_mask(block["vig"], block["bary"], block["datasec"])
         vig = np.where(valid, block["vig"], 0.0).astype(np.float32)
         off_ccd = block["off"]
         if top:
@@ -208,6 +215,7 @@ def _append_ccd_rows(
                 ccd=np.full(k, c, dtype=np.int32),
                 reserve=np.full(k, is_res, dtype=bool),
                 acc=np.ones(k, dtype=bool),
+                single=np.full(k, single, dtype=bool),
                 snr=block["snr"],
                 mag=block["mag"],
                 ra=block["ra"],
@@ -240,6 +248,8 @@ def _assemble_exposure(
     reserve_sources: Dict[int, str | Path | bytes],
     max_stars_per_ccd: Optional[int] = None,
 ) -> ExposureData:
+    """The exposure's certain single stars, fitted and held out, and the stars Gaia is not sure of,
+    which lie in the held-out stars' files and fill a CCD up to ``max_stars_per_ccd``."""
     obs_geom: Dict[str, float] = {}
     external_reserve_ccds = set()
     rows = []
@@ -247,16 +257,20 @@ def _assemble_exposure(
         tr = read_star_fits(train_sources[c])
         if tr is None:
             continue
-        te = read_star_fits(reserve_sources[c]) if c in reserve_sources else None
+        te, unsure = (
+            (read_star_fits(reserve_sources[c], flag) for flag in (CERTAIN, UNSURE))
+            if c in reserve_sources else (None, None)
+        )
         if max_stars_per_ccd is not None:
             tr = _subsample_star_dict(tr, max_stars_per_ccd, eid * 100 + c)
             max_reserve = max(40, max_stars_per_ccd // 4)
             te = _subsample_star_dict(te, max_reserve, eid * 100 + c + 1000)
+            unsure = _subsample_star_dict(unsure, max_stars_per_ccd - len(tr["pos"]), eid * 100 + c + 2000)
         if te is not None and len(te["pos"]) > 0:
             external_reserve_ccds.add(c)
         if not obs_geom:
             obs_geom = tr["obs_geom"]
-        _append_ccd_rows(rows, c, tr, te)
+        _append_ccd_rows(rows, c, tr, te, unsure)
 
     if not rows:
         raise EmptyExposureError(f"No valid CCDs/stars loaded for exposure {eid}")
