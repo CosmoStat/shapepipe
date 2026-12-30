@@ -66,8 +66,7 @@ class Campaign:
             path = build_index.exp_list_path(self.run_dir, tile)
             path.parent.mkdir(parents=True, exist_ok=True)
             path.write_text("".join(f"{exp}p\n" for exp in exposures))
-            for stage in ("tile_get_images", "tile_uncompress",
-                          "tile_find_exposures"):
+            for stage in ("tile_find_exposures",):
                 manifest = self.tile_manifest(tile, stage)
                 manifest.parent.mkdir(parents=True, exist_ok=True)
                 manifest.write_text("{}\n")

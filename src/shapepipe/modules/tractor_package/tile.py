@@ -191,7 +191,8 @@ def _band_candidates(tile, band, search_dirs, sp_run=None):
             sp_run if sp_run is not None else os.environ.get("SP_RUN", "")
         )
         if str(run_root).strip():
-            out = Path(str(run_root).strip()) / "output"
+            root = Path(str(run_root).strip())
+            out = root / "output"
             tdash = tile_name_dash(tile)
             images.insert(
                 0,
@@ -203,6 +204,8 @@ def _band_candidates(tile, band, search_dirs, sp_run=None):
                 out / "run_sp_tile_Uz/uncompress_fits_runner/output"
                 / f"CFIS_weight-{tdash}.fits",
             )
+            images.insert(0, root / "prepared" / f"coadd_r-{tdash}.fits")
+            weights.insert(0, root / "prepared" / f"coadd_r_weight-{tdash}.fits")
     return images, weights, kind
 
 

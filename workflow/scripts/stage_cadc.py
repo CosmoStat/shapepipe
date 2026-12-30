@@ -190,14 +190,33 @@ def _band_files(tile, band, tiles_dir):
             for path in BAND_FILES[band]}
 
 
-def tile_files(tile, inputs, bands=("r",)):
-    """{path on disk: URL} of a tile's files, the r image first."""
+def tile_files(tile, inputs, bands=()):
+    """{path on disk: URL} of a tile's delivered coadd files (excluding r,
+    which ShapePipe stacks from its own exposures)."""
     if isinstance(bands, str):
         bands = run_config.parse_bands(bands)
     x, y = map(int, tile.split("."))
-    paths = [path.format(x=x, y=y) for band in dict.fromkeys(("r", *bands))
+    paths = [path.format(x=x, y=y) for band in dict.fromkeys(bands)
+             if band != "r"
              for path in BAND_FILES[band]]
     return {Path(inputs["tiles"]) / Path(path).name: f"{VAULT}/{path}" for path in paths}
+
+
+def r_exposures_path(tile, inputs):
+    """Path to the cached exposure list for ``tile`` in ``inputs['tiles']``."""
+    x, y = map(int, tile.split("."))
+    return Path(inputs["tiles"]) / f"CFIS.{x:03d}.{y:03d}.r.exposures.txt"
+
+
+def _read_r_exposures(path):
+    """Read sorted 7-digit exposure ids from ``CFIS.<x>.<y>.r.exposures.txt``."""
+    ids = []
+    for line in Path(path).read_text().splitlines():
+        token = line.strip()
+        if not token:
+            continue
+        ids.append(token[:-1] if token[-1].isalpha() else token)
+    return sorted(set(ids))
 
 
 def exp_paths(exp, inputs):
@@ -236,14 +255,23 @@ def exposure_ids(tile_fits):
 
 
 def r_image(tile, inputs):
-    """{path on disk: URL} of a tile's r image alone."""
-    return dict([next(iter(tile_files(tile, inputs).items()))])
+    """{path on disk: URL} of a tile's r image alone (header source for exposures)."""
+    x, y = map(int, tile.split("."))
+    path = BAND_FILES["r"][0].format(x=x, y=y)
+    return {Path(inputs["tiles"]) / Path(path).name: f"{VAULT}/{path}"}
 
 
 def tile_exposures(tiles, inputs):
-    """The exposures of tiles whose r images are on disk."""
-    return sorted({e for t in tiles for image in r_image(t, inputs)
-                   for e in exposure_ids(image)})
+    """The exposures of tiles whose exposure list or r image is on disk."""
+    out = set()
+    for t in tiles:
+        exp_list = r_exposures_path(t, inputs)
+        if exp_list.is_file():
+            out.update(_read_r_exposures(exp_list))
+        else:
+            for image in r_image(t, inputs):
+                out.update(exposure_ids(image))
+    return sorted(out)
 
 
 def exposure_flat(exp_fits):
@@ -733,9 +761,18 @@ def exposures_of(tiles, inputs, cert):
         slots = asyncio.Semaphore(50)
         return await asyncio.gather(*(ask(u, context, slots) for u in urls))
 
-    away = [t for t, (path, _) in images.items() if not path.is_file()]
+    away = [t for t, (path, _) in images.items()
+            if not r_exposures_path(t, inputs).is_file() and not path.is_file()]
     found = dict(zip(away, asyncio.run(ask_all([images[t][1] for t in away]))))
-    return {t: found[t] if t in found else exposure_ids(images[t][0]) for t in tiles}
+    out = {}
+    for t in tiles:
+        if t in found:
+            out[t] = found[t]
+        elif (exp_list := r_exposures_path(t, inputs)).is_file():
+            out[t] = _read_r_exposures(exp_list)
+        else:
+            out[t] = exposure_ids(images[t][0])
+    return out
 
 
 def check_certificate(cert):
@@ -803,6 +840,9 @@ def bands_of(tiles, cfg, cert=CERT):
     local_ok = {}
     for t in tiles:
         for b in dict.fromkeys(("r", *wanted[t])):
+            if b == "r" and on_disk(r_exposures_path(t, inputs).name, held):
+                local_ok[(t, "r")] = True
+                continue
             files = _band_files(t, b, tiles_dir)
             if b != "r" and not fetch_other:
                 local_ok[(t, b)] = all(on_disk(p.name, band_dirs) for p in files)
@@ -849,12 +889,19 @@ def stage(bands, inputs, cert=CERT, connections=CONNECTIONS, shared=(),
                     dest.symlink_to(source)
 
     tiles = list(bands)
-    link(p for t in tiles for p in r_image(t, inputs))
+    link(r_exposures_path(t, inputs) for t in tiles)
     try:
         exposures = exposures_of(tiles, inputs, cert)
     except Refused as e:
         print(f"sp stage: could not read exposures from the archive: {e}", file=sys.stderr)
         sys.exit(REFUSED)
+    for t in tiles:
+        dest = r_exposures_path(t, inputs)
+        if not dest.is_file():
+            dest.parent.mkdir(parents=True, exist_ok=True)
+            part = dest.with_name(f".part.{dest.name}.{uuid.uuid4().hex}")
+            part.write_text("".join(f"{e}p\n" for e in sorted(exposures[t])))
+            part.replace(dest)
     if exposure_list:
         part = exposure_list.with_name(f".part.{exposure_list.name}")
         part.write_text("".join(

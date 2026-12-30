@@ -1,47 +1,29 @@
-"""Each tile's r image, and the exposures it is made of, read from its header:
+"""Each tile's contributing r exposures, written before Pass 2 plans the exposure graph.
 
-    tile_get_images -> tile_uncompress -> tile_find_exposures
+    tile_find_exposures
 """
 
-rule tile_get_images:
-    output:
-        manifest = f"{TILE_DIR}/manifests/tile_get_images.json"
-    log:
-        f"{TILE_DIR}/logs/tile_get_images.json"
-    params:
-        pre = lambda wc: unit_pre("tile_get_images", wc.tile)
-    threads: 1
-    resources:
-        mem_mb = lambda wc, attempt: 1000 * attempt
-    shell:
-        sp_shell("tile_get_images", "config_tile_Git.ini")
-
-rule tile_uncompress:
-    input:
-        rules.tile_get_images.output.manifest
-    output:
-        manifest = f"{TILE_DIR}/manifests/tile_uncompress.json"
-    log:
-        f"{TILE_DIR}/logs/tile_uncompress.json"
-    params:
-        pre = lambda wc: unit_pre("tile_uncompress", wc.tile)
-    threads: 1
-    resources:
-        mem_mb = lambda wc, attempt: 1000 * attempt
-    shell:
-        sp_shell("tile_uncompress", "config_tile_Uz.ini")
-
 rule tile_find_exposures:
-    input:
-        rules.tile_uncompress.output.manifest
     output:
         manifest = f"{TILE_DIR}/manifests/tile_find_exposures.json"
     log:
         f"{TILE_DIR}/logs/tile_find_exposures.json"
     params:
-        pre = lambda wc: unit_pre("tile_find_exposures", wc.tile)
+        pre = lambda wc: unit_pre("tile_find_exposures", wc.tile),
+        out_txt = lambda wc: str(build_index.exp_list_path(RUN_DIR, wc.tile)),
+        tiles_dir = INPUTS["tiles"],
+        input_type = INPUT_TYPE,
     threads: 1
     resources:
         mem_mb = lambda wc, attempt: 1000 * attempt
     shell:
-        sp_shell("tile_find_exposures", "config_tile_Fe.ini")
+        "{params.pre}\n"
+        "rc=0\n"
+        f"python {SCRIPTS}/find_tile_exposures.py"
+        " --tile {wildcards.tile}"
+        " --tiles-dir '{params.tiles_dir}'"
+        " --input-type '{params.input_type}'"
+        " --output '{params.out_txt}' || rc=$?\n"
+        f"python {SCRIPTS}/completeness.py check tile_find_exposures {{output.manifest}}"
+        " --log {log} --job-rc \"$rc\" || rc=1\n"
+        "exit $rc\n"

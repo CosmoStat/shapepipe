@@ -13,7 +13,7 @@ from snakemake.exceptions import WorkflowError
 from tests.workflow.harness import Campaign
 
 BASE_RULES = {
-    "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
+    "all", "tile_find_exposures",
     "exp_get_images", "exp_split", "exp_weightmask", "exp_psf", "clean_exposure",
     "tile_exp_forest", "tile_merge_headers", "tile_photometry", "tile_vignets",
     "tile_ngmix", "tile_make_cat", "clean_tile",
@@ -171,10 +171,8 @@ def test_before_the_exposures_are_known_only_the_images_are_planned(
     campaign = Campaign(tmp_path / "campaign", "data", "fitted")
     shutil.rmtree(campaign.run_dir)
     with resolve_dag(campaign, target="prepare_all_tiles") as dag:
-        assert dag.rule_names == {
-            "prepare_all_tiles", "tile_get_images", "tile_uncompress",
-            "tile_find_exposures"}
-        assert len(dag.jobs_for("tile_get_images")) == len(campaign.tiles)
+        assert dag.rule_names == {"prepare_all_tiles", "tile_find_exposures"}
+        assert len(dag.jobs_for("tile_find_exposures")) == len(campaign.tiles)
 
 
 STALE = {"SP_SEG_VIGNET": "True", "SP_BLEND_HANDLING": "uberseg",
@@ -307,7 +305,7 @@ def test_a_tile_that_can_finish_goes_before_new_exposures(dag):
     exposure = {r: d for r, d in density.items()
                 if r.startswith("exp_") and r not in ("exp_get_images", "exp_persist", "exp_maps")}
     tile = {r: d for r, d in density.items() if r.startswith("tile_")
-            and r not in ("tile_get_images", "tile_uncompress", "tile_find_exposures")}
+            and r not in ("tile_find_exposures",)}
     assert min(tile.values()) > max(exposure.values())
     assert exposure["exp_split"] > 0
     if "exp_weightmask" in exposure:
@@ -391,8 +389,4 @@ def test_tile_make_cat_archives_tile_logs_in_products(campaign, dag):
     assert actual == expected
     for job in dag.jobs_for("tile_make_cat"):
         assert "pack_tile_logs.py" in job.shellcmd
-    for job in dag.jobs_for("tile_photometry"):
-        assert ("pack_tile_logs.py --save-from" in job.shellcmd) == bool(
-            campaign.config.get("clean", True)
-        )
 

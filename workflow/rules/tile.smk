@@ -66,14 +66,12 @@ rule tile_merge_headers:
         sp_shell("tile_merge_headers", "config_tile_Mh_exp.ini")
 
 PHOTOMETRY_STAGE_INPUTS = {
-    "uz": f"{TILE_DIR}/manifests/tile_uncompress.json",
     "mh": rules.tile_merge_headers.output.manifest,
     "fe": f"{TILE_DIR}/manifests/tile_find_exposures.json",
+    "forest": rules.tile_exp_forest.output.forest,
+    "split": tile_exp_split,
+    "psf": tile_exp_psf,
 }
-# The filters are made from the exposures' fitted PSFs.
-if PSF_MODEL == "fitted":
-    PHOTOMETRY_STAGE_INPUTS["forest"] = rules.tile_exp_forest.output.forest
-    PHOTOMETRY_STAGE_INPUTS["psf"] = tile_exp_psf
 
 
 def tile_hsc_bands(tile):
@@ -111,6 +109,8 @@ def photometry_env(tile):
         env["SP_BANDS"] = ",".join(TILE_BANDS[tile])
         env["SP_DUST_MAP"] = str(PHOTOMETRY.get("dust_map") or "")
         env["SP_JAX_CACHE_DIR"] = f"{RUN_DIR}/.jax-cache"
+    if EXPOSURE_MASKING == "weightmask":
+        env["SP_EXP_MASK_RUNNER"] = "weightmask_runner"
     if PHOTOZ:
         env["SP_PHOTOZ_WEIGHTS"] = PHOTOZ_WEIGHTS
     return env
@@ -139,7 +139,7 @@ rule tile_photometry:
         pre = lambda wc: unit_pre(
             "tile_photometry", wc.tile,
             env={**photometry_env(wc.tile), **hsc_env(wc.tile)},
-            forest=forest_dir(wc.tile) if PSF_MODEL == "fitted" else None),
+            forest=forest_dir(wc.tile)),
         parquet = lambda wc: tractor_phot(wc.tile),
         frostz_pq = lambda wc: frostz_sed(wc.tile),
     priority: 60 * PHOTOMETRY_THREADS
@@ -155,11 +155,6 @@ rule tile_photometry:
                 f"[ $rc -ne 0 ] || {command}\n" for command, wanted in (
                     ('cp -f "{params.parquet}" "{output.phot}"', TRACTOR_PHOTOMETRY),
                     ('cp -f "{params.frostz_pq}" "{output.sed}"', PHOTOZ),
-                    ('python ' + str(SCRIPTS) + '/pack_tile_logs.py'
-                     ' --save-from "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"'
-                     ' --into "$SP_RUN/logs"'
-                     ' && rm -rf "$SP_RUN/output/run_sp_tile_Git" "$SP_RUN/output/run_sp_tile_Uz"',
-                     config["clean"]),
                 ) if wanted),
         )
 

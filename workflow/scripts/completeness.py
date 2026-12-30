@@ -64,10 +64,6 @@ from epoch_cuts import gather_manifests, read_chunk_logs
 # @sc [decision:per_unit_completeness]
 COMPLETENESS = {
     # --- tile prepare (phase A) ---
-    # Each get_images stage produces one file per INPUT_FILE_PATTERN entry:
-    # image+weight for tiles, image+weight+flag for exposures.
-    "tile_get_images":     {"get_images_runner":      dict(expect=2)},
-    "tile_uncompress":     {"uncompress_fits_runner": dict(expect=1)},
     "tile_find_exposures": {"find_exposures_runner":  dict(expect=1)},
 
     # --- exposure chain ---
@@ -200,8 +196,6 @@ def check_counts(stage, run_dir):
 # Entries correspond to workflow rules. Mask queries run inside exp_psf and
 # tile_make_cat, so there is no separate mask stage.
 STAGE_DIR = {
-    "tile_get_images":     ("tile", "run_sp_tile_Git"),
-    "tile_uncompress":     ("tile", "run_sp_tile_Uz"),
     "tile_find_exposures": ("tile", "run_sp_tile_Fe"),
     "exp_get_images":      ("exp",  "run_sp_exp_Gie"),
     "exp_split":           ("exp",  "run_sp_exp_Sp"),

@@ -411,7 +411,8 @@ class Stream:
         self.ahead, self.attempts = int(c.spec["ahead"]), self.ATTEMPTS
         self.images_gb = float(c.spec["images_gb"])
         self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
-                         for path in stage_cadc.tile_files(t, c.cfg["inputs"], run_config.BANDS)}
+                         for path in (*stage_cadc.tile_files(t, c.cfg["inputs"], run_config.BANDS),
+                                      stage_cadc.r_exposures_path(t, c.cfg["inputs"]))}
         self.claims = c.claims
         begin = f"shard_{int(c.spec.get('begin') or 0):05d}"
         self.order = sorted(c.shards, key=lambda s: s < begin)

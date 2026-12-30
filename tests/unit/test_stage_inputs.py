@@ -119,10 +119,14 @@ def _tile_header(*exposures):
 
 def _serve_tile(archive, tile, bands, exposure="2113873"):
     inputs = {"tiles": "t", "exposures": "e"}
+    if "r" in bands:
+        for url in stage_cadc._band_files(tile, "r", "t").values():
+            path = url.removeprefix(stage_cadc.VAULT)
+            archive.files[path] = (_tile_header(exposure) if path.endswith(".r.fits")
+                                   else path.encode())
     for url in stage_cadc.tile_files(tile, inputs, bands).values():
         path = url.removeprefix(stage_cadc.VAULT)
-        archive.files[path] = (_tile_header(exposure) if path.endswith(".r.fits")
-                               else path.encode())
+        archive.files[path] = path.encode()
     for suffix, folder in stage_cadc.EXP_FILES:
         archive.files[f"/{folder}/{exposure}p{suffix}"] = suffix.encode()
 
@@ -130,13 +134,16 @@ def _serve_tile(archive, tile, bands, exposure="2113873"):
 @pytest.mark.parametrize("tile", ["254.289", "52.336"])
 def test_every_band_is_staged_under_the_name_photometry_reads(
         tmp_path, archive, tile):
-    """Image and weight of all six bands; the archive pads the numbers of a tile
-    in some bands only."""
+    """Image and weight of delivered bands (u, g, i, z, z2) and exposure list for r."""
     tile = "{:03d}.{:03d}".format(*map(int, tile.split(".")))
     _serve_tile(archive, tile, BANDS)
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
     stage_cadc.stage({tile: BANDS}, inputs)
     for band in BANDS:
+        if band == "r":
+            assert stage_cadc.r_exposures_path(tile, inputs).read_text() == "2113873p\n"
+            assert not (tmp_path / f"tiles/CFIS.{tile}.r.fits").exists()
+            continue
         image, weight, kind = find_band_files(tile, band, [inputs["tiles"]])
         assert (weight is None) is (kind == "hsc") is (band in ("g", "z"))
         assert image.read_bytes()
@@ -150,21 +157,20 @@ def test_every_band_is_staged_under_the_name_photometry_reads(
 
 
 def test_the_archives_names_of_known_tiles():
-    """As the archive lists them, 23 Dec 2026."""
+    """As the archive lists them (r is stacked from exposures, not fetched as a coadd)."""
     names = {b: [u.removeprefix(stage_cadc.VAULT + "/") for u in
                  stage_cadc.tile_files("052.336", {"tiles": "t"}, (b,)).values()]
              for b in BANDS}
-    r = ["tiles_DR6/CFIS.052.336.r.fits", "tiles_DR6/CFIS.052.336.r.weight.fits.fz"]
-    assert names.pop("r") == r
+    assert names.pop("r") == []
     assert names == {
-        "u": r + ["tiles_DR6/CFIS.052.336.u.fits",
-                  "tiles_DR6/CFIS.052.336.u.weight.fits.fz"],
-        "g": r + ["whigs/stack_images_CFIS_scheme/calexp-CFIS_52_336.fits"],
-        "i": r + ["panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.i.fits",
-                  "panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.i.weight.fits"],
-        "z": r + ["wishes_1/coadd_gold/WISHES.52.336.z.fits"],
-        "z2": r + ["panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.z.fits",
-                   "panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.z.weight.fits"]}
+        "u": ["tiles_DR6/CFIS.052.336.u.fits",
+              "tiles_DR6/CFIS.052.336.u.weight.fits.fz"],
+        "g": ["whigs/stack_images_CFIS_scheme/calexp-CFIS_52_336.fits"],
+        "i": ["panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.i.fits",
+              "panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.i.weight.fits"],
+        "z": ["wishes_1/coadd_gold/WISHES.52.336.z.fits"],
+        "z2": ["panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.z.fits",
+               "panstarrs/DR4gold/resamp/PSS.DR4gold.052.336.z.weight.fits"]}
     assert run_config.BANDS == tuple(BANDS)
 
 
@@ -177,18 +183,18 @@ def test_a_missing_certificate_is_named(tmp_path):
 def test_a_file_that_does_not_come_stops_no_other(tmp_path, archive, capsys):
     """The stage ends by naming it, and the next one fetches it alone."""
     for tile in ("254.289", "255.289"):
-        _serve_tile(archive, tile, ("r",))
+        _serve_tile(archive, tile, ("u", "r"))
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
 
     def stage():
-        stage_cadc.stage({"254.289": "r", "255.289": "r"}, inputs)
+        stage_cadc.stage({"254.289": "u,r", "255.289": "u,r"}, inputs)
 
-    weight = "/tiles_DR6/CFIS.254.289.r.weight.fits.fz"
+    weight = "/tiles_DR6/CFIS.254.289.u.weight.fits.fz"
     archive.sent[weight] = b"?" * len(archive.files[weight])
     with pytest.raises(SystemExit, match=str(stage_cadc.REFUSED)):
         stage()
-    assert "did not come: CFIS.254.289.r.weight.fits.fz" in capsys.readouterr().err
-    assert {p.name for p in stage_cadc.tile_files("255.289", inputs)} <= {
+    assert "did not come: CFIS.254.289.u.weight.fits.fz" in capsys.readouterr().err
+    assert {p.name for p in stage_cadc.tile_files("255.289", inputs, ("u",))} <= {
         p.name for p in (tmp_path / "tiles").iterdir()}
     archive.sent.clear()
     archive.asked.clear()
@@ -277,19 +283,19 @@ def test_a_file_another_process_fetches_is_waited_for(tmp_path, archive, monkeyp
 
 
 def test_images_held_elsewhere_are_linked(tmp_path, archive):
-    """The header of a held coadd is read there, and only the rest is fetched."""
+    """Held exposure lists and images are linked, and only the rest is fetched."""
     _serve_tile(archive, "254.289", ("r",))
     held = tmp_path / "held"
     held.mkdir()
-    for name in ("CFIS.254.289.r.fits", "2113873p.fits.fz"):
-        (held / name).write_bytes(_tile_header("2113873"))
+    (held / "CFIS.254.289.r.exposures.txt").write_text("2113873p\n")
+    (held / "2113873p.fits.fz").write_bytes(b"exp-data")
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures")}
     stage_cadc.stage({"254.289": "r"}, inputs,
                      held=[tmp_path / "none", held], exposure_list=tmp_path / "list")
-    assert (tmp_path / "tiles/CFIS.254.289.r.fits").readlink() == held / "CFIS.254.289.r.fits"
+    assert (tmp_path / "tiles/CFIS.254.289.r.exposures.txt").readlink() == held / "CFIS.254.289.r.exposures.txt"
     assert (tmp_path / "exposures/2113873p.fits.fz").is_symlink()
     assert sorted(Path(p).name for p in archive.asked) == [
-        "2113873p.flag.fits.fz", "2113873p.weight.fits.fz", "CFIS.254.289.r.weight.fits.fz"]
+        "2113873p.flag.fits.fz", "2113873p.weight.fits.fz"]
     assert (tmp_path / "list").read_text() == "2113873\n"
 
 
@@ -581,6 +587,7 @@ def test_bands_of_respects_explicit_tile_list_held_dirs_and_r_only(tmp_path, arc
     # Files already in held/compressed need no archive listing or certificate.
     held = tmp_path / "compressed"
     held.mkdir()
+    stage_cadc.r_exposures_path("254.289", {"tiles": str(held)}).write_text("2113873p\n")
     for p in stage_cadc.tile_files("254.289", {"tiles": str(held)}, ("u", "r")):
         p.write_bytes(b"on-disk")
     archive.listed.clear()

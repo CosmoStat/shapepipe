@@ -15,6 +15,11 @@ from astropy.io import fits
 from astropy.wcs import WCS
 
 from shapepipe.modules.detection_package import detection, psf_filter
+from shapepipe.modules.detection_package.coadd_r import (
+    SKY_FILTER_DEFAULT,
+    SKY_MESH_DEFAULT,
+    coadd_r_tile,
+)
 from shapepipe.modules.detection_package.epochs import epochs
 from shapepipe.modules.detection_package.native_detection import native_columns
 from shapepipe.modules.module_decorator import module_runner
@@ -32,12 +37,9 @@ from shapepipe.utilities import cfis
 
 @module_runner(
     version="1.0",
-    input_module=[
-        "get_images_runner", "uncompress_fits_runner",
-        "merge_headers_runner", "find_exposures_runner",
-    ],
-    file_pattern=["CFIS_image", "CFIS_weight", "log_exp_headers", "exp_numbers"],
-    file_ext=[".fits", ".fits", ".sqlite", ".txt"],
+    input_module=["merge_headers_runner", "find_exposures_runner"],
+    file_pattern=["log_exp_headers", "exp_numbers"],
+    file_ext=[".sqlite", ".txt"],
     depends=["numpy", "numba", "scipy", "astropy", "galsim", "pyarrow"],
 )
 def tile_photometry_runner(
@@ -58,11 +60,32 @@ def tile_photometry_runner(
     if bands and not band_dirs:
         raise ValueError("TILE_PHOTOMETRY_RUNNER requires BAND_DIRS when BANDS is set")
 
-    image_path, weight_path, headers, exp_numbers = input_file_list
-    image, header = fits.getdata(image_path, header=True)
-    image = image.astype(np.float32)
-    header["SATURATE"] = SATURATED["r"]  # the coadd's own card is too high
-    weight = fits.getdata(weight_path).astype(np.float32)
+    prepared_dir = Path(option("PREPARED_DIR"))
+    prepared_dir.mkdir(parents=True, exist_ok=True)
+    if len(input_file_list) == 4:
+        image_path, weight_path, headers, exp_numbers = input_file_list
+        image, header = fits.getdata(image_path, header=True)
+        image = image.astype(np.float32)
+        header["SATURATE"] = SATURATED["r"]  # the coadd's own card is too high
+        weight = fits.getdata(weight_path).astype(np.float32)
+    else:
+        headers, exp_numbers = input_file_list
+        exp_dir = _opt("EXP_DIR") or option("PSF_EXP_DIR")
+        image, weight, header = coadd_r_tile(
+            file_number_string,
+            headers,
+            exp_numbers,
+            exp_dir,
+            mask_runner=_opt("EXP_MASK_RUNNER", "split_exp_runner"),
+            sky_mesh=int(
+                _opt("COADD_SKY_MESH", str(SKY_MESH_DEFAULT)) or SKY_MESH_DEFAULT
+            ),
+            sky_filter=int(
+                _opt("COADD_SKY_FILTER", str(SKY_FILTER_DEFAULT)) or SKY_FILTER_DEFAULT
+            ),
+            out_dir=prepared_dir,
+            w_log=w_log,
+        )
 
     kernel = detection.read_kernel(option("KERNEL_FILE"))
     ccds = None
@@ -119,8 +142,6 @@ def tile_photometry_runner(
     )
     del catalogue, columns, exp_hdus, ldac_data
 
-    prepared_dir = Path(option("PREPARED_DIR"))
-    prepared_dir.mkdir(parents=True, exist_ok=True)
     for band in HSC_BANDS:
         if folder := _opt(f"HSC_{band.upper()}_DIR"):
             prepare_hsc(
