@@ -431,8 +431,15 @@ def _get_jax_kernel():
     def _batch_fn(bundle, wf_b, iv_b, c0_b, gz0_b, gz1_b, dr_b):
         nz, nk = bundle["moments"].shape[1:]
         zg, zw, grp = bundle["z_grid"], bundle["z_weight"], bundle["group"]
-        num = (wf_b @ bundle["flux_t"]).reshape(-1, nz, nk)
-        den = jnp.maximum((iv_b @ bundle["flux2_t"]).reshape(-1, nz, nk), 1e-30)
+        num = jnp.matmul(
+            wf_b, bundle["flux_t"], precision=jax.lax.Precision.HIGHEST
+        ).reshape(-1, nz, nk)
+        den = jnp.maximum(
+            jnp.matmul(
+                iv_b, bundle["flux2_t"], precision=jax.lax.Precision.HIGHEST
+            ).reshape(-1, nz, nk),
+            1e-30,
+        )
         sig_amp = jax.lax.rsqrt(den)
         amp = jnp.maximum(num * sig_amp * sig_amp, sig_amp)
         chi2 = c0_b[:, None, None] - 2.0 * amp * num + (amp * amp) * den

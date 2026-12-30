@@ -17,8 +17,10 @@ shapes.
 """
 
 from concurrent.futures import ThreadPoolExecutor
+import os
 from pathlib import Path
 import pickle
+import tempfile
 
 import numpy as np
 
@@ -77,7 +79,9 @@ def coadd_scale(epochs, coadd):
     return np.median(epochs[0][bright] / coadd[0][bright])
 
 
-def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
+def measure(
+    cat, prepared, bundle_path, n_workers=1, gaia_cat=None, frostz_backend="auto",
+):
     """Photometry and photo-z of one tile's rows on their five images.
 
     Parameters
@@ -92,6 +96,12 @@ def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
         The frostz weights.
     n_workers : int
         Threads for the bands and the photo-z.
+    gaia_cat : path-like, optional
+        Binary Gaia star catalogue for aperture zero-point calibration.
+    frostz_backend : str
+        Compute backend for ``frostz`` (default ``"auto"``). When
+        ``SP_JAX_SERVER`` is set and ``frostz_backend`` allows GPU/JAX, the
+        photo-z fit is dispatched to the persistent JAX GPU server.
 
     Returns
     -------
@@ -173,18 +183,46 @@ def measure(cat, prepared, bundle_path, n_workers=1, gaia_cat=None):
                 flux[:, :, k] *= fac
                 err[:, :, k] *= fac
 
-    bundle = load_bundle(bundle_path)
+    r_idx = BANDS.index("r")
+    mag = AB_UJY_ZP - 2.5 * np.log10(np.maximum(flux[:, :, r_idx], 1e-9))
+
+    jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()
+    if jax_srv and str(frostz_backend).strip().lower() in ("auto", "gpu", "jax"):
+        from shapepipe.modules.jax_psf_package.gpu_server import (
+            _choose_socket,
+            submit_to_server,
+        )
+
+        with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="sp-frostz-") as tmpdir:
+            in_path = Path(tmpdir) / "in.npz"
+            out_path = Path(tmpdir) / "out.npy"
+            np.savez(in_path, flux=flux, err=err, mag=mag)
+            submit_to_server(
+                _choose_socket(jax_srv),
+                {
+                    "op": "frostz",
+                    "bundle_path": str(bundle_path),
+                    "input_path": str(in_path),
+                    "output_path": str(out_path),
+                    "backend": frostz_backend,
+                    "n_workers": n_workers,
+                },
+            )
+            z_phot = np.load(out_path)
+    else:
+        bundle = load_bundle(bundle_path)
+        z_phot = [
+            bundle.fit(
+                flux[t], err[t], np.isfinite(flux[t]), mag[t],
+                n_workers=n_workers, backend=frostz_backend,
+            )["Z_PHOT"]
+            for t in range(len(TYPES))
+        ]
+
     out = {}
     for t, name in enumerate(TYPES):
         name = name.upper()
-        mag = AB_UJY_ZP - 2.5 * np.log10(
-            np.maximum(flux[t, :, BANDS.index("r")], 1e-9)
-        )
-        fit = bundle.fit(
-            flux[t], err[t], np.isfinite(flux[t]), mag,
-            n_workers=n_workers, backend="cpu",
-        )
-        out[f"Z_PHOT_{name}"] = fit["Z_PHOT"]
+        out[f"Z_PHOT_{name}"] = z_phot[t]
         for k, band in enumerate(BANDS):
             out[f"FLUX_AP_{band}_{name}"] = flux[t, :, k].astype("f4")
             out[f"FLUXERR_AP_{band}_{name}"] = err[t, :, k].astype("f4")
