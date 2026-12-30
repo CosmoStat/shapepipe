@@ -1053,7 +1053,8 @@ class TractorPhotometry:
             if star_sky is not None:
                 clear_gal, sx, sy, sg = star_sky
                 ic = tile.subtract_star_radial_sky(
-                    ic, good_b, clear_gal, sx, sy, sg, inplace=True
+                    ic, good_b, clear_gal, sx, sy, sg, inplace=True,
+                    pix_scale=pix_scale,
                 )
             if bn in coadds:
                 # The shape fit cuts its stamps from the same clean image.

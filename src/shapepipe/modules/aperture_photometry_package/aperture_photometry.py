@@ -31,7 +31,6 @@ from shapepipe.modules.tractor_package.constants import (
     AB_UJY_ZP,
     BANDS,
     EXT_COEFF,
-    PIX_SCALE,
 )
 
 from . import apertures
@@ -200,6 +199,7 @@ def measure_band(band, cat, prepared, coadds):
     )
     psf_k = apertures.psf_transforms(coadds["psf"][band])
     wings = coadds["wings"][band]
+    pix_scale = tile.pixel_scale_arcsec(coadds["header"])
     n = len(cat["NUMBER"])
     # GalSim's u grows to the west as x does, v to the north as y does.
     for name, shear in zip(TYPES, shear_matrices()):
@@ -212,12 +212,12 @@ def measure_band(band, cat, prepared, coadds):
             cat[f"NGMIX_DEC_{name}"][rows],
         )
         weight_k = apertures.weight_transforms(
-            psf_k, (SIGMA / PIX_SCALE) ** 2 * np.linalg.inv(shear.T @ shear)
+            psf_k, (SIGMA / pix_scale) ** 2 * np.linalg.inv(shear.T @ shear)
         )
         f, v, missing = apertures.aperture_fluxes(
             image, ivar, x, y, tile.cell_index(x, y, image.shape, coadds["cells"][band]),
             psf_k, weight_k,
-            neighbor_radius=NEIGHBOR_RADIUS / PIX_SCALE,
+            neighbor_radius=NEIGHBOR_RADIUS / pix_scale,
             shear=shear,
             max_missing=MAX_MISSING,
         )

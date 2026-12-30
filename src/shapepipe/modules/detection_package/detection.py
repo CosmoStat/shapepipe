@@ -20,7 +20,6 @@ from shapepipe.modules.detection_package.native_detection import (
     load_gaia_stars,
 )
 from shapepipe.modules.tractor_package import tile
-from shapepipe.modules.tractor_package.constants import PIX_SCALE
 from shapepipe.utilities import detection
 
 # VIGNET where a pixel has no data or belongs to another object.
@@ -398,13 +397,14 @@ def exposure_sky_components(
         if len(fx):
             _mask_disks(clear, fx, fy, faint_radius)
 
+    pix_scale = tile.pixel_scale_arcsec(header)
     sx = sy = sg = None
     clear_field = clear
     if gaia_star_cat:
         sx, sy, sg = _load_ccd_gaia(gaia_star_cat, header, image.shape)
         if len(sg):
             clear_field = clear.copy()
-            r_px = np.maximum(gaia_star_body_radius(sg), 5.0) / PIX_SCALE
+            r_px = np.maximum(gaia_star_body_radius(sg), 5.0) / pix_scale
             h, w = image.shape
             for x0, y0, r in zip(sx, sy, r_px):
                 if x0 < -r or x0 > w + r or y0 < -r or y0 > h + r:
@@ -430,6 +430,7 @@ def exposure_sky_components(
             sy,
             sg,
             stride=star_stride,
+            pix_scale=pix_scale,
         )
         sky = (field_sky + star_model).astype(np.float32)
         if np.any(star_model):

@@ -763,6 +763,7 @@ def star_radial_sky_model(
     sy: np.ndarray,
     sg: np.ndarray,
     stride: int = 3,
+    pix_scale: float = PIX_SCALE,
 ) -> np.ndarray:
     """Azimuthal-median radial halo and sky-moat model around bright Gaia stars.
 
@@ -803,7 +804,7 @@ def star_radial_sky_model(
             ),
         ),
     )
-    r_max_px = r_max_arc / PIX_SCALE
+    r_max_px = r_max_arc / pix_scale
     on_tile = (
         (sx > -r_max_px)
         & (sx < width + r_max_px)
@@ -823,7 +824,7 @@ def star_radial_sky_model(
     inv_s = 1.0 / stride
 
     star_core_c = np.ones((hc, wc), dtype=bool)
-    core_rad_c = np.maximum(r_body, 5.0) / (PIX_SCALE * stride)
+    core_rad_c = np.maximum(r_body, 5.0) / (pix_scale * stride)
     for si in idx:
         x0c = (sx[si] + 0.5) * inv_s - 0.5
         y0c = (sy[si] + 0.5) * inv_s - 0.5
@@ -837,12 +838,12 @@ def star_radial_sky_model(
     base_empty_c = gal_empty_c & star_core_c
     model_c = np.zeros((hc, wc), dtype=np.float32)
 
-    edges_c_all = STAR_SKY_ANNULI_ARCSEC / (PIX_SCALE * stride)
+    edges_c_all = STAR_SKY_ANNULI_ARCSEC / (pix_scale * stride)
     r_mid_c_all = np.sqrt(edges_c_all[:-1] * edges_c_all[1:])
     log_rmid_all = np.log(r_mid_c_all)
     n_ann_all = len(edges_c_all) - 1
-    r_taper_in_c = 4.4 / (PIX_SCALE * stride)
-    r_taper_out_c = 5.2 / (PIX_SCALE * stride)
+    r_taper_in_c = 4.4 / (pix_scale * stride)
+    r_taper_out_c = 5.2 / (pix_scale * stride)
 
     for si in idx:
         x0c = float((sx[si] + 0.5) * inv_s - 0.5)
@@ -924,6 +925,7 @@ def subtract_star_radial_sky(
     sg: np.ndarray,
     stride: int = 3,
     inplace: bool = False,
+    pix_scale: float = PIX_SCALE,
 ) -> np.ndarray:
     """Subtract azimuthal-median radial halos and sky moats around bright Gaia stars,
     measured on the pixels ``good``, from every pixel."""
@@ -931,7 +933,7 @@ def subtract_star_radial_sky(
     if not np.any(np.isfinite(sg_arr) & (sg_arr <= STAR_SKY_GMAX)):
         return img if inplace else img.copy()
     model_full = star_radial_sky_model(
-        img, good, clear_gal, sx, sy, sg, stride=stride
+        img, good, clear_gal, sx, sy, sg, stride=stride, pix_scale=pix_scale
     )
     if inplace and img.dtype == np.float32:
         img -= model_full
