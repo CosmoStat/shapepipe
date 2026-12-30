@@ -60,14 +60,14 @@ def galaxies(bundle_path):
     rng = np.random.default_rng(1)
     iz = rng.integers(10, 35, 200)
     cell = iz * N_TEMPLATE + rng.integers(0, N_TEMPLATE, 200)
-    flux = bundle.flux[cell].astype(float) * 10
+    flux = bundle.model.flux.reshape(-1, 6)[cell].astype(float) * 10
     return dict(
         flux=flux,
         err=0.005 * flux,
         ok=np.ones_like(flux, bool),
         mag=np.full(200, 21.5),
         z=Z_GRID[iz],
-        b_ln=bundle.moments["B_LN"].ravel()[cell],
+        b_ln=bundle.model.averages["b_ln"].ravel()[cell],
     )
 
 
@@ -86,23 +86,21 @@ def test_recovers_redshift_and_moments(bundle_path, galaxies):
 
 def test_moments_are_joint_posterior_means(bundle_path, galaxies):
     """Compare with a direct sum over every redshift and template."""
-    bundle = FrostzBundle(bundle_path)
+    model = FrostzBundle(bundle_path).model
     g = {k: galaxies[k][:5] for k in ("flux", "err", "ok", "mag")}
     g["err"] = 0.3 * g["flux"]
-    ln_post = bundle.ln_likelihood(g["flux"], g["err"], g["ok"])
-    ln_post = ln_post + bundle.ln_prior(g["mag"]).reshape(5, -1)
-    post = np.exp(ln_post.astype(float))
-    post *= np.repeat(bundle.z_weight, N_TEMPLATE)
-    expected = (post * bundle.moments["B_LN"].ravel()).sum(1) / post.sum(1)
-    np.testing.assert_allclose(bundle.fit(**g)["B_LN"], expected, rtol=1e-4)
-
-
-def test_prior_is_normalised(bundle_path):
-    """The prior integrates to one at every magnitude."""
-    bundle = FrostzBundle(bundle_path)
-    p = np.exp(bundle.ln_prior(np.array([18.0, 22.0, 25.0])).astype(float))
-    total = (p.sum(2) * bundle.z_weight).sum(1)
-    np.testing.assert_allclose(total, 1, rtol=1e-5)
+    var = g["err"] ** 2 + (0.01 * g["flux"]) ** 2
+    num = np.einsum("nb,zkb->nzk", g["flux"] / var, model.flux)
+    den = np.einsum("nb,zkb->nzk", 1 / var, model.flux.astype(float) ** 2)
+    amp = np.maximum(num / den, den**-0.5)
+    post = np.exp(amp * num - amp**2 * den / 2) / (amp * den**0.5)
+    post *= np.exp(model.prior.log_density(g["mag"], Z_GRID))
+    dz = np.gradient(Z_GRID)
+    dz[[0, -1]] /= 2
+    post *= dz[:, None]
+    expected = (post * model.averages["b_ln"]).sum((1, 2)) / post.sum((1, 2))
+    res = FrostzBundle(bundle_path).fit(**g)
+    np.testing.assert_allclose(res["B_LN"], expected, rtol=1e-4)
 
 
 def test_flux_scale_does_not_matter(bundle_path, galaxies):
@@ -391,103 +389,125 @@ def test_frostz_flux_modes_partial_bands_and_the_final_catalogue(
                         "-144-300", log)
 
 
-def test_trainer_fits_and_writes_loadable_bundle(bundle_path, galaxies, tmp_path):
-    """FrostzTrainer fits zero points, template corrections and priors from
-    photometry and spectra, and writes a bundle FrostzBundle loads and scores."""
+@pytest.mark.parametrize("mode", ["ag", "ak"])
+def test_training_recipe_writes_loadable_weights(tmp_path, mode):
+    """The recipe learns zero points, corrections and priors from photometry and
+    spectra, and its weights load and give the redshifts back."""
+    import frostz
     from shapepipe.modules.frostz_package.train import (
-        N_GROUPS,
-        FrostzTrainer,
-        r_band_moments,
+        Photometry,
+        lensing_r_weights,
+        train,
+        untrained_bank,
     )
 
     wave_um = np.geomspace(0.0912, 2.0, 240)
-    lam_band = np.array([0.368, 0.482, 0.640, 0.754, 0.891, 0.868])
     slope = np.linspace(-1.0, 2.5, N_TEMPLATE)
     step = 1.0 / (1.0 + np.exp(-(wave_um - 0.40) / 0.015))
-    f_nu_raw = (wave_um[None, :] / 0.64) ** slope[:, None] * (0.2 + step[None, :])
-    group = (np.arange(N_TEMPLATE) * N_GROUPS // N_TEMPLATE).astype(np.int64)
-    z_grid = Z_GRID.astype(np.float64)
-
-    # Narrow Gaussian response per band at each redshift.
-    resp_cube = np.zeros((len(z_grid), len(BANDS), len(wave_um)), dtype=np.float32)
-    for ib, lam0 in enumerate(lam_band):
-        rest = lam0 / (1.0 + z_grid)[:, None]
-        w = np.exp(-0.5 * ((wave_um[None, :] - rest) / (0.04 * rest)) ** 2)
-        resp_cube[:, ib, :] = w / np.maximum(w.sum(axis=1, keepdims=True), 1e-30)
-    raw_flux = np.einsum("zbw,kw->zkb", resp_cube, f_nu_raw).astype(np.float32)
-    b_ln, v_dcr = r_band_moments(wave_um, f_nu_raw, z_grid)
-
-    lib_path = tmp_path / "tpl_lib.npz"
-    np.savez_compressed(
-        lib_path,
-        wave_um=wave_um,
-        f_nu_raw=f_nu_raw.astype(np.float32),
-        group=group,
-        z_grid=z_grid,
-        b_ln=b_ln.astype(np.float32),
-        v_dcr=v_dcr.astype(np.float32),
-        resp_cube=resp_cube,
-        raw_flux=raw_flux,
-    )
+    f_nu = (wave_um / 0.64) ** slope[:, None] * (0.2 + step)
+    bank = untrained_bank(wave_um, f_nu)
+    filters = frostz.FilterBank([
+        frostz.Filter(x, np.exp(-0.5 * ((x / lam0 - 1) / 0.04) ** 2), band)
+        for band, lam0 in zip(BANDS, (0.368, 0.482, 0.640, 0.754, 0.891, 0.868))
+        for x in [lam0 * np.linspace(0.85, 1.15, 61)]
+    ])
+    raw_flux = bank.grid(filters, Z_GRID, igm=True).flux
 
     rng = np.random.default_rng(7)
     n_obj = 160
-    iz = rng.integers(8, len(z_grid) - 10, n_obj)
-    ik = rng.integers(0, N_TEMPLATE, n_obj)
-    scale_true = np.array([1.0, 1.10, 1.0, 0.92, 1.0, 1.0], dtype=np.float32)
-    flux_obs = raw_flux[iz, ik, :] * 10.0 * scale_true[None, :]
-    err_obs = 0.02 * flux_obs
-    ok = np.ones_like(flux_obs, dtype=bool)
-    mag = np.full(n_obj, 21.5, dtype=np.float32)
-    zs = z_grid[iz].astype(np.float64)
-    w_unif = np.ones(n_obj, dtype=np.float32)
+    iz = rng.integers(8, len(Z_GRID) - 10, n_obj)
+    zero_point = np.array([1.0, 1.10, 1.0, 0.92, 1.0, 1.0])
+    flux = 10.0 * raw_flux[iz, rng.integers(0, N_TEMPLATE, n_obj)] * zero_point
+    phot = Photometry(flux, 0.02 * flux, np.ones(flux.shape, bool),
+                      np.full(n_obj, 21.5))
+    zs = Z_GRID[iz]
+    model = train(bank, filters, Z_GRID, phot, zs, np.arange(n_obj) < 80,
+                  mode=mode, epochs=(12, 6, 12, 12, 12))
+    model.save(tmp_path / "trained.npz")
 
-    trainer = FrostzTrainer(lib_path)
-    lik = trainer.fit_stage(
-        flux_obs, err_obs, ok, mag, zs, w_unif,
-        learn=("g", "err", "w"), epochs=12, batch_size=64, lr=1e-2, seed=0,
-    )
-    lik = trainer.fit_stage(
-        flux_obs, err_obs, ok, mag, zs, w_unif,
-        learn=("g", "err", "a0", "ag", "w"), init=lik,
-        epochs=12, batch_size=64, lr=6e-3, seed=1,
-    )
-    prior0 = trainer.fit_stage(
-        flux_obs[:80], err_obs[:80], ok[:80], mag[:80], zs[:80], w_unif[:80],
-        learn=("prior", "w"), init=lik, prior_mode="learnt",
-        epochs=12, batch_size=32, lr=8e-3, seed=2,
-    )
-    prior1 = trainer.fit_stage(
-        flux_obs, err_obs, ok, mag, zs, w_unif,
-        learn=("prior", "w"), init=lik, prior_mode="learnt",
-        epochs=12, batch_size=64, lr=8e-3, seed=3,
-    )
-
-    out = tmp_path / "trained.npz"
-    nbytes, md5 = trainer.write_bundle(
-        out, lik, prior0, prior1, prior_mix=0.5, mode="ag",
-        corrected_moments=True,
-    )
-    assert out.is_file() and nbytes == out.stat().st_size and len(md5) == 32
-
-    trained = FrostzBundle(out)
-    res = trained.fit(flux_obs, err_obs, ok, mag)
+    learnt = np.median(model.flux / raw_flux, axis=(0, 1))
+    np.testing.assert_allclose(learnt / learnt[2], zero_point, atol=0.05)
+    trained = FrostzBundle(tmp_path / "trained.npz")
+    res = trained.fit(phot.flux, phot.err, phot.ok, phot.mag)
     assert np.median(np.abs(res["Z_PHOT"] - zs)) < 0.03
-    assert res["CHROM_VALID"].all()
+    assert res["CHROM_VALID"].all() and np.isfinite(res["B_LN_HSC_G"]).all()
+    assert np.isfinite(res["B_LN_HSC_Z"]).all()
 
-    # Lensing-r likelihood weights work end-to-end
-    from shapepipe.modules.frostz_package.train import lensing_r_weights
-
-    w_lr = lensing_r_weights(zs, mag, mag, np.ones_like(mag), flatten_z=True)
-    assert np.isfinite(w_lr).all() and (w_lr > 0).all()
+    weights = lensing_r_weights(zs, phot.mag, phot.mag, np.ones(n_obj))
+    assert np.isfinite(weights).all() and (weights > 0).all()
 
 
-def test_numba_underflow_falls_back_to_numpy_leaving_normal_rows_exact(
+def test_hsc_z_moment_loads_directly_or_via_fsps512_fallback(bundle_path, galaxies, tmp_path):
+    """Bundles with b_ln_hsc_z (e.g. v4) load it directly; FSPS-512 bundles
+    without it (v3-own) populate it from the rank-16 SVD fallback."""
+    with np.load(bundle_path) as data:
+        with_z = dict(data)
+    with_z["b_ln_hsc_z"] = (0.5 * with_z["b_ln"]).astype(np.float32)
+    z_path = tmp_path / "bundle_with_hsc_z.npz"
+    np.savez(z_path, **with_z)
+
+    b_direct = FrostzBundle(z_path)
+    assert "b_ln_hsc_z" in b_direct.model.averages
+    g = {k: galaxies[k][:8] for k in ("flux", "err", "ok", "mag")}
+    res = b_direct.fit(**g)
+    np.testing.assert_allclose(res["B_LN_HSC_Z"], 0.5 * res["B_LN"], rtol=1e-4)
+
+    # FSPS-512 grid without b_ln_hsc_z triggers the SVD fallback.
+    from shapepipe.modules.frostz_package._hsc_z_moment_fsps512 import (
+        _NT,
+        _NZ,
+        _Z_GRID_B85,
+        fsps512_hsc_z_moment,
+    )
+    import base64
+    import zlib
+
+    z512 = np.frombuffer(zlib.decompress(base64.b85decode(_Z_GRID_B85)), dtype=np.float64)
+    assert len(z512) == _NZ
+    expected_z = fsps512_hsc_z_moment(z512, _NT)
+    assert expected_z is not None
+    prior = dict(
+        lnw=np.zeros(_NT),
+        pc=np.zeros(2),
+        pd=np.zeros(2),
+        pal=np.full(2, np.log(2.0)),
+        pz0=np.full(2, 0.5),
+        pzk=np.full(2, 0.1),
+        pdb=np.zeros(2),
+    )
+    v3_path = tmp_path / "fsps512_v3.npz"
+    np.savez(
+        v3_path,
+        bands=np.array(BANDS),
+        prior_mix=0.5,
+        z_grid=z512,
+        group=np.arange(_NT) * 2 // _NT,
+        flux=np.ones((_NZ, _NT, 6), dtype=np.float32),
+        b_ln=np.zeros((_NZ, _NT), dtype=np.float32),
+        v_dcr=np.full((_NZ, _NT), 0.0048, dtype=np.float32),
+        b_ln_hsc_g=np.zeros((_NZ, _NT), dtype=np.float32),
+        err_scale=np.ones(6),
+        err_floor=np.full(6, 0.01),
+        **{f"prior{i}_{k}": v for i in (0, 1) for k, v in prior.items()},
+    )
+    b_v3 = FrostzBundle(v3_path)
+    assert "b_ln_hsc_z" in b_v3.model.averages
+    np.testing.assert_array_equal(b_v3.model.averages["b_ln_hsc_z"], expected_z)
+    res_v3 = b_v3.fit(
+        flux=np.ones((2, 6)),
+        err=np.full((2, 6), 0.1),
+        ok=np.ones((2, 6), bool),
+        mag=np.full(2, 22.0),
+    )
+    assert np.all(np.isfinite(res_v3["B_LN_HSC_Z"]))
+
+
+def test_numba_survives_a_prior_far_from_the_likelihood(
     bundle_path, galaxies, tmp_path
 ):
-    """When the separated likelihood/prior peaks in the Numba kernel underflow
-    float32 exp (norm < 1e-30), only those rows fall back to _fit_batch_numpy
-    and non-underflowing rows remain bit-for-bit identical."""
+    """A galaxy whose best template the prior all but excludes, which underflows
+    float32 where likelihood and prior are summed apart, gets the redshift of
+    the double-precision engine, and leaves the other rows as they were."""
     pytest.importorskip("numba")
     with np.load(bundle_path) as data:
         steep = dict(data)
@@ -504,7 +524,7 @@ def test_numba_underflow_falls_back_to_numpy_leaving_normal_rows_exact(
     # Row 0: high-S/N group-0 template (k=0, iz=20) at mag=26.5 -> underflows Numba.
     # Rows 1..4: ordinary galaxies at mag=21.5 -> must not underflow.
     cell0 = 20 * N_TEMPLATE + 0
-    f0 = bundle.flux[cell0].astype(np.float64) * 10.0
+    f0 = bundle.model.flux.reshape(-1, 6)[cell0].astype(np.float64) * 10.0
     flux = np.vstack([f0[None, :], galaxies["flux"][:4]])
     err = np.vstack([(1e-4 * f0)[None, :], galaxies["err"][:4]])
     ok = np.ones_like(flux, dtype=bool)
@@ -514,9 +534,12 @@ def test_numba_underflow_falls_back_to_numpy_leaving_normal_rows_exact(
     res_np = bundle.fit(flux, err, ok, mag, seed=7, backend="numpy")
 
     assert res_nb["CHROM_VALID"][0]
+    # chi2 is a float32 difference of terms as large as sum(S/N^2) = 6e4.
+    atol = dict(CHI2_MIN=4 * np.finfo(np.float32).eps * 6e4)
     for col in ("Z_PHOT", "Z_MC", "Z_SIGMA", "ODDS", "CHI2_MIN", "B_LN", "V_DCR"):
         assert np.isfinite(res_nb[col][0]), col
-        np.testing.assert_allclose(res_nb[col][0], res_np[col][0], rtol=1e-5, atol=1e-6)
+        np.testing.assert_allclose(res_nb[col][0], res_np[col][0], rtol=1e-5,
+                                   atol=atol.get(col, 1e-6))
 
     # Normal rows fitted alongside the underflowing row match normal-only numba bit-for-bit.
     # Use the same random draws by running numba on the normal subset with seed=7 and

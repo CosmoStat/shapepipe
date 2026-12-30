@@ -17,18 +17,20 @@ stopping points are in the fit's own objective.
 """
 
 import contextlib
+import dataclasses
 import functools
 import os
 import tempfile
 import threading
 from multiprocessing.connection import Listener
 
+import frostz
 import galsim  # noqa: F401 - loaded before jax, as the runners do
 import jax
 import numpy as np
 import pytest
 
-from shapepipe.modules.frostz_package.frostz import FrostzBundle
+from shapepipe.modules.frostz_package.frostz import MOMENTS, FrostzBundle
 from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
 from shapepipe.modules.ngmix_package.gpu_server import Server
 from shapepipe.modules.ngmix_package.ngmix import (
@@ -430,7 +432,8 @@ def test_tractor_on_a_tile(pair, monkeypatch):
 def noisy_galaxies(bundle, n=400, seed=3):
     """Six-band fluxes of a bundle's templates at S/N 2 to 100, some missing."""
     rng = np.random.default_rng(seed)
-    flux = bundle.flux[rng.integers(0, len(bundle.flux), n)].astype(float)
+    flux = bundle.model.flux.reshape(-1, 6)
+    flux = flux[rng.integers(0, len(flux), n)].astype(float)
     flux *= 10 ** rng.uniform(0, 2, n)[:, None] / flux[:, 2:3]
     err = (flux[:, 2:3] / 10 ** rng.uniform(0.3, 2.0, n)[:, None]
            * [1.5, 0.8, 1.0, 1.2, 2.0, 2.5])
@@ -459,20 +462,26 @@ def check_frostz(bundle, galaxies, a, b, seed=0):
     rows = np.flatnonzero(a["CHROM_VALID"])
     np.testing.assert_array_equal(b["CHROM_VALID"], a["CHROM_VALID"])
     g = {k: v[rows] for k, v in galaxies.items()}
-    n, nz = len(rows), bundle.nz
-    snr2 = bundle._prep_photometry(g["flux"], g["err"], g["ok"])[2].astype(float)
-    ln_post = (bundle.ln_likelihood(g["flux"], g["err"], g["ok"])
-               + bundle.ln_prior(g["mag"]).reshape(n, -1)).astype(float)
-    post = np.exp(ln_post - ln_post.max(1, keepdims=True)).reshape(n, nz, -1)
-    post *= bundle.z_weight[:, None]
-    post /= post.sum((1, 2), keepdims=True)
-    p_z = post.sum(2)
+    n, model = len(rows), bundle.model
+    z_grid, nz = model.z_grid, model.n_z
+    var = ((g["err"] * model.error_scale) ** 2
+           + (np.maximum(g["flux"], 0) * model.error_floor) ** 2)
+    snr2 = np.where(g["ok"], g["flux"] ** 2 / var, 0).sum(1)
+    # The posterior in double precision, and its mean of each moment squared.
+    squares = {f"{k}^2": v.astype(float) ** 2 for k, v in model.averages.items()}
+    exact = frostz.fit(
+        g["flux"], g["err"] ** 2,
+        dataclasses.replace(model, averages=model.averages | squares),
+        mag=g["mag"], ok=g["ok"], summary="grid", edge="none")
+    z_weight = frostz.trap_weights(z_grid)
+    p_z = exact.pdf * z_weight
+    p_z /= p_z.sum(1, keepdims=True)
     cdf = np.cumsum(p_z, 1) - 0.5 * p_z
     delta = 2 * EPS32 * (snr2 + nz)
 
     def width(q):
         q = np.broadcast_to(q, n)
-        lo, hi = (np.array([np.interp(p, c, bundle.z_grid)
+        lo, hi = (np.array([np.interp(p, c, z_grid)
                             for p, c in zip(q + s * delta, cdf)])
                   for s in (-1, 1))
         return hi - lo + 4 * EPS32 * hi
@@ -488,35 +497,32 @@ def check_frostz(bundle, galaxies, a, b, seed=0):
         _within(name, difference(name), bound)
         print(f"  {name}, in Z_SIGMA: largest difference"
               f" {np.max(np.abs(difference(name)) / a['Z_SIGMA'][rows]):.2g}")
-    density = np.sort(p_z / bundle.z_weight, axis=1)
+    density = np.sort(p_z / z_weight, axis=1)
     tied = density[:, -2] > (1 - 2 * delta) * density[:, -1]
     print(f"  {tied.sum()} of {n} galaxies have two highest cells")
     assert tied.mean() < 0.05
     _within("ODDS", difference("ODDS")[~tied], delta[~tied])
     _within("CHI2_MIN", difference("CHI2_MIN"), 2 * delta)
-    for name, values in ((k, m.ravel()) for k, m in bundle.moments.items() if np.isfinite(m).all()):
-        flat = post.reshape(n, -1)
-        mean = flat @ values
-        scatter = np.sqrt(np.maximum(flat @ values.astype(float) ** 2
-                                     - mean ** 2, 0))
-        _within(name, difference(name),
-                delta * scatter + 4 * EPS32 * np.abs(values).max())
+    for name, key in MOMENTS.items():
+        if key not in model.averages:
+            continue
+        scatter = np.sqrt(np.maximum(
+            exact.averages[f"{key}^2"] - exact.averages[key] ** 2, 0))
+        _within(name, difference(name), delta * scatter
+                + 4 * EPS32 * np.abs(model.averages[key]).max())
 
 
 @pairs("numba", "cpu", "gpu")
-def test_frostz(pair, monkeypatch, bundle_path):  # noqa: F811
+def test_frostz(pair, bundle_path):  # noqa: F811
     """Noisy galaxies: bounds in :func:`check_frostz`."""
     bundle = FrostzBundle(bundle_path)
     galaxies = noisy_galaxies(bundle)
-    engine = FrostzBundle._fit_rows_jax
 
     def stage(name):
         if name == "numba":
             return bundle.fit(backend="numba", **galaxies)
-        monkeypatch.setattr(
-            FrostzBundle, "_fit_rows_jax",
-            lambda self, *args, platform: engine(self, *args, platform=name))
-        return bundle.fit(backend="jax", **galaxies)
+        with jax.default_device(_device(name)):
+            return bundle.fit(backend="jax", **galaxies)
 
     check_frostz(bundle, galaxies, *(stage(name) for name in pair))
 

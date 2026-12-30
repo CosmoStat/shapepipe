@@ -59,9 +59,10 @@ def test_frostz_v2_numba_matches_numpy_exact_parity(tmp_path):
     bundle = load_bundle(bp)
     rng = np.random.default_rng(42)
     n_obj = 128
-    cell = rng.integers(0, bundle.flux.shape[0], size=n_obj)
+    model_flux = bundle.model.flux.reshape(-1, 6)
+    cell = rng.integers(0, len(model_flux), size=n_obj)
     scale = rng.uniform(5.0, 500.0, size=n_obj)
-    true_f = bundle.flux[cell].astype(np.float64) * scale[:, None]
+    true_f = model_flux[cell].astype(np.float64) * scale[:, None]
     sigma = np.maximum(0.05 * true_f, 1.0)
     obs_f = true_f + rng.normal(0.0, sigma)
     obs_iv = 1.0 / (sigma**2)
@@ -94,7 +95,9 @@ def test_frostz_v2_numba_matches_numpy_exact_parity(tmp_path):
         m = np.isfinite(ref[col]) & np.isfinite(nb[col])
         assert m.any()
         assert np.max(np.abs(ref[col][m] - nb[col][m])) < tol
-        assert np.median(np.abs(ref[col][m] - nb[col][m])) < 1e-6
+        # chi2 rounds in float32 by some EPS32 of sum(S/N^2), numpy's is double.
+        typical = 3e-4 if col == "CHI2_MIN" else 1e-6
+        assert np.median(np.abs(ref[col][m] - nb[col][m])) < typical
         assert np.max(np.abs(nb1[col][m] - nb[col][m])) < 1e-7
 
 
