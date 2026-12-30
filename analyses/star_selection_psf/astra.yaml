@@ -74,8 +74,8 @@ decisions:
           PSF. In the star catalogue GAIA_BINARY is 1 for a binary and 2 for a star not certainly
           single. A simulation's .npz names its binaries in ra, dec and optionally its certain single
           stars in single_ra, single_dec (without those arrays every non-binary counts as certain).
-          On 107 real exposures, against certain single stars left out of every fit, rho_1 at 1-5
-          arcmin is 14.1 +- 0.8% lower than with certain stars alone, and the PSF's area changes by
+          On 104 real exposures, against certain single stars left out of every fit, rho_1 at 1-5
+          arcmin is 14.0 +- 0.8% lower than with certain stars alone, and the PSF's area changes by
           -0.008 +- 0.001%. With the doubtful stars' sizes in the fit the area grows by 0.11 +- 0.01%
           in the star-poorest quarter. The doubtful stars scatter about the PSF by no more than their noise,
           those outside DES Y6's colour cut (0 < g-i < 3.5) included, so a cut in colour would remove
