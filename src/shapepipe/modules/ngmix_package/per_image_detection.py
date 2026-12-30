@@ -92,6 +92,7 @@ from scipy import fft, ndimage
 from scipy.special import chdtrc
 
 from shapepipe.modules.detection_package import choice
+from shapepipe.utilities import detection
 from shapepipe.utilities.hsc import psf_wrong_at
 
 from .batches import shear_matrices
@@ -108,9 +109,8 @@ NSIG_OUTLINE = 4.5833
 # threshold in units of its filtered noise.
 NSIG_EXIST = 4.0
 
-# Segmentation rules of narcissus ``detect_and_mask_stamp`` (pixels).
-MIN_AREA = 3
-MIN_SEP_PX = 2
+# Minimum footprint area [pixels] (matches utilities.detection.MIN_AREA).
+MIN_AREA = detection.MIN_AREA
 
 # Half-width [patch pixels] of the neighbour mask a row carries to its stamp:
 # the 51-pixel stamp's half-diagonal, and the centre's offset from its middle.
@@ -512,91 +512,12 @@ class Sampler:
 # Decisions on one coadd
 # --------------------------------------------------------------------------- #
 
-def segment(filt, sig, nsig=NSIG_OUTLINE, minarea=MIN_AREA, min_sep_px=MIN_SEP_PX):
-    """Threshold at ``nsig * sig`` and split footprints at genuine saddles.
-
-    ``sig`` is the noise of ``filt``: one number, or a map of it.
-
-    A footprint with several local maxima is split between the peaks that
-    rise far enough above the lowest point on the line to every stronger
-    kept peak; each pixel goes to its nearest kept peak.
-
-    Returns
-    -------
-    numpy.ndarray
-        Labels ``1..n``, 0 for sky.
-    """
-    above = filt > nsig * sig
-    raw, n = ndimage.label(above, structure=_EIGHT)
-    if n > 0:
-        keep = np.bincount(raw.ravel()) >= minarea
-        keep[0] = False
-        raw, n = ndimage.label(keep[raw], structure=_EIGHT)
-    seg = np.zeros_like(raw)
-    if n == 0:
-        return seg
-    unit = np.broadcast_to(nsig * np.asarray(sig), filt.shape)
-    loc_max = (
-        (filt == ndimage.maximum_filter(filt, size=2 * min_sep_px + 1))
-        & (raw > 0)
-    )
-    next_id = 1
-    for comp, sl in enumerate(ndimage.find_objects(raw), start=1):
-        mask_c = raw[sl] == comp
-        fc = filt[sl]
-        uc = unit[sl]
-        peaks = np.argwhere(loc_max[sl] & mask_c)
-        kept = peaks[:1]
-        if len(peaks) > 1:
-            pvals = fc[peaks[:, 0], peaks[:, 1]]
-            order = np.argsort(pvals)[::-1]
-            peaks, pvals = peaks[order], pvals[order]
-            kept = [peaks[0]]
-            for pk, pv in zip(peaks[1:], pvals[1:]):
-                pv = float(pv)
-                unit_pk = float(uc[pk[0], pk[1]])
-                if pv < max(1.5 * unit_pk, 0.03 * float(pvals[0])):
-                    continue
-                distinct = True
-                for kp in kept:
-                    dist = float(np.hypot(pk[0] - kp[0], pk[1] - kp[1]))
-                    if dist < max(3.0, min_sep_px + 1.0):
-                        distinct = False
-                        break
-                    n_samp = max(int(np.ceil(dist * 2.0)), 5)
-                    ys = np.rint(np.linspace(kp[0], pk[0], n_samp)).astype(int)
-                    xs = np.rint(np.linspace(kp[1], pk[1], n_samp)).astype(int)
-                    if (pv - float(np.min(fc[ys, xs]))) < max(unit_pk, 0.15 * pv):
-                        distinct = False
-                        break
-                if distinct:
-                    kept.append(pk)
-        sub = seg[sl]
-        if len(kept) <= 1:
-            sub[mask_c] = next_id
-            next_id += 1
-            continue
-        kp = np.asarray(kept)
-        py, px = np.nonzero(mask_c)
-        nearest = np.argmin(
-            (py[:, None] - kp[None, :, 0]) ** 2
-            + (px[:, None] - kp[None, :, 1]) ** 2,
-            axis=1,
-        )
-        for k in range(len(kp)):
-            own = nearest == k
-            if np.count_nonzero(own) >= 2:
-                sub[py[own], px[own]] = next_id
-                next_id += 1
-    return seg
-
-
 def decide(filt_out, sig_out, filt_ex, sig_ex):
     """ShapePipe's two-filter rules on one coadd, via :func:`choice.choose`.
 
-    Outlines from :func:`segment` on the outline-filtered coadd; existence from
-    connected islands of at least ``MIN_AREA`` pixels of the existence-filtered
-    coadd above ``NSIG_EXIST``.
+    Outlines from :func:`shapepipe.utilities.detection.segment` on the
+    outline-filtered coadd; existence from connected islands of at least
+    ``MIN_AREA`` pixels of the existence-filtered coadd above ``NSIG_EXIST``.
 
     Returns
     -------
@@ -607,7 +528,10 @@ def decide(filt_out, sig_out, filt_ex, sig_ex):
         Per detected label: ``DET_OWN`` (1), ``DET_SHARED`` (2), ``DET_NEAR``
         (3) or ``DET_NEW`` (4).
     """
-    seg = segment(filt_out, sig_out)
+    seg, _, _ = detection.segment(
+        filt_out, np.broadcast_to(sig_out, filt_out.shape), NSIG_OUTLINE,
+        minarea=MIN_AREA,
+    )
     islands, _ = ndimage.label(filt_ex > NSIG_EXIST * sig_ex, structure=_EIGHT)
     large = np.bincount(islands.ravel()) >= MIN_AREA
     large[0] = False

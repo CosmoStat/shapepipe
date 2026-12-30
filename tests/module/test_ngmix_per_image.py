@@ -903,3 +903,25 @@ def test_shear_free_ivar_columns_are_flux_invariant_and_match_sky(tmp_path):
             np.testing.assert_allclose(exp_map[eid], exp_iv, rtol=1e-4)
     # Flux/size/shear invariance: faint and bright galaxies have identical ivar_r
     np.testing.assert_allclose(rows[0]["ivar_r"], rows[1]["ivar_r"], rtol=1e-6)
+
+
+def test_decide_uses_shared_segment_and_is_orientation_invariant():
+    """``decide`` handles scalar noise maps, splits peaks by saddle depth via
+    ``utilities.detection.segment``, and is invariant under flips/rotations."""
+    rng = np.random.default_rng(17)
+    y, x = np.mgrid[:64, :64]
+    f_out = rng.normal(0.0, 0.5, (64, 64))
+    # Close pair with a genuine saddle (> DEPTH sigma) and an isolated object.
+    for cy, cx, amp in ((20.0, 20.0, 25.0), (20.0, 26.0, 18.0), (45.0, 42.0, 30.0)):
+        f_out += amp * np.exp(-0.5 * ((y - cy) ** 2 + (x - cx) ** 2) / 1.5 ** 2)
+    f_ex = f_out.copy()
+    labels, status = pid.decide(f_out, 1.0, f_ex, 1.0)
+    assert len(status) == 3
+    for turn in (np.transpose, np.flipud, np.rot90):
+        t_labels, t_status = pid.decide(turn(f_out), 1.0, turn(f_ex), 1.0)
+        assert len(t_status) == len(status)
+        pairs = np.unique(
+            np.column_stack([turn(labels).ravel(), t_labels.ravel()]), axis=0
+        )
+        assert len(pairs) == len(np.unique(labels)) == len(np.unique(t_labels))
+        assert (pairs[pairs[:, 0] <= 0, 0] == pairs[pairs[:, 0] <= 0, 1]).all()
