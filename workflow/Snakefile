@@ -391,6 +391,7 @@ def unit_pre(stage, unit, *, exp_name=None, forest=None, env=None):
         f"export SP_INPUT_TILES='{INPUTS['tiles']}'",
         f"export SP_INPUT_EXPOSURES='{INPUTS['exposures']}'",
         f"export SP_PSF='{PSF_MODEL}'",
+        f"export SP_SNAPSHOT_JSON='{SNAPSHOT_JSON}'",
         f"export {_THREAD_CAPS}",
         'mkdir -p "$SP_RUN/output" "$SP_RUN/manifests" "$SP_RUN/logs"',
     ]

@@ -379,6 +379,14 @@ def build_manifest(stage, run_dir, unit):
                 "runner": "epoch_cuts", "found": 0, "expect": 1,
                 "warn": False, "status": "failed", "reasons": [str(exc)],
             })
+    snap_path = os.environ.get("SP_SNAPSHOT_JSON")
+    if snap_path and os.path.isfile(snap_path):
+        code = json.loads(Path(snap_path).read_text())
+        for key, attr in (("head", "code_head"), ("branch", "code_branch"),
+                          ("dirty", "code_dirty"), ("taken_at", "code_snapshot_at")):
+            manifest[attr] = "unknown" if code.get(key) is None else code[key]
+        if code.get("dirty"):
+            manifest["code_dirty_files"] = list(code.get("dirty_files") or ())
     manifest["status"] = "failed" if not ok else ("warn" if short else "complete")
     return manifest, ok
 

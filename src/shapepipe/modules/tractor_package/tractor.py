@@ -1362,6 +1362,10 @@ class TractorPhotometry:
         for b in BANDS:
             metadata[f"ZPCORR_{b}"] = float(zpcorr[b])
 
+        from shapepipe.modules.make_cat_package.make_cat import code_provenance
+
+        prov = code_provenance()
+        metadata.update(prov)
         calibration.write_tractor_parquet(
             self.output_path, columns, metadata=metadata
         )
@@ -1395,6 +1399,7 @@ class TractorPhotometry:
                 flux_mode=self.frostz_flux_mode,
                 min_bands=self.frostz_min_bands,
                 mag_r_dered=mag_r_dered,
+                metadata=prov or None,
             )
             fz_sec = time.perf_counter() - t_fz
             metadata["frostz_sec"] = float(fz_sec)

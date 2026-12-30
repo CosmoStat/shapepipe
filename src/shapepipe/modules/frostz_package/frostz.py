@@ -893,6 +893,7 @@ class FrostzBundle:
         flux_mode: str = "shape_weighted",
         min_bands: int = MIN_BANDS,
         mag_r_dered: np.ndarray | None = None,
+        metadata: dict | None = None,
     ) -> dict[str, np.ndarray]:
         """Fit an in-memory Tractor photometry dict and optionally write Parquet.
 
@@ -969,7 +970,13 @@ class FrostzBundle:
 
             out_p = Path(output_path)
             out_p.parent.mkdir(parents=True, exist_ok=True)
-            pq.write_table(pa.table({"OBJECT_ID": object_id, **res}), out_p)
+            tbl = pa.table({"OBJECT_ID": object_id, **res})
+            if metadata:
+                meta = dict(tbl.schema.metadata or {})
+                for k, v in metadata.items():
+                    meta[str(k).encode("utf-8")] = str(v).encode("utf-8")
+                tbl = tbl.replace_schema_metadata(meta)
+            pq.write_table(tbl, out_p)
         return res
 
 

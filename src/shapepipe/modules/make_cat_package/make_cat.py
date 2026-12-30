@@ -51,6 +51,27 @@ def get_output_name(output_dir, file_number_string):
     return f"{output_dir}/final_cat{file_number_string}.hdf5"
 
 
+def code_provenance(snapshot_path=None):
+    """Code provenance attributes from ``snapshot.json`` (``SP_SNAPSHOT_JSON``)."""
+    path = snapshot_path or os.environ.get("SP_SNAPSHOT_JSON")
+    if not path or not os.path.isfile(path):
+        return {}
+    with open(path) as f:
+        code = json.load(f)
+    attrs = {
+        attr: "unknown" if code.get(key) is None else code[key]
+        for key, attr in (
+            ("head", "code_head"),
+            ("branch", "code_branch"),
+            ("dirty", "code_dirty"),
+            ("taken_at", "code_snapshot_at"),
+        )
+    }
+    if code.get("dirty"):
+        attrs["code_dirty_files"] = "\n".join(code.get("dirty_files") or ())
+    return attrs
+
+
 def write_final_cat(output_path, columns, attrs=None):
     """Write Final Catalogue.
 
@@ -69,7 +90,7 @@ def write_final_cat(output_path, columns, attrs=None):
 
     """
     with h5py.File(output_path, "w", track_order=True) as cat:
-        cat.attrs.update(attrs or {})
+        cat.attrs.update({**code_provenance(), **(attrs or {})})
         for name, values in columns.items():
             values = np.asarray(values)
             cat.create_dataset(
