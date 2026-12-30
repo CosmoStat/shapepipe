@@ -181,6 +181,9 @@ class HscStampBundle:
         coadd's contributing visits (unrepaired ``REJECTED``, ``CLIPPED``, or
         pixels outside a repaired stamp's dropped-visit region), or ``None`` if
         ``eval_psf=False``.
+    n_visits : numpy.ndarray or None
+        ``(N,)`` int16 count of contributing HSC visits at each object's
+        position (``0`` where invalid), or ``None`` if ``eval_psf=False``.
 
     """
 
@@ -194,6 +197,7 @@ class HscStampBundle:
     pixel_pos: np.ndarray
     valid: np.ndarray
     psf_wrong: Optional[np.ndarray] = None
+    n_visits: Optional[np.ndarray] = None
 
 
 class TooFewMatches(ValueError):
@@ -1668,11 +1672,12 @@ class HscCoadd:
         gone = {ei for ei, _, xc, yc, *_ in covering if model.lacks(ei, xc, yc)}
         if len(gone) == len(covering):
             gone = set()
-        psf = self.psf._render_from_covering(
-            covering, len(image), offset, exclude_entries=gone
+        psf, contributors = self.psf._render_from_covering(
+            covering, len(image), offset, exclude_entries=gone,
+            return_contributors=True,
         )
         if psf is None:
-            return None, None
+            return None, None, 0
         gx, gy = np.meshgrid(*(np.arange(len(image)) - len(image) // 2 - o for o in offset))
         border = np.zeros(image.shape, dtype=bool)
         explained = np.zeros(image.shape, dtype=bool)
@@ -1704,7 +1709,7 @@ class HscCoadd:
                 there = np.median(1 / variance[near]) / model.c_clean_grid[row, col]
                 if sum(held) - there > max(0.5 * min(held), 0.1 * sum(held)):
                     wrong[:] = True
-        return psf, wrong
+        return psf, wrong, len(contributors)
 
     def bad_bitmask(self, bad_mask_planes=DEFAULT_BAD_MASK_PLANES):
         """Compute integer bitmask combining ``bad_mask_planes``."""
@@ -1792,6 +1797,11 @@ class HscCoadd:
             if eval_psf
             else None
         )
+        n_visits = (
+            np.zeros(n, dtype=np.int16)
+            if eval_psf
+            else None
+        )
         int_pos = np.zeros((n, 2), dtype=int)
         offsets = np.zeros((n, 2), dtype=np.float64)
         valid = np.zeros(n, dtype=bool)
@@ -1808,6 +1818,7 @@ class HscCoadd:
                 pixel_pos=pixel_pos,
                 valid=valid,
                 psf_wrong=psf_wrong_stamps,
+                n_visits=n_visits,
             )
 
         idx = np.where(in_bounds)[0]
@@ -1836,7 +1847,7 @@ class HscCoadd:
 
         if eval_psf:
             for k, gi in enumerate(idx):
-                psf, wrong = self._psf_of_visits_there(
+                psf, wrong, n_vis = self._psf_of_visits_there(
                     x_pix[gi], y_pix[gi], off_rc[k, ::-1], im_v[k], mask_v[k], var_v[k]
                 )
                 if psf is None:
@@ -1844,6 +1855,7 @@ class HscCoadd:
                 else:
                     psf_stamps[gi] = psf
                     psf_wrong_stamps[gi] = wrong
+                    n_visits[gi] = n_vis
 
         return HscStampBundle(
             image=img_stamps,
@@ -1856,6 +1868,7 @@ class HscCoadd:
             pixel_pos=pixel_pos,
             valid=valid,
             psf_wrong=psf_wrong_stamps,
+            n_visits=n_visits,
         )
 
     def export_ngmix_sqlite(

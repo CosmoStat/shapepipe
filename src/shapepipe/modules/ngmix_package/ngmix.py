@@ -162,22 +162,94 @@ DETECTION_SCALE = {
 }
 
 
+# Fixed number of per-epoch sky-ivar slots carried from ngmix to make_cat
+# (matches config_tile_Mc.ini N_EPOCH_SLOTS).
+N_EPOCH_IVAR_SLOTS = 12
+
+
+def epoch_ivar_columns(n_slots=N_EPOCH_IVAR_SLOTS):
+    """Intermediate per-epoch identity and sky-ivar columns in ngmix FITS."""
+    cols = []
+    for k in range(1, n_slots + 1):
+        cols.extend((f"exp_id_{k}", f"exp_ccd_{k}", f"exp_ivar_{k}"))
+    return cols
+
+
+def calibrated_sky_ivar(w_sky, wcs, band, zp=None):
+    """Calibrated sky inverse variance in ``uJy^-2 arcsec^2`` (``(uJy^2 / arcsec^2)^-1``).
+
+    Converts a per-pixel sky inverse variance ``w_sky`` [counts^-2] on pixels
+    of local area ``Omega_pix = |det J|`` [arcsec^2] at AB zero point ``zp``
+    (default ``BAND_ZP[band]``) into ``w_sky * Omega_pix / s_b**2``, where
+    ``s_b = counts_to_ujy_factor(band, 0.0, zp=zp)`` [uJy / count].
+
+    Invariant to pixel scale (2x2 rebinning leaves ``w_sky * Omega_pix``
+    unchanged) and directly comparable across MegaCam r (0.1857") and HSC g/z
+    (0.168"), so ``IVAR_b / (T_fid + T_PSF_b)`` has units of ``uJy^-2``.
+    """
+    from shapepipe.modules.tractor_package.calibration import counts_to_ujy_factor
+
+    if not np.isfinite(w_sky) or w_sky <= 0.0:
+        return 0.0
+    pix_area = abs(float(wcs.pixelArea()))
+    if not np.isfinite(pix_area) or pix_area <= 0.0:
+        return 0.0
+    scale = float(counts_to_ujy_factor(band, 0.0, zp=zp))
+    return float(w_sky * pix_area / (scale * scale))
+
+
+def stamp_r_epoch_ivars(stamp, weight_source=WEIGHT_SOURCE, zero_point=None):
+    """Per-epoch calibrated sky inverse variances ``[(exp_id, ccd, ivar), ...]``
+    and their sum over the kept ``r`` epochs of ``stamp``."""
+    failed = {name for name, _ in stamp.epoch_failures}
+    total = 0.0
+    entries = []
+    for i, name in enumerate(stamp.epoch_names):
+        if name in failed:
+            continue
+        weight = stamp.weights[i]
+        flag = stamp.flags[i]
+        bkg_rms = stamp.bkg_rms[i] if i < len(stamp.bkg_rms) else None
+        defect = defect_mask(weight, flag, bkg_rms, weight_source=weight_source)
+        clean = ~defect
+        if not clean.any():
+            w_sky = 0.0
+        elif weight_source == "exposure_weight":
+            w_sky = float(np.median(weight[clean]))
+        elif bkg_rms is not None:
+            rms_med = float(np.median(bkg_rms[clean]))
+            w_sky = 1.0 / (rms_med * rms_med) if rms_med > 0.0 else 0.0
+        else:
+            w_pos = weight[clean & (weight > 0)]
+            w_sky = float(np.median(w_pos)) if w_pos.size else 0.0
+        ivar = calibrated_sky_ivar(w_sky, stamp.jacobs[i], "r", zp=zero_point)
+        total += ivar
+        try:
+            exp_str, ccd_str = name.rsplit("-", 1)
+            entries.append((int(exp_str), int(ccd_str), ivar))
+        except ValueError:
+            pass
+    return total, entries
+
+
 def hsc_columns(band):
     """Columns that a Subaru coadd adds to a table of the ngmix catalogue.
 
     Per metacal type whether the fit had the band, and the band's S/N, flux,
-    and flux in the aperture (:mod:`.aperture`); and the band's PSF shape and
-    size, original and reconvolved, in the names that contain ``psf``. The PSF
-    is the stamp's, the same for every type, and NaN where the stamp has none
-    in the band; the S/N and fluxes are NaN where the fit did not have the
-    band. ``s2n_r``, the S/N of the r epochs alone, joins them once (``s2n``
-    is that of all fitted bands).
+    and flux in the aperture (:mod:`.aperture`); and per stamp the band's PSF
+    shape and size (original and reconvolved, in names containing ``psf``),
+    calibrated sky inverse variance (``ivar_<band>``, ``uJy^-2 arcsec^2``),
+    and contributing visit count (``n_visits_<band>``). The PSF is NaN and
+    ``ivar_<band>`` / ``n_visits_<band>`` are 0 where the stamp has no usable
+    coadd in the band; the S/N and fluxes are NaN where the fit did not have
+    the band. ``s2n_r``, the S/N of the r epochs alone, joins them once
+    (``s2n`` is that of all fitted bands).
     """
     keys = ("hsc", "s2n", "flux", "flux_err", "flux_ap", "flux_ap_err")
     return [f"{key}_{band}" for key in keys] + [
         f"{key}_psf_{family}_{band}"
         for family in ("orig", "reconv") for key in ("g1", "g2", "T")
-    ]
+    ] + [f"ivar_{band}", f"n_visits_{band}"]
 
 
 class MetacalResult(NamedTuple):
@@ -276,6 +348,8 @@ def empty_metacal_output(hsc_bands=()):
         "n_epoch_interp",
         "min_dist_interp",
         "min_dist_noisefill",
+        "ivar_r",
+        *epoch_ivar_columns(),
         "nfev_fit",
         "g1",
         "g1_err",
@@ -593,6 +667,7 @@ class HscBand:
                 psf_offset=b.offsets[k],
                 unit_noise=[n / total for n in noise(*b.int_pos[k])],
                 psf_wrong=b.psf_wrong[k],
+                n_visits=int(b.n_visits[k]) if b.n_visits is not None else 0,
             )
 
     def patches(self, ra, dec, scale, noise):
@@ -753,6 +828,19 @@ class Ngmix:
                 out["mcal_types_fail"].append(mcal_types_fail)
                 for key in ("n_epoch_interp", "min_dist_interp", "min_dist_noisefill"):
                     out[key].append(row[key])
+                out["ivar_r"].append(float(row.get("ivar_r", 0.0)))
+                exp_ivars = row.get("exp_ivars", ())
+                for slot_i in range(N_EPOCH_IVAR_SLOTS):
+                    k1 = slot_i + 1
+                    if slot_i < len(exp_ivars):
+                        eid, eccd, eiv = exp_ivars[slot_i]
+                        out[f"exp_id_{k1}"].append(int(eid))
+                        out[f"exp_ccd_{k1}"].append(int(eccd))
+                        out[f"exp_ivar_{k1}"].append(float(eiv))
+                    else:
+                        out[f"exp_id_{k1}"].append(-1)
+                        out[f"exp_ccd_{k1}"].append(-1)
+                        out[f"exp_ivar_{k1}"].append(0.0)
                 out["nfev_fit"].append(fit.get("nfev", -1))
                 for psf_key in (
                     "g1_psf_orig", "g2_psf_orig",
@@ -797,6 +885,10 @@ class Ngmix:
                     for col in hsc_columns(band)[1:]:
                         if "psf" in col:
                             out[col].append(row[col])
+                        elif col.startswith("ivar_"):
+                            out[col].append(float(row.get(col, 0.0)))
+                        elif col.startswith("n_visits_"):
+                            out[col].append(int(row.get(col, 0)))
                         else:
                             out[col].append(fit.get(col, np.nan) if joint else np.nan)
 
@@ -911,11 +1003,34 @@ class Ngmix:
                 n_fitted += 1
                 if rows and all(get_mcal_flags(r) != 0 for r in rows):
                     n_flagged += 1
+                ivar_r, exp_ivars = stamp_r_epoch_ivars(
+                    stamp,
+                    weight_source=self._weight_source,
+                    zero_point=self._zero_point,
+                )
+                hsc_calib = {}
+                for band in self._hsc_paths:
+                    cut = stamp.hsc.get(band)
+                    if cut is not None:
+                        clean = (cut["weight"] > 0) & (cut["flag"] == 0)
+                        w_sky = (
+                            float(np.median(cut["weight"][clean]))
+                            if clean.any() else 0.0
+                        )
+                        hsc_calib[f"ivar_{band}"] = calibrated_sky_ivar(
+                            w_sky, cut["wcs"], band
+                        )
+                        hsc_calib[f"n_visits_{band}"] = int(cut.get("n_visits", 0))
+                    else:
+                        hsc_calib[f"ivar_{band}"] = 0.0
+                        hsc_calib[f"n_visits_{band}"] = 0
                 for res in rows:
                     res["obj_id"] = obj_id
                     res["n_epoch_model"] = psf_res["n_epoch"]
                     res["n_epoch_failed"] = len(stamp.epoch_failures)
                     res.update(stamp.defect_diagnostics())
+                    res["ivar_r"] = ivar_r
+                    res["exp_ivars"] = exp_ivars
                     for family, psf in (("reconv", psf_res), ("orig", psf_orig_res)):
                         res[f"g1_psf_{family}"] = psf["g_psf"][0]
                         res[f"g2_psf_{family}"] = psf["g_psf"][1]
@@ -925,6 +1040,8 @@ class Ngmix:
                         res[f"T_err_psf_{family}"] = psf["T_psf_err"]
                     for band in self._hsc_paths:
                         n_hsc[band] += res.get("noshear", {}).get(f"hsc_{band}", 0)
+                        res[f"ivar_{band}"] = hsc_calib[f"ivar_{band}"]
+                        res[f"n_visits_{band}"] = hsc_calib[f"n_visits_{band}"]
                         for family in ("reconv", "orig"):
                             psf = stamp.hsc_psf.get(band, {}).get(family)
                             g_psf = psf["g_psf"] if psf else (np.nan, np.nan)
@@ -1853,7 +1970,8 @@ def hsc_observations(stamp, rng, defect_weighting=DEFECT_WEIGHTING):
     out = []
     for band, cut in stamp.hsc.items():
         cut = dict(cut)
-        psf_wrong = cut.pop("psf_wrong")
+        psf_wrong = cut.pop("psf_wrong", None)
+        cut.pop("n_visits", None)
         obs = make_ngmix_observation(
             rng=rng, defect_weighting=defect_weighting,
             weight_source="exposure_weight", **cut,

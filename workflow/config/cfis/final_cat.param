@@ -57,11 +57,14 @@ N_EPOCH
 NGMIX_N_EPOCH
 # epochs dropped because building their ngmix observation raised
 NGMIX_N_EPOCH_FAILED
+# Calibrated sky inverse variance summed over the kept r epochs [uJy^-2 arcsec^2]
+NGMIX_IVAR_R
 
-# Per-epoch identity and PSF shape, slot n = 1..12 (config_tile_Mc.ini's
-# N_EPOCH_SLOTS): EXP_ID_n/CCD_n name the exposure and CCD of epoch n, aligned
-# with HSM_*_PSF_n; empty slots carry -1 (ids), -10 (g, M4), 0 (T), 1 (flag),
-# -1 (RHO4). The count is fixed at the source so every tile shares this schema.
+# Per-epoch identity, calibrated sky inverse variance, and PSF shape, slot n = 1..12
+# (config_tile_Mc.ini's N_EPOCH_SLOTS): EXP_ID_n/CCD_n name the exposure and CCD of
+# epoch n, aligned with EXP_IVAR_n and HSM_*_PSF_n; empty slots carry -1 (ids),
+# 0 (EXP_IVAR, T), -10 (g, M4), 1 (flag), -1 (RHO4). The count is fixed at the source
+# so every tile shares this schema.
 EXP_ID_1
 EXP_ID_2
 EXP_ID_3
@@ -86,6 +89,18 @@ CCD_9
 CCD_10
 CCD_11
 CCD_12
+EXP_IVAR_1
+EXP_IVAR_2
+EXP_IVAR_3
+EXP_IVAR_4
+EXP_IVAR_5
+EXP_IVAR_6
+EXP_IVAR_7
+EXP_IVAR_8
+EXP_IVAR_9
+EXP_IVAR_10
+EXP_IVAR_11
+EXP_IVAR_12
 HSM_G1_PSF_1
 HSM_G1_PSF_2
 HSM_G1_PSF_3
