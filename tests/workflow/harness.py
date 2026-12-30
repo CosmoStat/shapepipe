@@ -85,6 +85,9 @@ class Campaign:
         (self.root / "inputs" / self.name / "tiles").mkdir(parents=True)
         gaia_cat = self.root / "gaia_binaries.npz"
         gaia_cat.write_bytes(b"")
+        psf_dict = self.root / "psf_dict.pickle"
+        if self.psf_model == "fake":
+            psf_dict.write_bytes(b"")
         self.config = {
             "run": self.name,
             "machine": "candide",
@@ -103,8 +106,7 @@ class Campaign:
             },
             "input_type": self.input_type,
             "psf_model": self.psf_model,
-            "psf_dict": str(self.root / "psf_dict.pickle")
-            if self.psf_model == "fake" else "",
+            "psf_dict": str(psf_dict) if self.psf_model == "fake" else "",
             "gaia_binary_cat": str(gaia_cat) if self.psf_model != "fake" else "",
             # Data read those of the survey; a simulation names its own.
             **({"gaia_star_cat": str(gaia_cat)}

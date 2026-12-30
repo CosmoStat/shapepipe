@@ -130,15 +130,17 @@ core-hours; 24 cores spend the savings waiting on the GPU).
 
 Set `input_type: image_sims` (`workflow/examples/image_sims.yaml`). Differences from data:
 
-- Nothing is fetched; provide `inputs.tiles`, `inputs.exposures`, and `psf_dict` (`psf_model: fake`,
-  using a round detection filter) or `psf_model: fitted` with simulated star tables (`.npz` with
-  `ra`, `dec`, plus `phot_g_mean_mag` for `gaia_star_cat` and `bp_rp` for `gaia_colour_cat`).
+- Nothing is fetched; provide `inputs.tiles`, `inputs.exposures`, and simulated star tables
+  (`.npz` with `ra`, `dec`, plus `phot_g_mean_mag` for `gaia_star_cat` and `bp_rp` for
+  `gaia_colour_cat`) for the default `psf_model: fitted` (or `psf_model: fake` with `psf_dict`,
+  using a round detection filter, for simulations without stars or a smooth focal-plane PSF).
 - `gaia_binary_cat` lists the binaries in `ra`, `dec`; name the certain single stars, which the PSF is
   fitted to, in `single_ra`, `single_dec`, or every star that is no binary is fitted.
-- Weights/flags default to `exposure_masking: survey` (set `weightmask` if exposures carry a sky level).
+- Weights/flags default to `exposure_masking: weightmask`, as on data (set `exposure_masking: survey`
+  for simulated exposures drawn without a sky level).
 - Photometry, photo-z and joint fits with Subaru's z and g run only when `photometry: {bands: }` is set.
-- `config/cfis_image_sims/` overrides only files whose image naming or schema differs from `config/cfis/`;
-  everything else symlinks to `config/cfis/`.
+- `config/cfis_image_sims/` overrides only files whose image naming, CTI, or mask/catalogue schema
+  differs from `config/cfis/`; everything else symlinks to `config/cfis/`.
 
 ## Internals and adding a variant
 

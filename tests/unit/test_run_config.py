@@ -99,6 +99,9 @@ def test_a_key_without_a_value_is_unset():
     assert set(config["inputs"]) == {"tiles", "exposures", "flats", "aux", "masks"}
     sim = run_config.load(CONFIG_YAML, {"run": "r", "machine": "candide", "input_type": "image_sims"})
     assert "flats" not in sim["inputs"]
+    assert sim["psf_model"] == "fitted"
+    assert sim["exposure_masking"] == "weightmask"
+    assert sim["hsc_g_colour"] is True
 
 
 def test_every_key_the_workflow_reads_is_one_a_run_may_set():

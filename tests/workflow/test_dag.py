@@ -14,21 +14,18 @@ from tests.workflow.harness import Campaign
 
 BASE_RULES = {
     "all", "tile_get_images", "tile_uncompress", "tile_find_exposures",
-    "exp_get_images", "exp_split", "exp_psf", "clean_exposure",
+    "exp_get_images", "exp_split", "exp_weightmask", "exp_psf", "clean_exposure",
     "tile_exp_forest", "tile_merge_headers", "tile_photometry", "tile_vignets",
     "tile_ngmix", "tile_make_cat", "clean_tile",
     "final_cat_merge",
 }
 PSF_RULES = {"exp_persist", "star_cat_merge", "exp_maps", "exposure_maps"}
-DATA_RULES = {"exp_weightmask"}
 
 
 def test_rule_set_matches_input_mode(campaign, dag):
     """A PSF gate cannot remove real-PSF products or add them to fake PSFs;
-    data defaults to weightmask."""
+    both data and image_sims default to weightmask."""
     expected = BASE_RULES.copy()
-    if campaign.input_type == "data":
-        expected |= DATA_RULES
     if campaign.psf_model != "fake":
         expected |= PSF_RULES
     assert dag.rule_names == expected
@@ -212,13 +209,15 @@ def test_hsc_z_dir_reaches_ngmix_and_the_merge(tmp_path, resolve_dag):
     """hsc_z_dir exports SP_HSC_Z_DIR to tile_ngmix and appends the z columns
     to the merged catalogue's list, with per-image detection too, on both
     numba and jax."""
+    hsc_z = tmp_path / "hsc_z"
+    hsc_z.mkdir()
     for backend in ("numba", "jax"):
         campaign = Campaign(tmp_path / f"rz-{backend}", "data", "fitted")
-        campaign.config.update(hsc_z_dir="/hsc/z", ngmix_backend=backend)
+        campaign.config.update(hsc_z_dir=str(hsc_z), ngmix_backend=backend)
         campaign.write_config()
         with resolve_dag(campaign) as dag:
             for job in dag.jobs_for("tile_ngmix"):
-                assert "export SP_HSC_Z_DIR='/hsc/z'" in job.params.pre
+                assert f"export SP_HSC_Z_DIR='{hsc_z}'" in job.params.pre
                 assert f"export SP_NGMIX_BACKEND='{backend}'" in job.params.pre
             (merge,) = dag.jobs_for("final_cat_merge")
             # The z columns follow final_cat.param in the composed list, however
@@ -257,7 +256,9 @@ def test_five_bands_on_data_fit_subaru_z_and_g(tmp_path, resolve_dag):
 def test_subaru_g_is_fitted_only_where_a_run_asks_for_it(tmp_path, resolve_dag):
     """Without photometry, hsc_g_dir exports SP_HSC_G_DIR and appends the g
     columns; without it neither."""
-    for name, folder in (("off", ""), ("on", "/hsc/g")):
+    hsc_g = tmp_path / "hsc_g"
+    hsc_g.mkdir()
+    for name, folder in (("off", ""), ("on", str(hsc_g))):
         campaign = Campaign(tmp_path / name, "data", "fitted")
         campaign.config.update(hsc_g_dir=folder)
         campaign.write_config()

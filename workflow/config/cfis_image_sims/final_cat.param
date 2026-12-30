@@ -4,9 +4,11 @@
 # final catalogue into <products_dir>/final_cat_<run>.hdf5, and sp_validation's
 # extract step reads the same list; every entry must exist in that catalogue.
 #
-# This overlay has its own list: simulated tiles have no IMAFLAGS_ISO
-# (config_tile_Ph.ini: FLAG_IMAGE = False), and sp_validation's image-sim
-# extract step needs NUMBER and NGMIX_MCAL_TYPES_FAIL.
+# Overlay of ../cfis/final_cat.param; leaves out only columns a simulation does
+# not write:
+# - MASK_* sky-fixed UNIONS mask columns (no MASK_EXT_PATHS in config_tile_Mc.ini)
+# - N_POINT (not written when psf_model is fake and exp_maps is skipped)
+# - EXP_ID_1..12, CCD_1..12, HSM_*_PSF_1..12 (no SAVE_PSF_DATA in config_tile_Mc.ini)
 
 # coordinates
 XWIN_WORLD
