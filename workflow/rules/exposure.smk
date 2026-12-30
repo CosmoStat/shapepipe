@@ -137,7 +137,9 @@ rule exp_psf:
     threads: _EXP_PSF_THREADS
     retries: 2
     resources:
-        mem_mb = lambda wc, attempt: (6000 if PSF_MODEL == "fitted" else 4000) * attempt,
+        # Fitted PSF peaks at ~2.4 GB typically and 8.0-11.5 GB on star-rich exposures
+        # when all locus stars except Gaia binaries enter the fit.
+        mem_mb = lambda wc, attempt: (12000 if PSF_MODEL == "fitted" else 4000) * attempt,
     shell:
         sp_shell(
             "exp_psf", _EXP_PSF_CONFIG,
