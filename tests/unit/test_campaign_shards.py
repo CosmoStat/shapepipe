@@ -354,7 +354,8 @@ def test_choose_bands_and_compress_images_handle_per_tile_bands(tmp_path, monkey
     compressed_names = {Path(a).name for a in cmd[cmd.index(inputs["compressed"]) + 1:]}
     assert "CFIS.202.273.u.fits" in compressed_names
     assert "CFIS.203.273.u.fits" not in compressed_names
-    assert "CFIS.203.273.r.fits" in compressed_names
+    assert "CFIS.203.273.r.fits" not in compressed_names
+    assert "2113873p.fits.fz" in compressed_names
 
 
 def _psf_tar(path, exp, ccd, header):
@@ -445,7 +446,7 @@ def stream(tmp_path, monkeypatch):
         cfg = yaml.safe_load(self.c.write_shard(shard).read_text())
         (tile,) = self.c.shards[shard]
         (self.c.root / shard / "exposures.txt").write_text(exposure[tile])
-        coadds = stage.tile_files(tile, cfg["inputs"], ("r",))
+        coadds = stage.tile_files(tile, cfg["inputs"], ("u",))
         for paths, size in ((coadds, 3), (stage.exp_paths(exposure[tile], cfg["inputs"]), 1.5)):
             for n, path in enumerate(paths):
                 if not path.exists():
@@ -503,10 +504,10 @@ def test_stream_deletes_what_is_done_and_keeps_shared_exposures(stream):
     s.step()
     s.step()
     assert _on_disk(stream.images) == [
-        "2000000p.fits.fz", "CFIS.220.180.r.fits", "CFIS.230.180.r.fits"]
+        "2000000p.fits.fz", "CFIS.220.180.u.fits", "CFIS.230.180.u.fits"]
     stream.end(A)
     s.step()
-    assert "CFIS.230.180.r.fits" not in _on_disk(stream.images)
+    assert "CFIS.230.180.u.fits" not in _on_disk(stream.images)
     assert stream.run() == B
     s.step()
     stream.end(B)
@@ -517,7 +518,7 @@ def test_stream_deletes_what_is_done_and_keeps_shared_exposures(stream):
     for _ in range(2):
         s.step()
     assert _on_disk(stream.images) == [
-        "2000001p.fits.fz", "CFIS.200.180.r.fits", "CFIS.210.180.r.fits"]
+        "2000001p.fits.fz", "CFIS.200.180.u.fits", "CFIS.210.180.u.fits"]
     stream.end(C)
     s.step()
     assert stream.run() == D
@@ -573,7 +574,7 @@ def test_jobs_go_on_without_the_stream_and_it_goes_on_after_a_kill(stream):
     # Nor are the images of a shard deleted for the room it needs itself.
     assert s.make_room(C)
     s.step()
-    assert "CFIS.210.180.r.fits" in _on_disk(stream.images) and s.ready == {C}
+    assert "CFIS.210.180.u.fits" in _on_disk(stream.images) and s.ready == {C}
     assert stream.fetched[:len(fetched)] == fetched
     assert len(stream.fetched) == len(set(stream.fetched))
 
@@ -791,8 +792,12 @@ def test_a_job_compresses_what_was_fetched_and_not_what_is_linked(tmp_path, monk
     monkeypatch.setattr(allocation.subprocess, "Popen", lambda cmd, **k: calls.append(cmd))
     monkeypatch.setattr(allocation.stage_cadc, "exposure_ids", lambda p: ["2113873"])
     inputs = {k: str(tmp_path / k) for k in ("tiles", "exposures", "compressed")}
-    cfg = {"container": "box", "photometry": {"bands": None}, "inputs": inputs}
-    image, weight = allocation.stage_cadc.tile_files("254.289", inputs, ("r",))
+    cfg = {
+        "container": "box",
+        "photometry": {"bands": "u,r", "band_dirs": [inputs["tiles"]]},
+        "inputs": inputs,
+    }
+    image, weight = allocation.stage_cadc.tile_files("254.289", inputs, ("u",))
     image.parent.mkdir()
     image.symlink_to(tmp_path / "compressed" / image.name)
     allocation.compress_images(cfg, ["254.289"], {}, tmp_path / "logs" / "log")
@@ -919,7 +924,7 @@ def test_stream_survives_missing_exposure_on_done_and_keeps_stopped_fetch_files(
         f.unlink()
     (root / "queue" / f"{C}.2").touch()
     stream.queue["2"] = ("cpu", "RUNNING", "a")
-    running, stopped = (stream.images / "tiles" / f"CFIS.{TILES[t]}.r.fits" for t in (C, B))
+    running, stopped = (stream.images / "tiles" / f"CFIS.{TILES[t]}.u.fits" for t in (C, B))
     for path, gb in ((running, 5), (stopped, 10)):
         path.touch()
         os.truncate(path, int(gb * 1e9))

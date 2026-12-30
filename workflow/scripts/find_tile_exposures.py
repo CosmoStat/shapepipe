@@ -25,10 +25,20 @@ def _exposures_from_history(
     fits_path: Path, *, colnum: int, prefix: str
 ) -> list[str]:
     with fits.open(fits_path) as hdul:
-        hist = hdul[0].header["HISTORY"]
+        hdu = next(
+            (h for h in hdul if h.header.get("NAXIS", 0) > 0 and "HISTORY" in h.header),
+            None,
+        )
+        if hdu is None:
+            hdu = next((h for h in hdul if "HISTORY" in h.header), None)
+        if hdu is None:
+            raise KeyError(f"No HISTORY cards in {fits_path}")
+        hist = hdu.header["HISTORY"]
     names = set()
     for line in hist:
         parts = str(line).split(" ")
+        if len(parts) <= colnum:
+            continue
         match = re.search(r"(.*?)\..*", parts[colnum])
         if not match:
             raise ValueError(
@@ -36,6 +46,8 @@ def _exposures_from_history(
                 f"in {fits_path}"
             )
         names.add(match.group(1).removeprefix(prefix))
+    if not names:
+        raise ValueError(f"No exposure names parsed from HISTORY in {fits_path}")
     return sorted(names)
 
 

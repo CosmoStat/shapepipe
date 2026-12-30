@@ -123,3 +123,29 @@ def test_find_tile_exposures_and_stage_cadc_skip_delivered_r(tmp_path):
         "2615698p",
         "2615699p",
     ]
+
+
+def test_find_tile_exposures_reads_rice_compressed_r_coadd(tmp_path):
+    """Fallback HISTORY lookup works for both uncompressed PrimaryHDU and
+    RICE_1-compressed CompImageHDU CFIS r coadds (where HISTORY lives in hdul[1])."""
+    hdr = fits.Header()
+    hdr.add_history("SWarp 2024-01-01 00:00:00 2615699p.fits.fz")
+    hdr.add_history("SWarp 2024-01-01 00:00:01 2615698p.fits.fz")
+    data = np.zeros((16, 16), dtype=np.float32)
+
+    plain_dir = tmp_path / "plain"
+    plain_dir.mkdir()
+    fits.PrimaryHDU(data=data, header=hdr).writeto(plain_dir / "CFIS.130.325.r.fits")
+    assert fte.find_tile_exposures("130.325", plain_dir, "data") == [
+        "2615698p",
+        "2615699p",
+    ]
+
+    rice_dir = tmp_path / "rice"
+    rice_dir.mkdir()
+    comp = fits.CompImageHDU(data=data, header=hdr, compression_type="RICE_1")
+    fits.HDUList([fits.PrimaryHDU(), comp]).writeto(rice_dir / "CFIS.130.325.r.fits")
+    assert fte.find_tile_exposures("130.325", rice_dir, "data") == [
+        "2615698p",
+        "2615699p",
+    ]
