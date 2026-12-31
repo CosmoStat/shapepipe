@@ -113,7 +113,7 @@ weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20
 # Photometric redshifts; not on PyPI. Resolve main at lock generation; uv.lock pins the commit.
 frostz = { git = "https://github.com/calumhrmurray/frostz", branch = "main" }
 # PSF-filtered source detection; pinned to commit until public release.
-sourcier = { git = "https://github.com/calumhrmurray/sourcier", rev = "40ceec62d86ce85a7127a7d31429aa61db7242df" }
+sourcier = { git = "https://github.com/calumhrmurray/sourcier", rev = "f983edab3c48501da6bc5b8e99b7f0708a704e78" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv
