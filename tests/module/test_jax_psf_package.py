@@ -314,7 +314,7 @@ def test_assemble_exposure_caps_reserve_stars_independently_of_training(monkeypa
         "r1": _fake_block(70, 21),
         "t2": _fake_block(100, 30),
         "r2": None,
-        "u2": _fake_block(170, 31),
+        "u2": _fake_block(250, 31),
     }
     monkeypatch.setattr(
         jdata, "read_star_fits",
@@ -328,8 +328,8 @@ def test_assemble_exposure_caps_reserve_stars_independently_of_training(monkeypa
         max_stars_per_ccd=200,
     )
     assert exp.external_reserve_ccds == frozenset({0, 1})
-    # stars that are not certainly single fill a CCD up to the limit
-    for c, n_tr, n_te, n_unsure in ((0, 200, 30, 0), (1, 200, 50, 0), (2, 100, 0, 100)):
+    # Candidate added stars keep 2x headroom over remaining slots for two-pass vetting
+    for c, n_tr, n_te, n_unsure in ((0, 200, 30, 0), (1, 200, 50, 0), (2, 100, 0, 200)):
         assert int(np.sum((exp.ccd == c) & (~exp.reserve) & exp.single)) == n_tr
         assert int(np.sum((exp.ccd == c) & (~exp.single))) == n_unsure
         assert int(np.sum((exp.ccd == c) & exp.reserve)) == n_te
