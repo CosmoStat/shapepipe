@@ -72,11 +72,18 @@ LONE_MASK_PLANE: str = "LONE_LIGHT"
 # tiles, well below their headers' SATURATE. Pan-STARRS's coadds with RESAMPT1
 # LANCZOS3 fill saturated pixels with 2e5 to 6e6 and ring around them, down to
 # -1e6, within SATURATED_MARGIN pixels along each axis; those with BILINEAR level
-# off at one value each, from 5.8e4 in i and 1.25e5 in z. Subaru's mask planes have
-# a bit for saturated pixels, and u saturates only for stars brighter than G = 12.5.
+# off at one value each, from 1.6e4 in i and 2.8e4 in z, and hold that value, with a
+# weight, wherever no chip exposed the sky: up to 99% of a tile at the southern
+# border. Such a coadd's level is its largest value. Where more than LEVEL_AREA of
+# the image holds it, pixels above LEVEL_SHARE of it are lost too, which takes in
+# the mean of an exposed and an unexposed image.
+# Subaru's mask planes have a bit for saturated pixels, and u saturates only for
+# stars brighter than G = 12.5.
 # @sc [decision:detection.saturation_level]
 SATURATED: dict[str, float] = {"r": 5500.0, "i": 5e4, "z2": 1.2e5}
 SATURATED_MARGIN: dict[str, int] = {"r": 0, "i": 5, "z2": 5}
+LEVEL_SHARE: dict[str, float] = {"r": 1.0, "i": 0.4, "z2": 0.4}
+LEVEL_AREA: float = 1e-4
 
 HSC_BAD_PLANES: tuple[str, ...] = (
     "BAD",
@@ -1189,7 +1196,9 @@ def mask_saturated(img, ivar, good, band, x, y) -> np.ndarray:
 
     Returns which of the positions have one within a pixel of their centre.
     """
-    over = img > SATURATED[band]
+    top = img.max()
+    held = np.mean(img > 0.95 * top) > LEVEL_AREA
+    over = img > (min(SATURATED[band], LEVEL_SHARE[band] * top) if held else SATURATED[band])
     bad = maximum_filter(over, 2 * SATURATED_MARGIN[band] + 1)
     good[bad] = False
     if ivar is not None:

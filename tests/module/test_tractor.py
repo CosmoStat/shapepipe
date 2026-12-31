@@ -2467,7 +2467,7 @@ def test_a_saturated_star_is_measured_by_its_wings():
     np.testing.assert_allclose(star["flux"][0, 0], 2e5, rtol=0.02)
 
 
-@pytest.mark.parametrize("fill, rings", [(5e5, True), (7e4, False)])
+@pytest.mark.parametrize("fill, rings", [(5e5, True), (7e4, False), (2e4, False)])
 def test_saturated_pixels_are_masked_before_the_bands_are_read(
     tmp_path, monkeypatch, fill, rings
 ):
