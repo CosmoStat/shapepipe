@@ -1,11 +1,8 @@
 """Alias for :mod:`sourcier.core`.
 
-@sc [decision:detection.deblending_policy]
-@sc [decision:detection.spurious_detection_cleaning]
 @sc [decision:detection.background_model]
 @sc [decision:detection.weight_map_usage]
 @sc [decision:detection.zero_weight_interpolation]
-@sc [decision:detection.photometry_parameters]
 @sc [decision:detection.blend_photometry_mask_type]
 """
 
