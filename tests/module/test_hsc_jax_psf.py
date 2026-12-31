@@ -156,3 +156,92 @@ def test_hsc_end_to_end_fit_and_coadd_entry_injection():
     assert out[102]["camera"] == "hsc"
     assert np.all(np.isfinite(out[102]["B_loc"]))
     assert np.all(np.isfinite(out[102]["grid"]))
+
+
+def test_hsc_coadd_psf_set_entry_jax_psf_all_rotations():
+    """Verify HscCoaddPsf.set_entry_jax_psf + evaluate() across all 4 CCD orientations."""
+    from astropy.wcs import WCS
+
+    coadd_wcs = WCS(naxis=2)
+    coadd_wcs.wcs.crpix = [500.0, 500.0]
+    coadd_wcs.wcs.cdelt = [-0.168 / 3600.0, 0.168 / 3600.0]
+    coadd_wcs.wcs.crval = [180.0, 30.0]
+    coadd_wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+
+    class _SimpleWcs:
+        def __init__(self, rot_k):
+            self.rot_k = rot_k
+
+        def sky_to_pixel(self, ra, dec):
+            cx, cy = coadd_wcs.all_world2pix(ra, dec, 0)
+            dx, dy = np.asarray(cx) - 500.0, np.asarray(cy) - 500.0
+            # Map FP (dx, dy) to local CCD coords rotated by -k
+            if self.rot_k == 0:
+                lx, ly = dx, dy
+            elif self.rot_k == 1:
+                lx, ly = dy, -dx
+            elif self.rot_k == 2:
+                lx, ly = -dx, -dy
+            else:
+                lx, ly = -dy, dx
+            return HSC.xc + lx, HSC.yc + ly
+
+    # Build an asymmetric Gaussian stamp in FP frame on a 0.7-px grid
+    n_mod = 51
+    half = n_mod // 2
+    yy, xx = np.mgrid[:n_mod, :n_mod]
+    dx = (xx - half) * 0.7
+    dy = (yy - half) * 0.7
+    base_fp = np.exp(-((dx - 0.3) ** 2 / (2.0 * 2.2**2) + (dy + 0.1) ** 2 / (2.0 * 1.8**2)))
+    base_fp /= base_fp.sum()
+    deriv_fp = np.zeros((3, n_mod, n_mod), dtype=np.float64)
+    deriv_fp[0] = (dx**2 - dy**2) * base_fp * 0.05
+
+    coadd_stamps = {}
+    for k, cid in ((0, 16), (1, 102), (2, 0), (3, 100)):
+        psf = object.__new__(HscCoaddPsf)
+        psf.wcs = coadd_wcs
+        psf.warp_order = 3
+        psf.ap12_normalize = True
+        psf.band = "g"
+        psf.entries = [
+            _CcdPsfEntry(
+                ccd_id=cid,
+                weight=1.0,
+                bbox=(0.0, 0.0, 2047.0, 4175.0),
+                polygon=None,
+                wcs=_SimpleWcs(k),
+                basis=np.zeros((6, 5, 5)),
+                pixstep=0.5,
+                degree=2,
+                ctx_offset=np.array([1023.5, 2087.5]),
+                ctx_scale=np.array([1024.0, 2088.0]),
+                coadd_bbox=(0.0, 1000.0, 0.0, 1000.0),
+                f_ap12=1.0,
+            )
+        ]
+        B_loc = np.zeros((6, n_mod, n_mod), dtype=np.float64)
+        B_loc[0] = HSC.rotate_stamp_to_local(base_fp, cid)
+        grid = np.zeros((4, 3, 19, 9), dtype=np.float64)
+        grid[0, 0] = 0.02
+        stamps_loc = HSC.rotate_stamp_to_local(deriv_fp, cid)
+        ccd_out = dict(
+            B_loc=B_loc,
+            grid=grid,
+            stamps=stamps_loc,
+            sampling=0.7,
+            polzero1=HSC.xc,
+            polscal1=HSC.lx,
+            polzero2=HSC.yc,
+            polscal2=HSC.ly,
+        )
+        psf.set_entry_jax_psf(0, ccd_out, slot=0)
+        st = psf.evaluate(500.0, 500.0, stamp_size=35, offset=(0.2, -0.15))
+        assert st is not None
+        assert st.shape == (35, 35)
+        assert np.isclose(st.sum(), 1.0, atol=1e-12)
+        coadd_stamps[k] = st
+
+    # All 4 CCD orientations must render the identical coadd PSF stamp
+    for k in (1, 2, 3):
+        np.testing.assert_allclose(coadd_stamps[k], coadd_stamps[0], atol=1e-6)
