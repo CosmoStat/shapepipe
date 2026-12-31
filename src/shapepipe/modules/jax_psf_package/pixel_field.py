@@ -83,10 +83,17 @@ from shapepipe.modules.psfex_reg_package import star_fit
 jax.config.update("jax_enable_x64", True)
 
 
-# Added to the variance of ln T of a star that is not certainly single: the second stage, which sets
-# the PSF's size, takes no size from it. The first stage's image is made of every star.
+# Added to the variance of ln T of a star that is not certainly single when
+# per-magnitude-bin added-star size offsets are disabled.
 # @sc [decision:star_selection_psf.star_selection_box]
 UNSURE_SIZE_VAR = 100.0
+# Magnitude-bin edges for per-exposure added-star size offsets; golden single stars
+# anchor the zero point while added stars constrain spatial size variation.
+ADDED_SIZE_OFFSET_BINS = (18.0, 20.5, 21.5, 22.0, 22.5, 23.0)
+# Minimum isolated golden training stars on a CCD to apply two-pass vetting; CCDs below
+# this fall back to single-pass selection (18 < r < 22.5, non-single stars for shape alone).
+# @sc [decision:star_selection_psf.star_selection_box]
+MIN_GOLDEN_PER_CCD = 5
 
 
 @dataclass
@@ -126,6 +133,14 @@ class Rung2NonAffineConfig:
     use_brighter_fatter: bool = True
     eval_bf_at_star_flux: bool = True
     bf_2d_stage1: bool = True       # orthogonalized 2D pixel BF residual stamp on top of Stage 2
+    mag_min: float = 18.0
+    mag_max: float = 23.0
+    snr_min: float = 10.0
+    added_snr_min: float = 20.0
+    max_stars_per_ccd: int = 200
+    min_golden_per_ccd: int = MIN_GOLDEN_PER_CCD
+    added_size_offset_bins: Optional[tuple] = ADDED_SIZE_OFFSET_BINS
+    two_pass_selection: bool = True
     chromatic: ChromaticConfig = field(default_factory=ChromaticConfig)
 
 
@@ -822,6 +837,7 @@ def prepare_stage2_inputs(
     s1: dict,
     cfg: Rung2NonAffineConfig,
     tr_base_all: np.ndarray,
+    fallback_ccds: frozenset[int] = frozenset(),
 ) -> dict:
     """Compute Stage-1 star flux/variance, base moments, Schur Fisher, star quality cut,
     geometry, and chromatic context shared by exposure fitting and ``.psf`` grid export."""
@@ -868,12 +884,19 @@ def prepare_stage2_inputs(
         & (np.abs(theta3_mle[:, 1]) < 0.10)
         & (np.abs(theta3_mle[:, 2]) < 0.35)
     )
-    # A star that is not certainly single may be a pair, wider than the PSF: it counts for the shape alone.
-    k = good_star & ~exp.single
-    F3_inv[k, 2, 2] += UNSURE_SIZE_VAR
-    F3_np, h3_np = F3_np.copy(), h3_np.copy()
-    F3_np[k] = np.linalg.inv(F3_inv[k])
-    h3_np[k] = np.einsum("nij,nj->ni", F3_np[k], theta3_mle[k])
+    # Inflate size variance on non-single stars so they constrain shape alone when
+    # added-star size offsets are disabled or on CCDs that fell back for lack of golden stars.
+    if cfg.added_size_offset_bins is None:
+        k = good_star & ~exp.single
+    elif fallback_ccds:
+        k = good_star & (~exp.single) & np.isin(exp.ccd, list(fallback_ccds))
+    else:
+        k = None
+    if k is not None and np.any(k):
+        F3_inv[k, 2, 2] += UNSURE_SIZE_VAR
+        F3_np, h3_np = F3_np.copy(), h3_np.copy()
+        F3_np[k] = np.linalg.inv(F3_inv[k])
+        h3_np[k] = np.einsum("nij,nj->ni", F3_np[k], theta3_mle[k])
     geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
     use_chrom = cfg.chromatic.mode != "none"
     P0_np = np.asarray(P0)
@@ -917,7 +940,7 @@ def fit_rung2_nonaffine_exposure(
         cfg = Rung2NonAffineConfig()
     t0 = time.time()
 
-    tr_base = (~exp.reserve) & exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
+    tr_base = (~exp.reserve) & exp.acc & (exp.mag > cfg.mag_min) & (exp.mag < cfg.mag_max) & (exp.snr > cfg.snr_min)
     te_idx = np.flatnonzero(exp.reserve)
     N = exp.n_stars
 
@@ -951,6 +974,7 @@ def fit_rung2_nonaffine_exposure(
         chrom_shift_tr=chrom_ctx["shift"][tr_idx] if use_chrom else None,
         eb_max_stars=cfg.eb_max_stars,
         single_tr=exp.single[tr_idx],
+        added_size_offset_bins=cfg.added_size_offset_bins,
     )
 
     pred_tot_3 = s2["pred_mean"]
@@ -1024,9 +1048,206 @@ def fit_rung2_nonaffine_exposure(
         train_idx=tr_idx,
         reserve_idx=te_idx,
         bf_slopes_3=bf_slopes_3,
+        added_size_offsets=s2["added_size_offsets"],
+        clean_vignets=exp.vignets,
         bf_2d_ortho=bf_2d_ortho,
         eb_noise=s2["eb_noise"],
         hyper=dict(shape=s2["hyper"]["shape"], size=s2["hyper"]["size"]),
         stage1_diag=diag,
         seconds=round(t_tot, 3),
+    )
+
+
+def mag_calibrated_chi2_pass(
+    mag: np.ndarray, chi2_pix: np.ndarray, ref_gold_mask: np.ndarray
+) -> np.ndarray:
+    """Scale the pixel chi2 threshold by the distribution of golden stars at each magnitude."""
+    edges = np.array([17.0, 18.0, 18.5, 19.0, 19.5, 20.5, 21.5, 22.5, 23.5])
+    xc = 0.5 * (edges[:-1] + edges[1:])
+    cut_pts = []
+    xc_pts = []
+    for a, b, c in zip(edges[:-1], edges[1:], xc):
+        m = (
+            ref_gold_mask
+            & (mag >= a)
+            & (mag < b)
+            & np.isfinite(chi2_pix)
+            & (chi2_pix > 0.0)
+        )
+        if int(np.sum(m)) >= 10:
+            med = float(np.median(chi2_pix[m]))
+            mad = max(1.4826 * float(np.median(np.abs(chi2_pix[m] - med))), 0.15 * med)
+            cut_pts.append(max(1.8 * med, med + 4.0 * mad))
+            xc_pts.append(c)
+    if len(cut_pts) < 2:
+        return chi2_pix < 2.2
+    thresh = np.interp(mag, xc_pts, cut_pts)
+    return chi2_pix <= thresh
+
+
+def cap_stars_per_ccd_golden_first(
+    eid: int,
+    ccd: np.ndarray,
+    keep_mask: np.ndarray,
+    gold_mask: np.ndarray,
+    max_per_ccd: int,
+) -> np.ndarray:
+    """Cap selected training stars to at most ``max_per_ccd`` per CCD, keeping golden stars first."""
+    if max_per_ccd <= 0:
+        return keep_mask.copy()
+    out = np.zeros(len(ccd), dtype=bool)
+    for c in np.unique(ccd[keep_mask]):
+        mc = (ccd == c) & keep_mask
+        g_idx = np.flatnonzero(mc & gold_mask)
+        a_idx = np.flatnonzero(mc & (~gold_mask))
+        if len(g_idx) > max_per_ccd:
+            rng = np.random.RandomState((int(eid) * 100 + int(c)) % (2**32))
+            g_idx = np.sort(rng.choice(g_idx, size=max_per_ccd, replace=False))
+        rem = max(0, max_per_ccd - len(g_idx))
+        if len(a_idx) > rem:
+            if rem > 0:
+                rng = np.random.RandomState((int(eid) * 100 + int(c) + 2000) % (2**32))
+                a_idx = np.sort(rng.choice(a_idx, size=rem, replace=False))
+            else:
+                a_idx = np.array([], dtype=int)
+        out[g_idx] = True
+        out[a_idx] = True
+    return out
+
+
+def select_stars_against_golden_psf(
+    exp: ExposureData,
+    cfg: Rung2NonAffineConfig,
+    train_gold_mask: np.ndarray,
+    cand_mask: np.ndarray,
+) -> tuple[np.ndarray, frozenset[int]]:
+    """Fit a first PSF to isolated golden stars alone, vet candidates against it in
+    size, ellipticity, and pixel residual, and cap training stars golden-first.
+
+    CCDs with fewer than ``cfg.min_golden_per_ccd`` isolated golden training stars
+    fall back to single-pass selection (``18 < r < 22.5``, capped golden-first) and
+    are returned in ``fallback_ccds``. Held-out reserve stars never enter this fit
+    or its cuts.
+    """
+    gold_tr = train_gold_mask & (~exp.reserve)
+    cand_tr = cand_mask & (~exp.reserve) & (~gold_tr)
+    active_ccds = np.unique(exp.ccd[gold_tr | cand_tr])
+    n_gold_ccd = np.bincount(exp.ccd[gold_tr], minlength=40)
+    fallback_ccds = frozenset(
+        int(c) for c in active_ccds if int(n_gold_ccd[int(c)]) < cfg.min_golden_per_ccd
+    )
+    if int(np.sum(gold_tr)) < 20 or not np.any(cand_tr):
+        all_fb = frozenset(int(c) for c in active_ccds)
+        fb_mask = gold_tr | (cand_tr & (exp.mag > cfg.mag_min) & (exp.mag < 22.5))
+        return (
+            cap_stars_per_ccd_golden_first(
+                exp.eid, exp.ccd, fb_mask, gold_tr, cfg.max_stars_per_ccd
+            ),
+            all_fb,
+        )
+
+    keep = gold_tr | cand_tr
+    idx_keep = np.flatnonzero(keep)
+    is_gold_sub = gold_tr[idx_keep]
+
+    sub1 = exp.slice(keep)
+    sub1.reserve = ~is_gold_sub
+    sub1.single = np.ones(sub1.n_stars, dtype=bool)
+    sub1.acc = np.ones(sub1.n_stars, dtype=bool)
+
+    cfg_p1 = replace(
+        cfg,
+        mag_max=22.5,
+        added_size_offset_bins=None,
+        two_pass_selection=False,
+    )
+    r_p1 = fit_rung2_nonaffine_exposure(sub1, cfg_p1)
+
+    n_sub = sub1.n_stars
+    pred = r_p1["pred_native_fp"]
+    clean_vig = r_p1["clean_vignets"]
+    pred_j = jnp.asarray(pred, dtype=jnp.float64)
+    vig_j = jnp.asarray(clean_vig, dtype=jnp.float64)
+    msk_j = jnp.asarray(sub1.masks)
+    sky_var_j = jnp.asarray(sub1.sky_std**2, dtype=jnp.float64)
+    inv_gain_j = jnp.asarray(1.0 / np.maximum(sub1.gain, 1e-6), dtype=jnp.float64)
+    off_j = jnp.asarray(sub1.offsets_fp, dtype=jnp.float64)
+
+    f_hat, var, _ = flux_and_smooth_var_jax(vig_j, msk_j, pred_j, sky_var_j, inv_gain_j)
+    r_ap = float(r_p1["stage1_diag"]["r_ap"])
+    F3_j, h3_j = schur_fisher_core3_padded(vig_j, msk_j, pred_j, f_hat, var, off_j, r_ap)
+    F3_np, h3_np = np.asarray(F3_j)[:n_sub], np.asarray(h3_j)[:n_sub]
+    F3_inv, f3_spd = safe_batch_inv(F3_np, min_eig=1e-4)
+    theta3 = np.einsum("nij,nj->ni", F3_inv, h3_np)
+
+    f_np = np.asarray(f_hat)[:n_sub]
+    var_np = np.asarray(var)[:n_sub]
+    ny, nx = clean_vig.shape[1:]
+    yy, xx = np.mgrid[:ny, :nx]
+    core = ((xx - nx // 2) ** 2 + (yy - ny // 2) ** 2) <= (r_ap**2)
+    model = f_np[:, None, None] * pred
+    var_eff = var_np + (0.0035 * np.maximum(model, 0.0)) ** 2
+    cmask = sub1.masks & core[None, :, :]
+    ncore = np.maximum(cmask.sum(axis=(1, 2)), 1)
+    chi2_pix = (
+        np.where(cmask, (clean_vig - model) ** 2 / np.maximum(var_eff, 1e-12), 0.0).sum(
+            axis=(1, 2)
+        )
+        / ncore
+    )
+
+    psf_cov = np.zeros((n_sub, 3, 3), dtype=np.float64)
+    psf_cov[r_p1["reserve_idx"]] = r_p1["pred_theta_cov"]
+    psf_cov[r_p1["train_idx"]] = r_p1["loo_psf_cov"]
+    floor_cov = np.diag([cfg.shape_floor**2, cfg.shape_floor**2, cfg.size_floor**2])
+    tot_cov = F3_inv + psf_cov + floor_cov[None, :, :]
+
+    z_t = theta3[:, 2] / np.sqrt(np.maximum(tot_cov[:, 2, 2], 1e-12))
+    cov_e = tot_cov[:, :2, :2]
+    det_e = np.maximum(cov_e[:, 0, 0] * cov_e[:, 1, 1] - cov_e[:, 0, 1] ** 2, 1e-18)
+    chi2_e = (
+        theta3[:, 0] ** 2 * (cov_e[:, 1, 1] / det_e)
+        + theta3[:, 1] ** 2 * (cov_e[:, 0, 0] / det_e)
+        - 2.0 * theta3[:, 0] * theta3[:, 1] * (cov_e[:, 0, 1] / det_e)
+    )
+    ok = (
+        f3_spd
+        & np.isfinite(z_t)
+        & np.isfinite(chi2_e)
+        & np.isfinite(chi2_pix)
+        & (f_np > 100.0)
+    )
+    ref_gold_sub = np.zeros(n_sub, dtype=bool)
+    ref_gold_sub[r_p1["train_idx"]] = True
+    c2_ok = mag_calibrated_chi2_pass(sub1.mag, chi2_pix, ref_gold_sub)
+    snr_ok = np.where(is_gold_sub, sub1.snr > cfg.snr_min, sub1.snr >= cfg.added_snr_min)
+    mag_ok = np.where(
+        is_gold_sub,
+        (sub1.mag > cfg.mag_min) & (sub1.mag < 22.5),
+        (sub1.mag > cfg.mag_min) & (sub1.mag < cfg.mag_max),
+    )
+    step_b_sub = (
+        ok
+        & c2_ok
+        & (np.abs(z_t) < 3.0)
+        & (np.abs(theta3[:, 2]) < 0.12)
+        & (chi2_e < 11.83)
+        & snr_ok
+        & mag_ok
+    )
+
+    selected = np.zeros(exp.n_stars, dtype=bool)
+    selected[idx_keep[step_b_sub]] = True
+    if fallback_ccds:
+        in_fb = np.isin(exp.ccd, list(fallback_ccds))
+        fb_keep = in_fb & (gold_tr | (cand_tr & (exp.mag > cfg.mag_min) & (exp.mag < 22.5)))
+        selected = np.where(in_fb, fb_keep, selected)
+    if int(np.sum(selected & gold_tr)) < 20:
+        selected = gold_tr | (cand_tr & (exp.mag > cfg.mag_min) & (exp.mag < 22.5))
+        fallback_ccds = frozenset(int(c) for c in active_ccds)
+    return (
+        cap_stars_per_ccd_golden_first(
+            exp.eid, exp.ccd, selected, gold_tr, cfg.max_stars_per_ccd
+        ),
+        fallback_ccds,
     )

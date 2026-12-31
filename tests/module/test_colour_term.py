@@ -445,7 +445,7 @@ def test_star_colour_table_card_guards_low_count():
     ctx_low = {**base_ctx, "valid": np.array([True] * 10 + [False] * 15)}
     m_low = _build_ccd_meta(
         s2, sig_c, model_name="nonaffine", lanczos_a=7,
-        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_low,
+        n_train_ccd=25, n_gold_ccd=25, two_pass_ccd=True, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_low,
         star_colour_table="gaia2d_desi",
     )
     assert m_low["star_colour_table"] == "none"
@@ -454,7 +454,7 @@ def test_star_colour_table_card_guards_low_count():
     ctx_hi = {**base_ctx, "valid": np.ones(25, dtype=bool)}
     m_att = _build_ccd_meta(
         s2, sig_c, model_name="nonaffine", lanczos_a=7,
-        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
+        n_train_ccd=25, n_gold_ccd=25, two_pass_ccd=True, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
         star_colour_table="",
     )
     assert m_att["star_colour_table"] == "attached"
@@ -462,7 +462,7 @@ def test_star_colour_table_card_guards_low_count():
     # >= 20 valid stars with explicit table name -> that name
     m_gaia = _build_ccd_meta(
         s2, sig_c, model_name="nonaffine", lanczos_a=7,
-        n_train_ccd=25, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
+        n_train_ccd=25, n_gold_ccd=25, two_pass_ccd=True, use_chrom=True, chrom_cfg=cfg, chrom_ctx=ctx_hi,
         star_colour_table="gaia2d_desi",
     )
     assert m_gaia["star_colour_table"] == "gaia2d_desi"

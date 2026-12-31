@@ -274,3 +274,70 @@ def test_gaia_single_needs_a_moving_star_alone_in_the_dr4_file(tmp_path, monkeyp
     # Off-sky single_ra/single_dec raises loudly just like off-sky binaries.
     with pytest.raises(ValueError, match=r"singles_only\.npz.*within 1 deg"):
         gaia_single(np.array([10.0]), np.array([50.0]))
+
+
+def test_neighbor_sep_and_gaia_psf_veto_and_golden_single(tmp_path, monkeypatch):
+    """neighbor_sep measures nearest other detection in arcsec, gaia_psf_veto
+    vetoes binaries, galaxy candidates, and <= 2 arcsec Gaia pairs, and
+    psf_golden_single requires Gaia single, > 4 arcsec isolation, mag < 22.5,
+    and adaptive-moment size within 12% of the locus."""
+    h5py = pytest.importorskip("h5py")
+    hp = pytest.importorskip("healpy")
+    from shapepipe.pipeline.str_handler import (
+        gaia_psf_veto,
+        neighbor_sep,
+        psf_golden_single,
+    )
+
+    # 6 detections on a grid at dec=40 deg: detections 4 and 5 sit 3.0" apart
+    # (pass > 2.5" candidate cut, fail > 4.0" golden cut); detections 6 and 7 sit
+    # 1.5" apart (fail both).
+    cos_d = np.cos(np.deg2rad(40.0))
+    ra = np.array([
+        185.00, 185.02, 185.04, 185.06,
+        185.08, 185.08 + (3.0 / 3600.0) / cos_d,
+        185.10, 185.10 + (1.5 / 3600.0) / cos_d,
+    ])
+    dec = np.full(len(ra), 40.0)
+    sep = neighbor_sep(ra, dec)
+    assert np.all(sep[:4] > 30.0)
+    assert np.isclose(sep[4], 3.0, atol=0.05) and np.isclose(sep[5], 3.0, atol=0.05)
+    assert np.isclose(sep[6], 1.5, atol=0.05) and np.isclose(sep[7], 1.5, atol=0.05)
+    assert np.all(np.isinf(neighbor_sep(ra[:1], dec[:1])))
+
+    # Gaia DR4 HDF5 table: 0=golden, 1=binary, 2=galaxy candidate, 3=close Gaia pair (1.8"),
+    # 4=Gaia single with 3" SExtractor neighbour, 5=faint golden (>22.5).
+    g_ra = ra[:6]
+    g_dec = dec[:6]
+    cols = dict(
+        veto_cut_a=np.array([0, 1, 0, 0, 0, 0], np.uint8),
+        nss_flags=np.array([0, 0, 32, 0, 0, 0], np.uint8),
+        pmra=np.array([8, 8, 8, 8, 8, 8], np.float32),
+        pmdec=np.array([0, 0, 0, 0, 0, 0], np.float32),
+        sep2_arcsec=np.array([30, 30, 30, 1.8, 30, 30], np.float32),
+        phot_g_mean_mag=np.array([19.5, 19.5, 19.5, 19.5, 19.5, 19.5], np.float32),
+    )
+    pix = hp.ang2pix(64, g_ra, g_dec, nest=True, lonlat=True)
+    order = np.argsort(pix, kind="stable")
+    path = tmp_path / "gaia_dr4_veto.h5"
+    with h5py.File(path, "w") as h:
+        h.attrs["healpix_nside"] = 64
+        h["hpx6_offsets"] = np.searchsorted(pix[order], np.arange(12 * 64**2 + 1))
+        h["footprint_pix6"] = np.unique(pix)
+        for name, value in dict(cols, ra=g_ra, dec=g_dec).items():
+            h[name] = value[order]
+    monkeypatch.setenv("SP_GAIA_BINARY_CAT", str(path))
+
+    np.testing.assert_array_equal(gaia_psf_veto(ra, dec), [0, 1, 1, 1, 0, 0, 0, 0])
+
+    # Build clean Gaussian vignets on the stellar locus (sigma=2.0 px)
+    vsize = 25
+    g = np.arange(vsize, dtype=float) - vsize // 2
+    rr2 = g[:, None] ** 2 + g[None, :] ** 2
+    vigs = np.repeat((1e4 * np.exp(-0.5 * rr2 / 4.0))[None], len(ra), axis=0)
+    mags = np.array([19.5, 19.5, 19.5, 19.5, 19.5, 22.7, 19.5, 19.5])
+    # Only index 0 is Gaia single, >4" isolated, mag<22.5, and on the size locus.
+    np.testing.assert_array_equal(
+        psf_golden_single(ra, dec, mags, vigs, np.zeros(len(ra), dtype=int)),
+        [1, 0, 0, 0, 0, 0, 0, 0],
+    )

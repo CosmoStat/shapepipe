@@ -52,6 +52,7 @@ from shapepipe.modules.jax_psf_package.pixel_field import (
     fit_2d_bf_stamp_stage1,
     fit_rung2_stage1,
     prepare_stage2_inputs,
+    select_stars_against_golden_psf,
     without_leftover_sky,
 )
 from shapepipe.modules.jax_psf_package.render import (
@@ -126,6 +127,8 @@ def _build_ccd_meta(
     model_name: str,
     lanczos_a: int,
     n_train_ccd: int,
+    n_gold_ccd: int,
+    two_pass_ccd: bool,
     use_chrom: bool,
     chrom_cfg: ChromaticConfig,
     chrom_ctx: Optional[dict],
@@ -137,6 +140,8 @@ def _build_ccd_meta(
         model=model_name,
         lanczos_a=int(lanczos_a),
         n_train_ccd=int(n_train_ccd),
+        n_gold_ccd=int(n_gold_ccd),
+        two_pass_ccd=bool(two_pass_ccd),
         c_noise_g=float(s2["eb_noise"]["c_noise_g"]),
         floor_g=float(s2["eb_noise"]["floor_g"]),
         bf_g1=float(bf3[0]),
@@ -186,7 +191,39 @@ def jax_nonaffine_star_fields(
     # out and Stage 2 fits pass 1 (train-only) then pass 0 (all stars for galaxies).
     has_reserve = bool(np.any(exp.reserve))
     single_pass = not has_reserve
-    tr_base_all = exp.acc & (exp.mag > 18.0) & (exp.mag < 22.5) & (exp.snr > 10.0)
+    train_gold = (
+        exp.acc
+        & exp.single
+        & (~exp.reserve)
+        & (exp.mag > cfg.mag_min)
+        & (exp.mag < 22.5)
+        & (exp.snr > cfg.snr_min)
+    )
+    cand_added = (
+        exp.acc
+        & (~exp.single)
+        & (~exp.reserve)
+        & (exp.mag > cfg.mag_min)
+        & (exp.mag < cfg.mag_max)
+        & (exp.snr >= cfg.added_snr_min)
+    )
+    if int(np.sum(train_gold)) < 20:
+        return {}
+    fallback_ccds: frozenset[int] = frozenset()
+    ran_two_pass = False
+    if cfg.two_pass_selection and np.any(cand_added):
+        tr_sel, fallback_ccds = select_stars_against_golden_psf(
+            exp, cfg, train_gold, cand_added
+        )
+        exp = exp.slice(tr_sel | exp.reserve)
+        ran_two_pass = True
+
+    tr_base_all = (
+        exp.acc
+        & (exp.mag > cfg.mag_min)
+        & (exp.mag < cfg.mag_max)
+        & (exp.snr > cfg.snr_min)
+    )
     tr_base_s1 = tr_base_all if single_pass else (tr_base_all & (~exp.reserve))
     if int(np.sum(tr_base_s1 & exp.single)) < 20:
         return {}
@@ -199,7 +236,7 @@ def jax_nonaffine_star_fields(
     n_nat, n_mod, N_pad = s1["n_nat"], s1["n_mod"], s1["N_pad"]
     N = exp.n_stars
 
-    st2 = prepare_stage2_inputs(exp, s1, cfg, tr_base_all)
+    st2 = prepare_stage2_inputs(exp, s1, cfg, tr_base_all, fallback_ccds=fallback_ccds)
     f_hat, var, f_np, chi2_np = st2["f_hat"], st2["var"], st2["f_np"], st2["chi2_np"]
     g1_ref, g2_ref, T_ref = st2["g1_ref"], st2["g2_ref"], st2["T_ref"]
     base_theta_stars = st2["base_theta"]
@@ -295,6 +332,7 @@ def jax_nonaffine_star_fields(
             pre_hyper=pre_hyper,
             return_loo=(which == 0),
             single_tr=exp.single[tr_idx],
+            added_size_offset_bins=cfg.added_size_offset_bins,
         )
         if pre_hyper is None:
             pre_hyper = s2["hyper"]
@@ -342,12 +380,15 @@ def jax_nonaffine_star_fields(
                 sig_c = np.sqrt(
                     np.maximum(np.diagonal(pred_cov_nodes[3 * ci : 3 * (ci + 1)], axis1=1, axis2=2), 0.0)
                 )
-                n_c_tr = int(np.sum((exp.ccd == c) & tr_base_s1 & exp.single))
+                n_c_tr = int(np.sum((exp.ccd == c) & tr_base_s1))
+                n_c_gold = int(np.sum((exp.ccd == c) & tr_base_s1 & exp.single))
                 meta_by_ccd[c] = _build_ccd_meta(
                     s2, sig_c,
                     model_name="rung2_nonaffine",
                     lanczos_a=a,
                     n_train_ccd=n_c_tr,
+                    n_gold_ccd=n_c_gold,
+                    two_pass_ccd=bool(ran_two_pass and (c not in fallback_ccds)),
                     use_chrom=use_chrom,
                     chrom_cfg=cfg.chromatic,
                     chrom_ctx=chrom_ctx,
@@ -409,7 +450,7 @@ def jax_nonaffine_star_fields(
             else ccd_deriv3_fp[c]
         )
         stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
-        sel_c = (exp.ccd == c) & tr_base_s1 & exp.single
+        sel_c = (exp.ccd == c) & tr_base_s1
         n_c_tr = int(np.sum(sel_c))
         ok_c = sel_c & np.isfinite(star_chi2_eff) & (f_np > 100.0)
         chi2_c = float(np.median(star_chi2_eff[ok_c])) if np.any(ok_c) else 1.0
@@ -445,6 +486,10 @@ def _write_jpsf_headers(hdr, m: dict) -> None:
         hdr["JPSF_LA"] = (int(m["lanczos_a"]), "JAX pixel PSF Lanczos resampling order")
     if "n_train_ccd" in m:
         hdr["JPSF_NTR"] = (int(m["n_train_ccd"]), "CCD training stars used in JAX PSF")
+    if "n_gold_ccd" in m:
+        hdr["JPSF_NGL"] = (int(m["n_gold_ccd"]), "CCD isolated golden stars used in JAX PSF")
+    if "two_pass_ccd" in m:
+        hdr["JPSF_2P"] = (bool(m["two_pass_ccd"]), "Two-pass golden-seeded selection used on CCD")
     hdr["JPSF_CNG"] = (round(m["c_noise_g"], 4), "JAX pixel PSF EB shape noise scale")
     hdr["JPSF_FLG"] = (round(m["floor_g"], 6), "JAX pixel PSF EB shape scatter floor")
     hdr["JPSF_BFT"] = (round(m["bf_t"], 6), "JAX pixel PSF BF d(ln T)/dmag")
@@ -508,8 +553,8 @@ def _psf_table(stamps, sampling: float, n_stars: int, chi2: float, prior_mode: s
     hdr["PSF_NAX1"] = (n_mod, "PSF stamp width")
     hdr["PSF_NAX2"] = (n_mod, "PSF stamp height")
     hdr["PSF_NAX3"] = (n_basis, "Number of PSF basis components")
-    hdr["LOADED"] = (n_stars, "Certain single stars fitted on CCD")
-    hdr["ACCEPTED"] = (n_stars, "Certain single stars fitted on CCD")
+    hdr["LOADED"] = (n_stars, "PSF stars fitted on CCD")
+    hdr["ACCEPTED"] = (n_stars, "PSF stars fitted on CCD")
     hdr["CHI2"] = (round(chi2, 4), "Median core reduced chi2 on CCD")
     hdr["PSFREG_P"] = (prior_mode, "JAX standalone non-affine 40-CCD model")
     return tbl
@@ -664,6 +709,7 @@ def run_standalone_rung2_exposure(
         ),
         "n_regularized": len(written),
         "n_skipped": len(out_psf_paths_by_ccd) - len(written),
+        "n_fallback_ccds": sum(not e.get("meta", {}).get("two_pass_ccd", True) for e in written),
         "median_n_acc": n_acc_med,
         "median_chi2": round(chi2_med, 4),
         "seconds": round(time.time() - t0, 3),

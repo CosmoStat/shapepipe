@@ -31,28 +31,32 @@ decisions:
   star_selection_box:
     label: Stellar locus in adaptive-moment size, on the lowest distinct size peak
     rationale: >-
-      star_selection_gaia_single.setools takes the objects with FLAGS == 0, IMAFLAGS_ISO == 0 and
-      MASK_EXT == 0 at 18 < MAG_AUTO < 22.5 whose adaptive-moment size T_HSM lies within 12% of the
-      CCD's bright-star locus (hsm_t_rel). The PSF is fitted to those of them that Gaia DR4 shows to be
-      single; the stars Gaia is not sure of count for its shape and not for its size. The locus is placed by stellar_locus on the FWHM of the Gaussian with that second
-      moment, for the objects at 18-20.5: the lowest peak of a 0.1 px Gaussian kernel density
-      estimate that reaches 0.2 of the highest and is separated from it by a dip below 0.8 of its own
-      height (else the highest peak). The locus is the lowest distinct peak, not the highest, because
-      stars are the smallest sources: in sub-0.45 arcsec seeing on high-latitude CCDs, and in
-      galaxy-cluster fields and on the wide-locus corner CCDs 8 and 35, compact galaxies form the taller
-      peak. The dip condition keeps noise bumps on the low side of a broad, sparse locus from taking it
-      (30 stars of 0.25 px spread: mean centre -0.07 px off without it, 0.00 with it). The centre is not
-      seeded with Gaia stars: with the weightmask cosmic-ray mask, seeds include saturated stars whose
-      masked cores give sizes ten times the locus. Only unflagged, unmasked objects place the locus
-      (the veto, the third argument of hsm_t_rel): the selection cannot keep the others, and flagged
-      cosmic rays, smaller than the stars, could otherwise form the lowest distinct peak. size_locus
-      reports each CCD's locus in windowed size, at magnitude 19 of a line of relative slope -0.012 per
-      magnitude, for the log. Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO
-      = "== 0"; MASK:star_selection.MAG_AUTO = ["> 18.", "< 22.5"];
-      MASK:star_selection.hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 0.12";
+      star_selection_gaia_single.setools selects unflagged, unmasked candidates with FLAGS == 0,
+      IMAFLAGS_ISO == 0, MASK_EXT == 0, 18 < MAG_AUTO < 23.0, SNR_WIN >= 20, adaptive-moment size
+      within 18% of the CCD bright-star locus (hsm_t_rel), and no other SExtractor detection on the
+      CCD within 2.5 arcsec (neighbor_sep). Isolated Gaia DR4 certain single stars at 18 < r < 22.5
+      within 12% of the locus and > 4 arcsec from any other detection anchor a first PSF fit. Every
+      other non-binary, non-galaxy candidate is compared against that local PSF in size, ellipticity,
+      and magnitude-calibrated pixel residual; passing stars fill each CCD up to 200 stars golden
+      first, and the final PSF fits both populations with a free per-magnitude-bin size offset per
+      exposure for the added stars so golden stars alone set the size zero point while added stars
+      constrain spatial size variation. Held-out golden stars stay out of both fits and are not
+      subjected to the agreement cut. The locus is placed by stellar_locus on the FWHM of the
+      Gaussian with that second moment, for the objects at 18-20.5: the lowest peak of a 0.1 px
+      Gaussian kernel density estimate that reaches 0.2 of the highest and is separated from it by a
+      dip below 0.8 of its own height (else the highest peak). Only unflagged, unmasked objects place
+      the locus (the veto, the third argument of hsm_t_rel). size_locus reports each CCD's locus in
+      windowed size, at magnitude 19 of a line of relative slope -0.012 per magnitude, for the log.
+      Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO = "== 0";
+      MASK:star_selection.MAG_AUTO = ["> 18.", "< 23.0"]; MASK:star_selection.SNR_WIN = ">= 20.";
+      MASK:star_selection.hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 0.18";
+      MASK:star_selection.neighbor_sep(XWIN_WORLD,YWIN_WORLD) = "> 2.5";
       LOCUS_BANDWIDTH = 0.1; LOCUS_WIDTH_FLOOR = 0.02; LOCUS_MIN_SIZE = 20; LOCUS_PEAK_FRACTION = 0.2;
       LOCUS_DIP_FRACTION = 0.8; LOCUS_T_SLOPE = -0.012;
-      LOCUS_T_MAG_PIVOT = 19.0; LOCUS_T_MAG_MIN = 18.0; LOCUS_T_MAG_MAX = 20.5; UNSURE_SIZE_VAR = 100.0.
+      LOCUS_T_MAG_PIVOT = 19.0; LOCUS_T_MAG_MIN = 18.0; LOCUS_T_MAG_MAX = 20.5;
+      SINGLE_MIN_SEP_ARCSEC = 4.0; CANDIDATE_MIN_SEP_ARCSEC = 2.5; GAIA_PAIR_VETO_ARCSEC = 2.0;
+      GOLDEN_MAG_MAX = 22.5; GOLDEN_HSM_T_REL_MAX = 0.12;
+      MIN_GOLDEN_PER_CCD = 5; UNSURE_SIZE_VAR = 100.0.
     options:
       noise_aware_size_locus:
         label: Windowed size within 4 sigma of a noise-aware locus on the lowest distinct peak, mag 18-22.5

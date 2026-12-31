@@ -764,3 +764,77 @@ def test_a_chip_keeps_the_slope_of_its_psf_size():
         use_brighter_fatter=False, chrom_shift_tr=None,
     )["pred_mean"][:, 2]
     assert (right5 - left5 + left2 - right2) / 4 > 0.75 * slope
+
+
+def test_added_size_offset_bins_anchors_zero_point_to_golden_stars():
+    """Free per-magnitude-bin size offsets absorb a size bias on added (~single)
+    stars while keeping the predicted PSF size anchored to golden stars."""
+    from shapepipe.modules.jax_psf_package.gp_kernel import solve_stage2_fisher_gp
+    from shapepipe.modules.jax_psf_package.pixel_field import ADDED_SIZE_OFFSET_BINS
+
+    rng = np.random.default_rng(19)
+    n_gold, n_add, n_te = 120, 180, 20
+    n_tr = n_gold + n_add
+    single = np.r_[np.ones(n_gold, dtype=bool), np.zeros(n_add, dtype=bool)]
+    ccd_tr = rng.integers(0, 4, size=n_tr, dtype=np.int32)
+    ccd_te = np.zeros(n_te, dtype=np.int32)
+    xy_tr = rng.uniform(-10.0, 10.0, size=(n_tr, 2))
+    xy_te = rng.uniform(-10.0, 10.0, size=(n_te, 2))
+    modes_tr = np.zeros((n_tr, 6), dtype=np.float64)
+    modes_te = np.zeros((n_te, 6), dtype=np.float64)
+    modes_tr[:, 0] = 1.0
+    modes_te[:, 0] = 1.0
+    geom_tr = dict(poly=np.ones((n_tr, 1)), modes=modes_tr, xy=xy_tr, ccd=ccd_tr)
+    geom_te = dict(poly=np.ones((n_te, 1)), modes=modes_te, xy=xy_te, ccd=ccd_te)
+
+    mag_tr = np.r_[rng.uniform(18.5, 21.5, n_gold), rng.uniform(22.05, 22.95, n_add)]
+    F3_tr = np.broadcast_to(np.diag([5e4, 5e4, 3e4]), (n_tr, 3, 3)).copy()
+    injected_bias = 0.030
+    theta = rng.normal(0.0, [0.004, 0.004, 0.004], size=(n_tr, 3))
+    theta[~single, 2] += injected_bias
+    h3_tr = np.einsum("nij,nj->ni", F3_tr, theta)
+
+    res = solve_stage2_fisher_gp(
+        geom_tr_raw=geom_tr,
+        geom_te_raw=geom_te,
+        F3_tr=F3_tr,
+        h3_tr=h3_tr,
+        base_theta_tr=np.zeros((n_tr, 3)),
+        chi2_tr=np.ones(n_tr),
+        mag_tr=mag_tr,
+        cov_idx=np.arange(5, dtype=np.int32),
+        use_brighter_fatter=False,
+        chrom_shift_tr=None,
+        single_tr=single,
+        added_size_offset_bins=ADDED_SIZE_OFFSET_BINS,
+    )
+    # Bins 3 (22.0-22.5) and 4 (22.5-23.0) recover the injected +0.030 offset,
+    # while predicted PSF size at test positions stays anchored near 0.
+    assert abs(res["added_size_offsets"][3] - injected_bias) < 0.005
+    assert abs(res["added_size_offsets"][4] - injected_bias) < 0.005
+    assert abs(float(np.mean(res["pred_mean"][:, 2]))) < 0.003
+
+
+def test_cap_stars_per_ccd_golden_first_and_mag_chi2():
+    """Golden-first capping never drops golden stars below the cap and fills the
+    remainder with added stars deterministically."""
+    from shapepipe.modules.jax_psf_package.pixel_field import (
+        cap_stars_per_ccd_golden_first,
+        mag_calibrated_chi2_pass,
+    )
+
+    ccd = np.zeros(260, dtype=np.int32)
+    gold = np.arange(260) < 80
+    keep = np.ones(260, dtype=bool)
+    capped = cap_stars_per_ccd_golden_first(2086537, ccd, keep, gold, max_per_ccd=200)
+    assert int(np.sum(capped)) == 200
+    assert np.all(capped[gold])
+    assert int(np.sum(capped & ~gold)) == 120
+
+    # Magnitude-calibrated chi2 tracks brighter stars having higher model-floor chi2.
+    rng = np.random.default_rng(42)
+    mag = np.r_[rng.uniform(18.0, 18.5, 40), rng.uniform(21.5, 22.5, 40), [18.2, 22.0]]
+    chi2 = np.r_[rng.normal(2.5, 0.2, 40), rng.normal(1.0, 0.1, 40), [3.0, 3.0]]
+    ref = np.arange(len(mag)) < 80
+    ok = mag_calibrated_chi2_pass(mag, chi2, ref)
+    assert ok[-2] and not ok[-1]

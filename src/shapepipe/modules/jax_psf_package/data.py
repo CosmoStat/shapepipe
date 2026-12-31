@@ -74,6 +74,39 @@ class ExposureData:
     def stamp_size(self) -> int:
         return int(self.vignets.shape[-1])
 
+    def slice(self, mask: np.ndarray) -> "ExposureData":
+        """Return a new ExposureData containing only the stars selected by ``mask``."""
+        m = np.asarray(mask)
+        return ExposureData(
+            eid=self.eid,
+            vignets=self.vignets[m],
+            masks=self.masks[m],
+            sky_std=self.sky_std[m],
+            gain=self.gain[m],
+            offsets_fp=self.offsets_fp[m],
+            pos_ccd=self.pos_ccd[m],
+            u_fp=self.u_fp[m],
+            v_fp=self.v_fp[m],
+            fx=self.fx[m],
+            fy=self.fy[m],
+            xa=self.xa[m],
+            ya=self.ya[m],
+            ccd=self.ccd[m],
+            reserve=self.reserve[m],
+            acc=self.acc[m],
+            snr=self.snr[m],
+            mag=self.mag[m],
+            ra=self.ra[m],
+            dec=self.dec[m],
+            obs_geom=dict(self.obs_geom),
+            b_ln=None if self.b_ln is None else self.b_ln[m],
+            v_dcr_45=None if self.v_dcr_45 is None else self.v_dcr_45[m],
+            chrom_valid=None if self.chrom_valid is None else self.chrom_valid[m],
+            external_reserve_ccds=self.external_reserve_ccds,
+            single=None if self.single is None else self.single[m],
+            sky=None if self.sky is None else self.sky[m],
+        )
+
 
 def _ccd_id(name: str) -> int:
     m = re.search(r"-(\d+)\.[^.]+$", name)
@@ -268,7 +301,11 @@ def _assemble_exposure(
             tr = _subsample_star_dict(tr, max_stars_per_ccd, eid * 100 + c)
             max_reserve = max(40, max_stars_per_ccd // 4)
             te = _subsample_star_dict(te, max_reserve, eid * 100 + c + 1000)
-            unsure = _subsample_star_dict(unsure, max_stars_per_ccd - len(tr["pos"]), eid * 100 + c + 2000)
+            # Keep 2x headroom of candidate added stars so the second pass can reject
+            # outliers against the golden PSF and still fill up to max_stars_per_ccd.
+            unsure = _subsample_star_dict(
+                unsure, 2 * max(0, max_stars_per_ccd - len(tr["pos"])), eid * 100 + c + 2000
+            )
         if te is not None and len(te["pos"]) > 0:
             external_reserve_ccds.add(c)
         if not obs_geom:

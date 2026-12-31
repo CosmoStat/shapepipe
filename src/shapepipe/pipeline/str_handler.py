@@ -268,7 +268,16 @@ def hsm_t_rel(vignets, mag, veto=None):
 # A certain single star moves by more than this many times Gaia DR4's typical
 # proper-motion error at its magnitude, and has no other source this close.
 SINGLE_MIN_PM_SIGMA = 6.7
+# @sc [decision:star_selection_psf.star_selection_box]
 SINGLE_MIN_SEP_ARCSEC = 4.0
+# @sc [decision:star_selection_psf.star_selection_box]
+CANDIDATE_MIN_SEP_ARCSEC = 2.5
+# @sc [decision:star_selection_psf.star_selection_box]
+GAIA_PAIR_VETO_ARCSEC = 2.0
+# @sc [decision:star_selection_psf.star_selection_box]
+GOLDEN_MAG_MAX = 22.5
+# @sc [decision:star_selection_psf.star_selection_box]
+GOLDEN_HSM_T_REL_MAX = 0.12
 NSS_GALAXY_CANDIDATE = 32
 GAIA_DR4_EPOCH = 2017.5
 
@@ -432,6 +441,71 @@ def gaia_binary(ra, dec):
         cat_ra, cat_dec = _list_of_binaries(cat_path)
         out[ok] = _match_list(cat_ra, cat_dec, ra, dec, cat_path)
     return out
+
+
+def neighbor_sep(ra, dec):
+    """Angular separation [arcsec] to the nearest other detection in the catalogue."""
+    n = len(ra)
+    out = np.full(n, np.inf, dtype=np.float64)
+    ok, ra_ok, dec_ok = _on_sky(ra, dec)
+    if int(np.sum(ok)) < 2:
+        return out
+    pts = _unit_vectors(ra_ok, dec_ok)
+    dist, _ = cKDTree(pts).query(pts, k=2)
+    out[ok] = np.rad2deg(dist[:, 1]) * 3600.0
+    return out
+
+
+def gaia_psf_veto(ra, dec):
+    """Return 1 for objects vetoed by Gaia DR4 for PSF fitting, else 0.
+
+    On the whole-survey Gaia DR4 table (``.h5``) this vetoes objects within
+    1 arcsec of a Gaia binary (``veto_cut_a``), a Gaia galaxy candidate
+    (``NSS_GALAXY_CANDIDATE``), or a source with another Gaia neighbour within
+    ``GAIA_PAIR_VETO_ARCSEC``. On simulation ``.npz``, FITS, or ``none`` inputs
+    this matches :func:`gaia_binary`.
+    """
+    cat_path = os.environ["SP_GAIA_BINARY_CAT"]
+    if not cat_path.endswith((".h5", ".hdf5")):
+        return gaia_binary(ra, dec)
+    out = np.zeros(len(ra), dtype=np.int8)
+    ok, ra_ok, dec_ok = _on_sky(ra, dec)
+    if not ok.any():
+        return out
+    src = _gaia_dr4_sources(cat_path, ra_ok, dec_ok)
+    dist, i = _nearest(src["ra"], src["dec"], ra_ok, dec_ok)
+    veto = (dist < 1.0) & (
+        (src["veto_cut_a"][i] != 0)
+        | ((src["nss_flags"][i] & NSS_GALAXY_CANDIDATE) != 0)
+        | (src["sep2_arcsec"][i] <= GAIA_PAIR_VETO_ARCSEC)
+    )
+    binary = src["veto_cut_a"] != 0
+    if np.any(binary):
+        dist_b, _ = _nearest(src["ra"][binary], src["dec"][binary], ra_ok, dec_ok)
+        veto |= dist_b < 1.0
+    out[ok] = veto
+    return out
+
+
+def psf_golden_single(ra, dec, mag, vignets, veto=None):
+    """Return 1 for isolated certain single stars that anchor the first PSF fit, else 0.
+
+    A golden star is a Gaia DR4 certain single star (:func:`gaia_single`), has
+    no other detection in the CCD catalogue within ``SINGLE_MIN_SEP_ARCSEC``,
+    lies below ``GOLDEN_MAG_MAX``, and sits within ``GOLDEN_HSM_T_REL_MAX`` of
+    the CCD bright-star adaptive-moment size locus.
+    """
+    mag = np.asarray(mag, dtype=float)
+    single = gaia_single(ra, dec) == 1
+    iso = neighbor_sep(ra, dec) > SINGLE_MIN_SEP_ARCSEC
+    t_rel = hsm_t_rel(vignets, mag, veto)
+    return (
+        single
+        & iso
+        & np.isfinite(mag)
+        & (mag < GOLDEN_MAG_MAX)
+        & (t_rel < GOLDEN_HSM_T_REL_MAX)
+    ).astype(np.int8)
 
 
 class StrInterpreter(object):
@@ -645,6 +719,9 @@ class StrInterpreter(object):
         self._stat_func["hsm_t_rel"] = hsm_t_rel
         self._stat_func["gaia_binary"] = gaia_binary
         self._stat_func["gaia_single"] = gaia_single
+        self._stat_func["neighbor_sep"] = neighbor_sep
+        self._stat_func["gaia_psf_veto"] = gaia_psf_veto
+        self._stat_func["psf_golden_single"] = psf_golden_single
         self._stat_func["sqrt"] = np.sqrt
         self._stat_func["pow"] = pow
         self._stat_func["log"] = np.log

@@ -657,6 +657,7 @@ def solve_stage2_fisher_gp(
     pre_hyper: Optional[dict] = None,
     return_loo: bool = True,
     single_tr: Optional[np.ndarray] = None,
+    added_size_offset_bins: Optional[tuple] = None,
 ) -> dict:
     """Unified Stage-2 Fisher GP solver (EB + IRLS + flux-linear BF).
 
@@ -745,7 +746,41 @@ def solve_stage2_fisher_gp(
     p_size_j = jnp.asarray(p_size, dtype=jnp.float64)
     cov_idx_j = jnp.asarray(cov_idx_pad)
 
-    n_passes = max(1, int(n_irls))
+    use_added_off = (
+        added_size_offset_bins is not None and np.any(~single) and np.any(single)
+    )
+    if use_added_off:
+        off_edges = np.asarray(added_size_offset_bins, dtype=np.float64)
+        n_off_bins = len(off_edges) - 1
+        off_bin_id = np.clip(np.digitize(mag_tr, off_edges) - 1, 0, n_off_bins - 1)
+        delta_bin = np.zeros(n_off_bins, dtype=np.float64)
+        y_t0 = theta3_mle[:, 2] + base_theta_tr[:, 2]
+        if use_brighter_fatter:
+            y_t0 = y_t0 - x_bf_tr * bf_slopes_3[2]
+        if use_chrom:
+            y_t0 = y_t0 - chrom_shift_tr[:, 2]
+        w_t0 = 1.0 / (c_noise_t * fv_t_tr + floor_t**2)
+        g_mean_all = float(
+            np.sum(w_t0[single] * y_t0[single]) / np.maximum(np.sum(w_t0[single]), 1e-12)
+        )
+        ccd_tr = geom_tr_raw["ccd"]
+        ccd_gmean = np.full(40, g_mean_all, dtype=np.float64)
+        for c_id in range(40):
+            mc = single & (ccd_tr == c_id)
+            if np.sum(mc) >= 2:
+                ccd_gmean[c_id] = float(np.sum(w_t0[mc] * y_t0[mc]) / np.sum(w_t0[mc]))
+        prior_lam = 1.0 / (0.05**2)
+        for b_id in range(n_off_bins):
+            mb = (~single) & (off_bin_id == b_id)
+            if np.sum(mb) >= 3:
+                wb = float(np.sum(w_t0[mb]))
+                delta_bin[b_id] = float(
+                    np.sum(w_t0[mb] * (y_t0[mb] - ccd_gmean[ccd_tr[mb]]))
+                ) / (wb + prior_lam)
+    else:
+        off_bin_id = None
+        delta_bin = np.zeros(0, dtype=np.float64)
+    n_passes = max(3 if use_added_off else 1, int(n_irls))
     pred_mean_pad = pred_cov_pad = loo_res_pad = loo_cov_pad = R_blk_pad = None
     loo_res = np.zeros((n_tr, 3), dtype=np.float64)
     rob_w_tr = chi2_w_tr.copy()
@@ -757,7 +792,11 @@ def solve_stage2_fisher_gp(
             total_shift_np = total_shift_np + x_bf_tr[:, None] * bf_slopes_3[None, :]
         if use_chrom:
             total_shift_np = total_shift_np + chrom_shift_tr
-        if use_brighter_fatter or use_chrom:
+        if use_added_off:
+            total_shift_np[:, 2] = total_shift_np[:, 2] + np.where(
+                single, 0.0, delta_bin[off_bin_id]
+            )
+        if use_brighter_fatter or use_chrom or use_added_off:
             h_adj_tr = h3_tr - np.einsum("nij,nj->ni", F3_tr, total_shift_np)
         else:
             h_adj_tr = h3_tr
@@ -787,6 +826,23 @@ def solve_stage2_fisher_gp(
                 res_t = loo_res[:, 2] + x_bf_tr * bf_slopes_3[2]
                 w_t = np.where(bf_fit_mask, rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2), 0.0)
                 bf_slopes_3 = _fit_bf_size_slope(x_bf_tr, res_t, w_t, use_chrom)
+            if use_added_off:
+                w_t_all = rob_w_tr / (c_noise_t * fv_t_tr + floor_t**2)
+                r_gold = float(
+                    np.sum(w_t_all[single] * loo_res[single, 2])
+                    / np.maximum(np.sum(w_t_all[single]), 1e-12)
+                )
+                prior_lam = 1.0 / (0.05**2)
+                for b_id in range(len(delta_bin)):
+                    mb = (~single) & (off_bin_id == b_id)
+                    if np.sum(mb) >= 3:
+                        wb = float(np.sum(w_t_all[mb]))
+                        rb = float(
+                            np.sum(w_t_all[mb] * loo_res[mb, 2]) / np.maximum(wb, 1e-12)
+                        )
+                        delta_bin[b_id] = (
+                            wb * (delta_bin[b_id] + rb - r_gold)
+                        ) / (wb + prior_lam)
 
     pred_mean_out = np.asarray(pred_mean_pad)[:n_te]
 
@@ -810,6 +866,7 @@ def solve_stage2_fisher_gp(
         R_blocks=R_blk_tr,
         rob_w_tr=rob_w_tr,
         bf_slopes_3=bf_slopes_3,
+        added_size_offsets=delta_bin.copy(),
         eb_noise=dict(c_noise_g=c_noise_g, floor_g=floor_g, c_noise_t=c_noise_t, floor_t=floor_t),
         hyper=dict(
             shape=p_shape.tolist(),

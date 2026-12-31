@@ -1,10 +1,16 @@
 ## PSF star selection:
-## adaptive-moment size within 12% of the bright-star locus (18 < r < 22.5). The PSF
-## is fitted to those that Gaia DR4 shows to be single stars (gaia_single in
-## str_handler.py, backed by $SP_GAIA_BINARY_CAT). The others go to the file of the
-## 10% held out as a test (GAIA_BINARY = 0), with GAIA_BINARY = 1 (a Gaia binary, not
-## fitted) or 2 (not certainly a single star). The fit reads the last from there, for
-## the PSF's shape and not for its size.
+## unflagged, unmasked candidates at 18 < r < 23 with S/N >= 20, adaptive-moment
+## size within 18% of the bright-star locus, and no other SExtractor detection on
+## the CCD within 2.5 arcsec. Isolated Gaia DR4 certain single stars at
+## 18 < r < 22.5 within 12% of the locus and > 4 arcsec from any other detection
+## (psf_golden_single in str_handler.py, backed by $SP_GAIA_BINARY_CAT) get
+## GAIA_BINARY = 0 and are split 90/10 into training and held-out validation.
+## Gaia binaries, galaxy candidates, and < 2 arcsec Gaia pairs get GAIA_BINARY = 1
+## (excluded). The remaining candidates get GAIA_BINARY = 2 in the validation file;
+## the PSF fit fits the golden stars first, keeps every candidate that agrees with
+## that PSF in size, ellipticity, and pixels (up to 200 stars per CCD, golden
+## first), and fits the final PSF with a free per-magnitude-bin size offset for
+## the added stars.
 ##
 ## Candidates are rejected on instrument flags (IMAFLAGS_ISO, corrupted pixels) and
 ## on the UNIONS manual mask (MASK_EXT, written by mask_query from its MASK_PATHS),
@@ -27,8 +33,10 @@ NO_SAVE
 # @sc [decision:masking.psf_star_mask_veto,decision:star_selection_psf.star_selection_box]
 [MASK:star_selection]
 MAG_AUTO > 18.
-MAG_AUTO < 22.5
-hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.12
+MAG_AUTO < 23.0
+SNR_WIN >= 20.
+hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) < 0.18
+neighbor_sep(XWIN_WORLD,YWIN_WORLD) > 2.5
 # @sc [decision:detection.saturation_level]
 FLAGS == 0
 # @sc [decision:masking.pixel_mask_source]
@@ -37,12 +45,12 @@ MASK_EXT == 0
 
 
 [MASK:gaia_binary_veto]
-gaia_binary(XWIN_WORLD,YWIN_WORLD) == 1
+gaia_psf_veto(XWIN_WORLD,YWIN_WORLD) == 1
 NO_SAVE
 
 
 [MASK:not_certainly_single]
-gaia_single(XWIN_WORLD,YWIN_WORLD) == 0
+psf_golden_single(XWIN_WORLD,YWIN_WORLD,MAG_AUTO,VIGNET,FLAGS+IMAFLAGS_ISO+MASK_EXT) == 0
 NO_SAVE
 
 

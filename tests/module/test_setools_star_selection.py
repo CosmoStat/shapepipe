@@ -57,8 +57,13 @@ def _catalogue(fwhm_arcsec, rng):
     catalogue["X2WIN_IMAGE"] = catalogue["Y2WIN_IMAGE"] = size / 2
     catalogue["MAG_AUTO"] = rng.uniform(19.0, 20.5, fwhm_image.size)
     catalogue["SNR_WIN"] = 10 ** (-0.4 * (catalogue["MAG_AUTO"] - 24.5))
-    catalogue["X_IMAGE"] = rng.uniform(0, 2048, fwhm_image.size)
-    catalogue["Y_IMAGE"] = rng.uniform(0, 4612, fwhm_image.size)
+    n = fwhm_image.size
+    ncols = max(1, int(np.ceil(np.sqrt(n * 2048.0 / 4612.0))))
+    nrows = max(1, int(np.ceil(n / ncols)))
+    dx, dy = 2048.0 / ncols, 4612.0 / nrows
+    idx = np.arange(n)
+    catalogue["X_IMAGE"] = (idx % ncols + 0.5) * dx + rng.uniform(-0.2 * dx, 0.2 * dx, n)
+    catalogue["Y_IMAGE"] = (idx // ncols + 0.5) * dy + rng.uniform(-0.2 * dy, 0.2 * dy, n)
     catalogue["XWIN_WORLD"] = 150.0 + catalogue["X_IMAGE"] * 0.187 / 3600.0
     catalogue["YWIN_WORLD"] = 30.0 + catalogue["Y_IMAGE"] * 0.187 / 3600.0
     catalogue["VIGNET"] = vignets
