@@ -687,6 +687,7 @@ class _CcdPsfEntry:
     ctx_scale: np.ndarray
     coadd_bbox: tuple
     f_ap12: float = 1.0
+    star_field: Optional[tuple] = None  # (grid_m, stamps_m, ccd_xc, ccd_lx, ccd_yc, ccd_ly)
 
 
 @dataclass
@@ -1068,6 +1069,44 @@ class HscCoaddPsf:
             covering.append(projected)
         return covering
 
+    def set_entry_jax_psf(self, entry_idx, ccd_out, slot=0):
+        """Replace entry ``entry_idx``'s PSFEx model with a fitted JAX pixel PSF.
+
+        ``ccd_out`` is one CCD dict returned by
+        :func:`shapepipe.modules.jax_psf_package.pipeline.jax_nonaffine_star_fields`
+        (using ``camera=HSC``). ``slot=0`` is the galaxy (zero-flux) slot.
+        Recomputes ``f_ap12`` from the new basis center so ``entry_weight`` stays
+        consistent with HSC's 12-pixel PhotoCalib normalization.
+        """
+        e = self.entries[int(entry_idx)]
+        basis = np.asarray(ccd_out["B_loc"], dtype=np.float64)
+        pixstep = float(ccd_out["sampling"])
+        grid_slot = np.asarray(ccd_out["grid"][int(slot)], dtype=np.float64)
+        stamps = np.asarray(ccd_out["stamps"], dtype=np.float64)
+        xc0 = float(ccd_out.get("polzero1", 1023.5))
+        lx0 = float(ccd_out.get("polscal1", 1024.0))
+        yc0 = float(ccd_out.get("polzero2", 2087.5))
+        ly0 = float(ccd_out.get("polscal2", 2088.0))
+        ny, nx = basis.shape[1:]
+        p0 = np.zeros(basis.shape[0], dtype=np.float64)
+        p0[0] = 1.0
+        f_ap12 = ap12_fraction(basis, p0, ap12_mask_for(ny, nx, pixstep))
+        self.entries[int(entry_idx)] = _CcdPsfEntry(
+            ccd_id=e.ccd_id,
+            weight=e.weight,
+            bbox=e.bbox,
+            polygon=e.polygon,
+            wcs=e.wcs,
+            basis=basis,
+            pixstep=pixstep,
+            degree=2,
+            ctx_offset=np.array([xc0, yc0], dtype=np.float64),
+            ctx_scale=np.array([lx0, ly0], dtype=np.float64),
+            coadd_bbox=e.coadd_bbox,
+            f_ap12=f_ap12,
+            star_field=(grid_slot, stamps, xc0, lx0, yc0, ly0),
+        )
+
     def entry_weight(self, entry, poly=None):
         """Effective coadd weight for ``entry`` (chip PSF-center 12-px flux scale)."""
         wt = entry.weight / entry.f_ap12 if self.ap12_normalize else float(entry.weight)
@@ -1100,8 +1139,26 @@ class HscCoaddPsf:
 
             u = (xc - entry.ctx_offset[0]) / entry.ctx_scale[0]
             v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
-            poly = held_monomials(u, v, entry.degree, entry.basis)
-            model = np.tensordot(poly, entry.basis, axes=(0, 0))
+            if entry.star_field is not None:
+                poly = np.array([1.0, u, u * u, v, u * v, v * v], dtype=np.float64)
+                model = np.tensordot(poly, entry.basis, axes=(0, 0))
+                sf_grid, sf_stamps, xc0, lx0, yc0, ly0 = entry.star_field
+                ny_g, nx_g = sf_grid.shape[1:]
+                u_g = (xc - xc0) / lx0
+                v_g = (yc - yc0) / ly0
+                at_y = (v_g + 1.0) * 0.5 * (ny_g - 1)
+                at_x = (u_g + 1.0) * 0.5 * (nx_g - 1)
+                coeffs = np.array(
+                    [
+                        map_coordinates(g, [[at_y], [at_x]], order=1, mode="nearest")[0]
+                        for g in sf_grid
+                    ],
+                    dtype=np.float64,
+                )
+                model = model + np.tensordot(coeffs, sf_stamps, axes=(0, 0))
+            else:
+                poly = held_monomials(u, v, entry.degree, entry.basis)
+                model = np.tensordot(poly, entry.basis, axes=(0, 0))
             wt = self.entry_weight(entry)
 
             ny, nx = model.shape

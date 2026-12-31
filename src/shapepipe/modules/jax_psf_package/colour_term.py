@@ -194,6 +194,53 @@ class MegacamChromaticTensor:
 
 MEGACAM_CALIBRATED = MegacamChromaticTensor()
 
+# Subaru Hyper Suprime-Cam chromatic tensors: keep the refraction term with a
+# free strength (defaulting to the 3% residual astrometric DCR fraction of the
+# prime-focus ADC until per-visit star ellipticity/size tests in g and z bound
+# it below the shear-bias threshold), alongside each band's calibrated seeing
+# and optical chromatic size law (HSC_G_* and HSC_Z_*).
+HSC_ADC_RESIDUAL_DCR_FRACTION: float = 0.03
+
+
+def hsc_chromatic_tensor(
+    band: str,
+    *,
+    dcr_size_scale: float = HSC_ADC_RESIDUAL_DCR_FRACTION,
+    dcr_ellip_scale: float = HSC_ADC_RESIDUAL_DCR_FRACTION,
+    m1_opt_arcsec2: float = 0.0,
+    m1_opt_x_arcsec2: float = 0.0,
+    m1_opt_y_arcsec2: float = 0.0,
+    m2_opt_arcsec2: float = 0.0,
+    m2_opt_x_arcsec2: float = 0.0,
+    m2_opt_y_arcsec2: float = 0.0,
+) -> MegacamChromaticTensor:
+    """Build an HSC chromatic tensor with configurable ADC-residual DCR strength."""
+    b = str(band).strip().lower()
+    if b == "g":
+        p_see, dt_opt = HSC_G_P_SEE, HSC_G_DT_OPT_ARCSEC2
+    elif b == "z":
+        p_see, dt_opt = HSC_Z_P_SEE, HSC_Z_DT_OPT_ARCSEC2
+    else:
+        raise ValueError(f"Unsupported HSC band {band!r}; expected 'g' or 'z'")
+    return MegacamChromaticTensor(
+        p_see=p_see,
+        dT_opt_arcsec2=dt_opt,
+        dT_opt_x_arcsec2=0.0,
+        dT_opt_y_arcsec2=0.0,
+        c_dcr_size=float(dcr_size_scale),
+        c_dcr_ellip=float(dcr_ellip_scale),
+        M1_opt_arcsec2=float(m1_opt_arcsec2),
+        M1_opt_x_arcsec2=float(m1_opt_x_arcsec2),
+        M1_opt_y_arcsec2=float(m1_opt_y_arcsec2),
+        M2_opt_arcsec2=float(m2_opt_arcsec2),
+        M2_opt_x_arcsec2=float(m2_opt_x_arcsec2),
+        M2_opt_y_arcsec2=float(m2_opt_y_arcsec2),
+    )
+
+
+HSC_G_CALIBRATED = hsc_chromatic_tensor("g")
+HSC_Z_CALIBRATED = hsc_chromatic_tensor("z")
+
 
 def _unit_xyz(ra_deg: np.ndarray, dec_deg: np.ndarray) -> np.ndarray:
     ra = np.radians(np.asarray(ra_deg, dtype=np.float64))

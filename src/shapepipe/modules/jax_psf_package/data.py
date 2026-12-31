@@ -20,6 +20,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     sextractor_vignet_offsets,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.modules.psfex_reg_package.camera import HSC, MEGACAM, CameraGeometry
 
 ARCMIN = 0.187 / 60.0  # arcmin per MegaCam pixel
 DEFAULT_MAX_STARS_PER_CCD = 200
@@ -359,3 +360,93 @@ def load_exposure(source: str | Path) -> ExposureData:
         return load_exposure_from_tar(source)
     fitted, reserve = (sorted(source.glob(f"star_split_ratio_{r}-*.fits")) for r in (90, 10))
     return load_exposure_from_files(fitted, reserve)
+
+
+def build_camera_exposure(
+    eid: int,
+    *,
+    ccd: np.ndarray,
+    vignets_local: np.ndarray,
+    masks_local: np.ndarray,
+    pos_ccd: np.ndarray,
+    offsets_local: np.ndarray,
+    sky_std: np.ndarray,
+    gain: np.ndarray,
+    snr: np.ndarray,
+    mag: np.ndarray,
+    ra: Optional[np.ndarray] = None,
+    dec: Optional[np.ndarray] = None,
+    reserve: Optional[np.ndarray] = None,
+    single: Optional[np.ndarray] = None,
+    b_ln: Optional[np.ndarray] = None,
+    v_dcr_45: Optional[np.ndarray] = None,
+    chrom_valid: Optional[np.ndarray] = None,
+    obs_geom: Optional[Dict[str, float]] = None,
+    camera: CameraGeometry = HSC,
+) -> ExposureData:
+    """Assemble an :class:`ExposureData` in unified focal-plane coordinates for ``camera``.
+
+    Rotates local-CCD star cutouts, masks, sub-pixel offsets, and ``(u, v)``
+    coordinates into the camera's sky-aligned focal-plane frame (handling all
+    four 90-degree quarter-turn orientations, including HSC CCDs 100-103).
+    """
+    ccd_arr = np.asarray(ccd, dtype=np.int32)
+    n = len(ccd_arr)
+    if n == 0:
+        raise EmptyExposureError(f"No stars provided for exposure {eid}")
+    vig_loc = np.asarray(vignets_local, dtype=np.float32)
+    msk_loc = np.asarray(masks_local, dtype=bool)
+    pos = np.asarray(pos_ccd, dtype=np.float64)
+    off_loc = np.asarray(offsets_local, dtype=np.float64)
+
+    vig_fp = np.empty_like(vig_loc)
+    msk_fp = np.empty_like(msk_loc)
+    off_fp = np.empty_like(off_loc)
+    u_fp = np.empty(n, dtype=np.float64)
+    v_fp = np.empty(n, dtype=np.float64)
+    fx = np.empty(n, dtype=np.float64)
+    fy = np.empty(n, dtype=np.float64)
+
+    u_loc_all, v_loc_all = camera.ccd_coordinates(pos)
+    for c in np.unique(ccd_arr):
+        m = ccd_arr == c
+        vig_fp[m] = np.where(
+            camera.rotate_stamp_to_fp(msk_loc[m], int(c)),
+            camera.rotate_stamp_to_fp(vig_loc[m], int(c)),
+            0.0,
+        )
+        msk_fp[m] = camera.rotate_stamp_to_fp(msk_loc[m], int(c))
+        off_fp[m] = camera.local_offset_to_fp(int(c), off_loc[m])
+        uc, vc = camera.local_uv_to_fp_uv(int(c), u_loc_all[m], v_loc_all[m])
+        cx, cy = camera.ccd_center_fp(int(c))
+        lx_fp, ly_fp = camera.ccd_half_size_fp(int(c))
+        u_fp[m], v_fp[m] = uc, vc
+        fx[m], fy[m] = cx + uc * lx_fp, cy + vc * ly_fp
+
+    return ExposureData(
+        eid=int(eid),
+        vignets=vig_fp,
+        masks=msk_fp,
+        sky_std=np.asarray(sky_std, dtype=np.float64),
+        gain=np.asarray(gain, dtype=np.float64),
+        offsets_fp=off_fp,
+        pos_ccd=pos,
+        u_fp=u_fp,
+        v_fp=v_fp,
+        fx=fx,
+        fy=fy,
+        xa=fx * camera.arcmin_per_pix,
+        ya=fy * camera.arcmin_per_pix,
+        ccd=ccd_arr,
+        reserve=np.zeros(n, dtype=bool) if reserve is None else np.asarray(reserve, dtype=bool),
+        acc=np.ones(n, dtype=bool),
+        snr=np.asarray(snr, dtype=np.float64),
+        mag=np.asarray(mag, dtype=np.float64),
+        ra=np.zeros(n, dtype=np.float64) if ra is None else np.asarray(ra, dtype=np.float64),
+        dec=np.zeros(n, dtype=np.float64) if dec is None else np.asarray(dec, dtype=np.float64),
+        obs_geom={} if obs_geom is None else dict(obs_geom),
+        b_ln=b_ln,
+        v_dcr_45=v_dcr_45,
+        chrom_valid=chrom_valid,
+        single=np.ones(n, dtype=bool) if single is None else np.asarray(single, dtype=bool),
+    )

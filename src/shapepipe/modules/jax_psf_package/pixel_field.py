@@ -79,6 +79,7 @@ from shapepipe.modules.jax_psf_package.render import (
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_fit
+from shapepipe.modules.psfex_reg_package.camera import MEGACAM, CameraGeometry
 
 jax.config.update("jax_enable_x64", True)
 
@@ -142,6 +143,7 @@ class Rung2NonAffineConfig:
     added_size_offset_bins: Optional[tuple] = ADDED_SIZE_OFFSET_BINS
     two_pass_selection: bool = True
     chromatic: ChromaticConfig = field(default_factory=ChromaticConfig)
+    camera: CameraGeometry = field(default_factory=lambda: MEGACAM)
 
 
 def _ellipticity_part_jax(x: jnp.ndarray) -> jnp.ndarray:
@@ -208,6 +210,7 @@ def _solve_joint_40ccd_pcg(
     CCD Lanczos matrices, and dynamic ``maxiter`` for single XLA compilation.
     """
     inv_f = jnp.where(f_c > 1.0, 1.0 / jnp.maximum(f_c, 1.0), 0.0)
+    n_ccds = int(res_c.shape[0])
     w_res_c = w_eff_c * (inv_f[:, :, None, None] * res_c)
     W_env2 = W_env * W_env
     kx_cT = jnp.swapaxes(kx_c, -2, -1)
@@ -241,13 +244,13 @@ def _solve_joint_40ccd_pcg(
         return xh_sh, xh - xh_sh
 
     def _precond(r):
-        rh = _q_fwd(r.reshape(N_CCDS_FULL * 6, n_v, n_v))
+        rh = _q_fwd(r.reshape(n_ccds * 6, n_v, n_v))
         rh_sh, rh_sz = _split_dft(rh)
-        e_sh = (V_sh.T @ rh_sh.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v) * inv_prec_sh
-        z_sh = (V_sh @ e_sh.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v)
-        e_sz = (V_sz.T @ rh_sz.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v) * inv_prec_sz
-        z_sz = (V_sz @ e_sz.reshape(N_CCDS_FULL * 6, -1)).reshape(N_CCDS_FULL * 6, n_v, n_v)
-        return _q_inv(z_sh + z_sz).reshape(N_CCDS_FULL, 6, n_v, n_v)
+        e_sh = (V_sh.T @ rh_sh.reshape(n_ccds * 6, -1)).reshape(n_ccds * 6, n_v, n_v) * inv_prec_sh
+        z_sh = (V_sh @ e_sh.reshape(n_ccds * 6, -1)).reshape(n_ccds * 6, n_v, n_v)
+        e_sz = (V_sz.T @ rh_sz.reshape(n_ccds * 6, -1)).reshape(n_ccds * 6, n_v, n_v) * inv_prec_sz
+        z_sz = (V_sz @ e_sz.reshape(n_ccds * 6, -1)).reshape(n_ccds * 6, n_v, n_v)
+        return _q_inv(z_sh + z_sz).reshape(n_ccds, 6, n_v, n_v)
 
     def _apply_spectral(x_flat, V, lam, scale):
         return V @ ((scale * lam)[:, None] * (V.T @ x_flat))
@@ -261,11 +264,11 @@ def _solve_joint_40ccd_pcg(
 
     def _matvec(u):
         hv_data = jax.vmap(_ccd_data_hv)(u, psi_c, kx_c, kx_cT, ky_c, ky_cT, w_eff_c)
-        uh = _q_fwd(u.reshape(N_CCDS_FULL * 6, n_v, n_v)) * one_p_W[None, :, :]
+        uh = _q_fwd(u.reshape(n_ccds * 6, n_v, n_v)) * one_p_W[None, :, :]
         uh_sh, uh_sz = _split_dft(uh)
-        p_sh = _apply_spectral(uh_sh.reshape(N_CCDS_FULL * 6, -1), V_sh, lam_sh_sp, s_shape).reshape(N_CCDS_FULL * 6, n_v, n_v)
-        p_sz = _apply_spectral(uh_sz.reshape(N_CCDS_FULL * 6, -1), V_sz, lam_sz_sp, s_size).reshape(N_CCDS_FULL * 6, n_v, n_v)
-        return hv_data + _q_inv(p_sh + p_sz).reshape(N_CCDS_FULL, 6, n_v, n_v)
+        p_sh = _apply_spectral(uh_sh.reshape(n_ccds * 6, -1), V_sh, lam_sh_sp, s_shape).reshape(n_ccds * 6, n_v, n_v)
+        p_sz = _apply_spectral(uh_sz.reshape(n_ccds * 6, -1), V_sz, lam_sz_sp, s_size).reshape(n_ccds * 6, n_v, n_v)
+        return hv_data + _q_inv(p_sh + p_sz).reshape(n_ccds, 6, n_v, n_v)
 
     r0 = b - _matvec(u_init)
     z0 = _precond(r0)
@@ -298,9 +301,10 @@ def _get_spatial_prior_eig(
     ccd_rms_shape: tuple,
     ccd_rms_size: tuple,
     fp_poly_rms: float,
+    camera: CameraGeometry = MEGACAM,
 ):
-    """Precompute and cache eigendecompositions of the 240x240 spatial priors."""
-    key = (tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms))
+    """Precompute and cache eigendecompositions of the (6*N_CCD)x(6*N_CCD) spatial priors."""
+    key = (camera.name, tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms))
     if key in _SPATIAL_PRIOR_CACHE:
         return _SPATIAL_PRIOR_CACHE[key]
 
@@ -308,17 +312,18 @@ def _get_spatial_prior_eig(
     u, v = (a.ravel() for a in np.meshgrid(nodes, nodes))
     project = R.ortho_design(u, v) * (np.outer(weights, weights).ravel() / 4.0)[:, None]
     modes = []
-    for c in range(N_CCDS_FULL):
-        cx, cy = R.ccd_center_fp(c)
-        fx_c, fy_c = cx + R.LX * u, cy + R.LY * v
-        poly_c = R.focal_plane_poly(fx_c, fy_c)
+    for c in range(camera.n_ccds):
+        cx, cy = camera.ccd_center_fp(c)
+        lx_fp, ly_fp = camera.ccd_half_size_fp(c)
+        fx_c, fy_c = cx + lx_fp * u, cy + ly_fp * v
+        poly_c = camera.focal_plane_poly(fx_c, fy_c)
         modes.append(project.T @ poly_c)
     Phi = np.concatenate(modes, axis=0) * float(fp_poly_rms)
     K_fp = Phi @ Phi.T
 
     def _eig(ccd_rms):
         c0, l0, q0 = ccd_rms
-        d_diag = np.tile([c0, l0, l0, q0, q0, q0], N_CCDS_FULL) ** 2 + 1e-10
+        d_diag = np.tile([c0, l0, l0, q0, q0, q0], camera.n_ccds) ** 2 + 1e-10
         P = K_fp + np.diag(d_diag)
         w, V = np.linalg.eigh(0.5 * (P + P.T))
         return (
@@ -434,21 +439,22 @@ def _pack_ccd_tensors(
     s0_p0_np: np.ndarray,
     n_c: int,
     star_floor_s1: float,
+    n_ccds: int = N_CCDS_FULL,
 ):
-    """Pack training stars into fixed-bucket ``(40, K_max, ...)`` tensors for CCD-parallel PCG."""
+    """Pack training stars into fixed-bucket ``(n_ccds, K_max, ...)`` tensors for CCD-parallel PCG."""
     n_nat = exp.stamp_size
     c0 = (n_nat - n_c) // 2
     sl = slice(c0, c0 + n_c)
 
     ccd_tr = exp.ccd[tr_idx]
-    k_max = next_bucket(int(np.max(np.bincount(ccd_tr, minlength=N_CCDS_FULL))), CCD_STAR_BUCKETS)
+    k_max = next_bucket(int(np.max(np.bincount(ccd_tr, minlength=n_ccds))), CCD_STAR_BUCKETS)
 
-    res_c = np.zeros((N_CCDS_FULL, k_max, n_c, n_c), dtype=np.float64)
-    w_eff_c = np.zeros((N_CCDS_FULL, k_max, n_c, n_c), dtype=np.float64)
-    f_c = np.ones((N_CCDS_FULL, k_max), dtype=np.float64)
-    psi_c = np.zeros((N_CCDS_FULL, k_max, 6), dtype=np.float64)
-    off_c = np.zeros((N_CCDS_FULL, k_max, 2), dtype=np.float64)
-    valid_c = np.zeros((N_CCDS_FULL, k_max), dtype=np.float64)
+    res_c = np.zeros((n_ccds, k_max, n_c, n_c), dtype=np.float64)
+    w_eff_c = np.zeros((n_ccds, k_max, n_c, n_c), dtype=np.float64)
+    f_c = np.ones((n_ccds, k_max), dtype=np.float64)
+    psi_c = np.zeros((n_ccds, k_max, 6), dtype=np.float64)
+    off_c = np.zeros((n_ccds, k_max, 2), dtype=np.float64)
+    valid_c = np.zeros((n_ccds, k_max), dtype=np.float64)
 
     psi_all = R.ortho_design(exp.u_fp[tr_idx], exp.v_fp[tr_idx])
     alpha_tr = 1.0 / (1.0 + (np.clip(exp.snr[tr_idx], 1.0, 2000.0) * star_floor_s1) ** 2)
@@ -458,7 +464,7 @@ def _pack_ccd_tensors(
     s0_crop = s0_p0_np[tr_idx][:, sl, sl]
     var_crop = var_np[tr_idx][:, sl, sl]
 
-    for c in range(N_CCDS_FULL):
+    for c in range(n_ccds):
         loc = np.flatnonzero(ccd_tr == c)
         k = len(loc)
         if k == 0:
@@ -652,13 +658,15 @@ def fit_rung2_stage1(
     f_hat, var, _ = flux_and_smooth_var_jax(vig_j, msk_j, s0_p0, sky_var_j, inv_gain_j)
     t_p0 = time.time() - t0
 
-    # Stage 1b: Joint 40-CCD Bayesian non-affine pixel field Delta L_{c,m}
+    # Stage 1b: Joint multi-CCD Bayesian non-affine pixel field Delta L_{c,m}
+    cam = cfg.camera
+    n_ccds = cam.n_ccds
     P0_np = np.asarray(P0)
     W_env, s_sh, s_sz, W_base_real, Q_dft, par = _calibrate_pixel_priors(
         P0_np[v_start:v_end, v_start:v_end], sigma_psf_nat, cfg
     )
     V_sh, lam_sh_sp, V_sz, lam_sz_sp = _get_spatial_prior_eig(
-        cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms
+        cfg.ccd_rms_shape, cfg.ccd_rms_size, cfg.fp_poly_rms, camera=cam
     )
 
     f_np = np.asarray(f_hat)[:N]
@@ -668,19 +676,19 @@ def fit_rung2_stage1(
 
     rob_w_s1 = np.ones(len(tr_s1_idx), dtype=np.float64)
     res_c, w_eff_c, f_c, psi_c, off_c, _ = _pack_ccd_tensors(
-        exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
+        exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1, n_ccds=n_ccds
     )
     kx_c, ky_c = _precompute_ccd_lanczos(off_c, n_v, n_c, sampling, a)
-    u_zero = jnp.zeros((N_CCDS_FULL, 6, n_v, n_v), dtype=jnp.float64)
+    u_zero = jnp.zeros((n_ccds, 6, n_v, n_v), dtype=jnp.float64)
     dL_1, u_1, rel_res_1 = _solve_joint_40ccd_pcg(
         res_c, w_eff_c, f_c, psi_c, kx_c, ky_c,
         V_sh, lam_sh_sp, V_sz, lam_sz_sp,
         W_env, s_sh, s_sz, W_base_real, Q_dft, par, n_v, u_zero, cfg.n_pcg_pass1,
     )
 
-    L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
+    L_p0 = jnp.zeros((n_ccds, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
     L_glob_1 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_1)
-    piston_nat_1 = render_lanczos_batch(L_glob_1[:, 0], jnp.zeros((N_CCDS_FULL, 2)), sampling, n_nat, a)
+    piston_nat_1 = render_lanczos_batch(L_glob_1[:, 0], jnp.zeros((n_ccds, 2)), sampling, n_nat, a)
     L_glob_1 = L_glob_1 / jnp.maximum(jnp.sum(piston_nat_1, axis=(1, 2)), 0.5)[:, None, None, None]
 
     s0_1 = render_ccd_basis_with_mats(L_glob_1, ccd_j, psi_j, kx_all, ky_all)
@@ -706,11 +714,11 @@ def fit_rung2_stage1(
     p0_sum = float(jnp.sum(render_single_stamp_with_mats(P0, kx_zero, ky_zero)))
     P0 = P0 / max(p0_sum, 1e-12)
     u_1_warm = u_1.at[:, 0].add(-u1_mean0[None])
-    L_p0 = jnp.zeros((N_CCDS_FULL, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
+    L_p0 = jnp.zeros((n_ccds, 6, n_mod, n_mod), dtype=jnp.float64).at[:, 0].set(P0[None])
     s0_p0_np = np.asarray(render_single_stamp_with_mats(P0, kx_all, ky_all))[:N]
 
     res_c2, w_eff_c2, f_c2, psi_c2, _, _ = _pack_ccd_tensors(
-        exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1
+        exp, tr_s1_idx, f_np, var_np, rob_w_s1, s0_p0_np, n_c, cfg.star_floor_s1, n_ccds=n_ccds
     )
     dL_2, _, rel_res_2 = _solve_joint_40ccd_pcg(
         res_c2, w_eff_c2, f_c2, psi_c2, kx_c, ky_c,
@@ -719,7 +727,7 @@ def fit_rung2_stage1(
     )
 
     L_glob_40 = L_p0.at[:, :, v_start:v_end, v_start:v_end].add(dL_2)
-    piston_nat_2 = render_lanczos_batch(L_glob_40[:, 0], jnp.zeros((N_CCDS_FULL, 2)), sampling, n_nat, a)
+    piston_nat_2 = render_lanczos_batch(L_glob_40[:, 0], jnp.zeros((n_ccds, 2)), sampling, n_nat, a)
     L_glob_40 = L_glob_40 / jnp.maximum(jnp.sum(piston_nat_2, axis=(1, 2)), 0.5)[:, None, None, None]
     s0_s1 = render_ccd_basis_with_mats(L_glob_40, ccd_j, psi_j, kx_all, ky_all)
     t_s1 = time.time() - t0
@@ -897,13 +905,16 @@ def prepare_stage2_inputs(
         F3_np, h3_np = F3_np.copy(), h3_np.copy()
         F3_np[k] = np.linalg.inv(F3_inv[k])
         h3_np[k] = np.einsum("nij,nj->ni", F3_np[k], theta3_mle[k])
-    geom_all = build_geometry_arrays(exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya)
+    cam = cfg.camera
+    geom_all = build_geometry_arrays(
+        exp.fx, exp.fy, exp.u_fp, exp.v_fp, exp.ccd, exp.xa, exp.ya, camera=cam
+    )
     use_chrom = cfg.chromatic.mode != "none"
     P0_np = np.asarray(P0)
     if use_chrom:
         ccd_mean_nat = render_lanczos_batch(
             L_glob_40[:, 0],
-            jnp.zeros((N_CCDS_FULL, 2), dtype=jnp.float64),
+            jnp.zeros((cam.n_ccds, 2), dtype=jnp.float64),
             float(s1["sampling"]),
             int(n_nat),
             int(s1["lanczos_a"]),
@@ -917,7 +928,7 @@ def prepare_stage2_inputs(
             n_nat,
             cfg.chromatic,
             lanczos_a=s1["lanczos_a"],
-            T_psf_arcsec2=T_ref * (0.187**2),
+            T_psf_arcsec2=T_ref * (cam.pixel_scale_arcsec**2),
             g_psf_by_ccd=g_ccd_40,
         )
     else:
@@ -1132,7 +1143,7 @@ def select_stars_against_golden_psf(
     gold_tr = train_gold_mask & (~exp.reserve)
     cand_tr = cand_mask & (~exp.reserve) & (~gold_tr)
     active_ccds = np.unique(exp.ccd[gold_tr | cand_tr])
-    n_gold_ccd = np.bincount(exp.ccd[gold_tr], minlength=40)
+    n_gold_ccd = np.bincount(exp.ccd[gold_tr], minlength=cfg.camera.n_ccds)
     fallback_ccds = frozenset(
         int(c) for c in active_ccds if int(n_gold_ccd[int(c)]) < cfg.min_golden_per_ccd
     )

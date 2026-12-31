@@ -21,6 +21,7 @@ import numpy as np
 from scipy.ndimage import map_coordinates
 
 from shapepipe.modules.psfex_reg_package import psfex_reg as reg
+from shapepipe.modules.psfex_reg_package.camera import MEGACAM, CameraGeometry
 
 ARCMIN = 0.187 / 60  # arcmin per pixel
 GRID_NX, GRID_NY = 9, 19  # nodes 0.8 arcmin apart, edges included
@@ -43,18 +44,18 @@ def moments(stamps, masks=None):
     return out
 
 
-def points(ccd, u, v):
+def points(ccd, u, v, camera: CameraGeometry = MEGACAM):
     """Focal-plane geometry of points at ``u, v`` in [-1, 1] on a CCD, given in
     the CCD's own frame."""
-    sign = -1.0 if reg.is_top_ccd(ccd) else 1.0
-    u, v = sign * np.asarray(u, dtype=float), sign * np.asarray(v, dtype=float)
-    cx, cy = reg.ccd_center_fp(ccd)
-    x, y = cx + u * reg.LX, cy + v * reg.LY
+    u_fp, v_fp = camera.local_uv_to_fp_uv(ccd, u, v)
+    cx, cy = camera.ccd_center_fp(ccd)
+    lx_fp, ly_fp = camera.ccd_half_size_fp(ccd)
+    x, y = cx + u_fp * lx_fp, cy + v_fp * ly_fp
     return {
-        "ccd": np.full(len(u), ccd),
-        "xy": np.column_stack([x, y]) * ARCMIN,
-        "modes": reg.ortho_design(u, v),
-        "poly": reg.focal_plane_poly(x, y) * reg.JOINT_FP_RMS,
+        "ccd": np.full(len(u_fp), ccd),
+        "xy": np.column_stack([x, y]) * camera.arcmin_per_pix,
+        "modes": reg.ortho_design(u_fp, v_fp),
+        "poly": camera.focal_plane_poly(x, y) * camera.fp_poly_rms,
     }
 
 
@@ -66,10 +67,10 @@ def grid_nodes():
     return u.ravel(), v.ravel()
 
 
-def on_ccd_grid(grid, pos):
+def on_ccd_grid(grid, pos, camera: CameraGeometry = MEGACAM):
     """Bilinear values ``(n, k)`` at pixel positions ``pos`` of ``k`` maps
     ``(k, ny, nx)`` whose nodes span the CCD edge to edge."""
-    u, v = reg.ccd_coordinates(np.asarray(pos, dtype=float))
+    u, v = camera.ccd_coordinates(np.asarray(pos, dtype=float))
     ny, nx = grid.shape[1:]
     at = [(v + 1) / 2 * (ny - 1), (u + 1) / 2 * (nx - 1)]
     return np.column_stack(

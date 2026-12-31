@@ -33,7 +33,11 @@ from shapepipe.modules.jax_psf_package.chromatic import (
 )
 from shapepipe.modules.jax_psf_package.colour_term import (
     GAIA_STAR_COLOUR_TABLE,
+    HSC_ADC_RESIDUAL_DCR_FRACTION,
+    HSC_G_BLN_REF,
+    HSC_Z_BLN_REF,
     gaia_star_spectral_moments,
+    hsc_chromatic_tensor,
     load_exposure_gaia_colours,
 )
 from shapepipe.modules.jax_psf_package.data import (
@@ -71,6 +75,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
 from shapepipe.modules.psfex_reg_package import star_field as sf
 from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
+from shapepipe.modules.psfex_reg_package.camera import HSC, MEGACAM, CameraGeometry
 
 jax.config.update("jax_enable_x64", True)
 jax_cache.use()
@@ -88,6 +93,50 @@ PRIORS = {"rung2_nonaffine": "none", "stack5": "phys_prior"}
 def default_nonaffine_config(chromatic_mode: str = "none") -> Rung2NonAffineConfig:
     """The configuration of ``rung2_nonaffine`` and ``stack5``."""
     return Rung2NonAffineConfig(chromatic=ChromaticConfig(mode=chromatic_mode))
+
+
+def hsc_nonaffine_config(
+    band: str = "g",
+    chromatic_mode: str = "phys_prior",
+    *,
+    dcr_size_scale: float = HSC_ADC_RESIDUAL_DCR_FRACTION,
+    dcr_ellip_scale: float = HSC_ADC_RESIDUAL_DCR_FRACTION,
+    m1_opt_arcsec2: float = 0.0,
+    m2_opt_arcsec2: float = 0.0,
+) -> Rung2NonAffineConfig:
+    """Configuration of the joint multi-CCD pixel PSF model for Subaru HSC.
+
+    Uses the exact 104-CCD HSC focal-plane geometry (0.168 arcsec/px, 1.5 deg
+    field, CCDs 100-103 rotated by +-90 deg), flux-linear brighter-fatter +
+    2D orthogonal BF stamp for thick 200 um Hamamatsu CCDs, the band's
+    calibrated chromatic size law, and a free-strength ADC-residual DCR term
+    (kept until per-visit star tests bound its shear impact below threshold).
+    """
+    b = str(band).strip().lower()
+    if b == "g":
+        ref_b = HSC_G_BLN_REF
+    elif b == "z":
+        ref_b = HSC_Z_BLN_REF
+    else:
+        raise ValueError(f"Unsupported HSC band {band!r}; expected 'g' or 'z'")
+    phys = hsc_chromatic_tensor(
+        b,
+        dcr_size_scale=dcr_size_scale,
+        dcr_ellip_scale=dcr_ellip_scale,
+        m1_opt_arcsec2=m1_opt_arcsec2,
+        m2_opt_arcsec2=m2_opt_arcsec2,
+    )
+    return Rung2NonAffineConfig(
+        camera=HSC,
+        chromatic=ChromaticConfig(
+            mode=chromatic_mode,
+            phys=phys,
+            ref_b_ln=ref_b,
+            ref_v_dcr_45=V_DCR_REF_ARCSEC2,
+        ),
+        use_brighter_fatter=True,
+        bf_2d_stage1=True,
+    )
 
 
 def _chrom_reference_for_stars(
@@ -243,30 +292,32 @@ def jax_nonaffine_star_fields(
     F3_np, h3_np, good_star = st2["F3_np"], st2["h3_np"], st2["good_star"]
     geom_all, use_chrom, chrom_ctx = st2["geom_all"], st2["use_chrom"], st2["chrom_ctx"]
 
-    # Evaluate Stage-1 noiseless base moments on the 19x9 grid nodes of all 40 CCDs in one batch
+    # Evaluate Stage-1 noiseless base moments on the 19x9 grid nodes of all CCDs in one batch
+    cam = cfg.camera
+    n_ccds = cam.n_ccds
     u_g, v_g = sf.grid_nodes()
     n_grid = len(u_g)
     L_glob_np = np.asarray(L_glob_40)
 
-    node_ccds = list(range(N_CCDS_FULL))
-    node_geom_parts = [sf.points(c, u_g, v_g) for c in node_ccds]
+    node_ccds = list(range(n_ccds))
+    node_geom_parts = [sf.points(c, u_g, v_g, camera=cam) for c in node_ccds]
     geom_nodes = {k: np.concatenate([g[k] for g in node_geom_parts], axis=0) for k in node_geom_parts[0]}
 
-    # Compute node base_theta for all 40 CCDs via pure-JAX adaptive moments (zero HSM!)
-    n_nodes_tot = N_CCDS_FULL * n_grid
-    node_ccd_arr = np.repeat(np.arange(N_CCDS_FULL, dtype=np.int32), n_grid)
+    # Compute node base_theta for all CCDs via pure-JAX adaptive moments (zero HSM!)
+    n_nodes_tot = n_ccds * n_grid
+    node_ccd_arr = np.repeat(np.arange(n_ccds, dtype=np.int32), n_grid)
     node_psi_fp = np.empty((n_nodes_tot, 6), dtype=np.float64)
     node_u_fp = np.empty(n_nodes_tot, dtype=np.float64)
     node_v_fp = np.empty(n_nodes_tot, dtype=np.float64)
     node_fx = np.empty(n_nodes_tot, dtype=np.float64)
     node_fy = np.empty(n_nodes_tot, dtype=np.float64)
     for c in node_ccds:
-        sign = -1.0 if R.is_top_ccd(c) else 1.0
-        cx, cy = R.ccd_center_fp(c)
-        uc, vc = sign * u_g, sign * v_g
+        cx, cy = cam.ccd_center_fp(c)
+        lx_fp, ly_fp = cam.ccd_half_size_fp(c)
+        uc, vc = cam.local_uv_to_fp_uv(c, u_g, v_g)
         sl = slice(c * n_grid, (c + 1) * n_grid)
         node_u_fp[sl], node_v_fp[sl] = uc, vc
-        node_fx[sl], node_fy[sl] = cx + uc * R.LX, cy + vc * R.LY
+        node_fx[sl], node_fy[sl] = cx + uc * lx_fp, cy + vc * ly_fp
         node_psi_fp[sl] = R.ortho_design(uc, vc)
     g1_n, g2_n, T_n = _basis_moments_chunked(st2["L_nat_40"], node_ccd_arr, node_psi_fp)
     node_base_theta_all = np.column_stack([
@@ -351,7 +402,7 @@ def jax_nonaffine_star_fields(
                 p_size=s2["hyper"]["p_size"],
                 has_reserve=has_reserve,
                 n_stars=len(tr_idx),
-                t_ref=float(T_ref * (0.187**2)),
+                t_ref=float(T_ref * (cam.pixel_scale_arcsec**2)),
             )
             for c in node_ccds:
                 sel_c = exp.ccd[tr_idx] == c
@@ -403,7 +454,7 @@ def jax_nonaffine_star_fields(
                 sel_c = exp.ccd[tr_idx] == c
                 if not np.any(sel_c):
                     continue
-                vals_3 = on_ccd_grid(grids[c][slot_ref, :3], exp.pos_ccd[tr_idx[sel_c]])
+                vals_3 = sf.on_ccd_grid(grids[c][slot_ref, :3], exp.pos_ccd[tr_idx[sel_c]], camera=cam)
                 d3_star_tr[sel_c] = vals_3 + (x_bf_all[tr_idx[sel_c]] - x_ref_slot)[:, None] * bf3[None, :]
             if use_chrom:
                 d3_star_tr = d3_star_tr + chrom_shift_tr
@@ -423,9 +474,7 @@ def jax_nonaffine_star_fields(
     if not fitted:
         return {}
 
-    M_inv = np.linalg.inv(
-        R.psfex_to_ortho_matrix(MEGACAM_POLZERO1, MEGACAM_POLSCAL1, MEGACAM_POLZERO2, MEGACAM_POLSCAL2)
-    )
+    M_inv = np.linalg.inv(cam.psfex_to_ortho_matrix())
     elapsed = round(time.time() - t0, 3)
 
     # Effective per-star reduced pixel chi2 over r<=10 with 0.3% model scatter floor
@@ -442,14 +491,14 @@ def jax_nonaffine_star_fields(
     fwhm_pix_ref = float(2.3548200450309493 * np.sqrt(max(T_ref / 2.0, 0.25)))
     out = {}
     for c in node_ccds:
-        L_loc_c = R.local_to_global(L_glob_np[c], c)
+        L_loc_c = cam.global_basis_to_local(L_glob_np[c], c)
         B_loc_c = np.tensordot(M_inv, L_loc_c, axes=(1, 0))
         stamps_fp = (
             np.concatenate([ccd_deriv3_fp[c], bf_2d_ortho[None]], axis=0)
             if use_bf_2d
             else ccd_deriv3_fp[c]
         )
-        stamps_loc = stamps_fp[:, ::-1, ::-1].copy() if R.is_top_ccd(c) else stamps_fp.copy()
+        stamps_loc = cam.rotate_stamp_to_local(stamps_fp, c)
         sel_c = (exp.ccd == c) & tr_base_s1
         n_c_tr = int(np.sum(sel_c))
         ok_c = sel_c & np.isfinite(star_chi2_eff) & (f_np > 100.0)
@@ -471,6 +520,11 @@ def jax_nonaffine_star_fields(
             fwhm_pix=fwhm_pix_ref,
             n_train=n_c_tr,
             chi2=chi2_c,
+            camera=cam.name,
+            polzero1=cam.xc,
+            polscal1=cam.lx,
+            polzero2=cam.yc,
+            polscal2=cam.ly,
             meta=meta_by_ccd.get(c, {}),
             seconds=elapsed,
         )
@@ -527,7 +581,18 @@ def write_jax_star_field(hdul, entry: dict) -> None:
     _write_jpsf_headers(hdul[1].header, entry.get("meta", {}))
 
 
-def _psf_table(stamps, sampling: float, n_stars: int, chi2: float, prior_mode: str):
+def _psf_table(
+    stamps,
+    sampling: float,
+    n_stars: int,
+    chi2: float,
+    prior_mode: str,
+    *,
+    polzero1: float = MEGACAM_POLZERO1,
+    polscal1: float = MEGACAM_POLSCAL1,
+    polzero2: float = MEGACAM_POLZERO2,
+    polscal2: float = MEGACAM_POLSCAL2,
+):
     """The ``PSF_DATA`` table of PSFEx's format, for a basis of model stamps."""
     n_basis, n_mod, _ = stamps.shape
     col = fits.Column(
@@ -545,10 +610,10 @@ def _psf_table(stamps, sampling: float, n_stars: int, chi2: float, prior_mode: s
     hdr["POLGRP2"] = (1, "Polynomial group for axis 2")
     hdr["POLNAME1"] = ("XWIN_IMAGE", "Name of context parameter 1")
     hdr["POLNAME2"] = ("YWIN_IMAGE", "Name of context parameter 2")
-    hdr["POLZERO1"] = (MEGACAM_POLZERO1, "Zero point for axis 1")
-    hdr["POLSCAL1"] = (MEGACAM_POLSCAL1, "Scale factor for axis 1")
-    hdr["POLZERO2"] = (MEGACAM_POLZERO2, "Zero point for axis 2")
-    hdr["POLSCAL2"] = (MEGACAM_POLSCAL2, "Scale factor for axis 2")
+    hdr["POLZERO1"] = (float(polzero1), "Zero point for axis 1")
+    hdr["POLSCAL1"] = (float(polscal1), "Scale factor for axis 1")
+    hdr["POLZERO2"] = (float(polzero2), "Zero point for axis 2")
+    hdr["POLSCAL2"] = (float(polscal2), "Scale factor for axis 2")
     hdr["PSF_SAMP"] = (sampling, "Sampling step of the PSF data [native px]")
     hdr["PSF_NAX1"] = (n_mod, "PSF stamp width")
     hdr["PSF_NAX2"] = (n_mod, "PSF stamp height")
@@ -556,7 +621,7 @@ def _psf_table(stamps, sampling: float, n_stars: int, chi2: float, prior_mode: s
     hdr["LOADED"] = (n_stars, "PSF stars fitted on CCD")
     hdr["ACCEPTED"] = (n_stars, "PSF stars fitted on CCD")
     hdr["CHI2"] = (round(chi2, 4), "Median core reduced chi2 on CCD")
-    hdr["PSFREG_P"] = (prior_mode, "JAX standalone non-affine 40-CCD model")
+    hdr["PSFREG_P"] = (prior_mode, "JAX standalone non-affine multi-CCD model")
     return tbl
 
 
@@ -571,8 +636,15 @@ def _write_psf(hdul: fits.HDUList, out_path: str | Path) -> None:
 def write_nonaffine_psf(out_path: str | Path, entry: dict, prior_mode: str) -> None:
     """Write a CCD's entry of :func:`jax_nonaffine_star_fields` as a PSFEx-compatible ``.psf`` file."""
     tbl = _psf_table(
-        np.asarray(entry["B_loc"], dtype=np.float32), float(entry["sampling"]),
-        int(entry["n_train"]), float(entry["chi2"]), prior_mode,
+        np.asarray(entry["B_loc"], dtype=np.float32),
+        float(entry["sampling"]),
+        int(entry["n_train"]),
+        float(entry["chi2"]),
+        prior_mode,
+        polzero1=entry.get("polzero1", MEGACAM_POLZERO1),
+        polscal1=entry.get("polscal1", MEGACAM_POLSCAL1),
+        polzero2=entry.get("polzero2", MEGACAM_POLZERO2),
+        polscal2=entry.get("polscal2", MEGACAM_POLSCAL2),
     )
     tbl.header["PSF_FWHM"] = (round(float(entry["fwhm_pix"]), 4), "Median PSF FWHM [native px]")
     hdul = fits.HDUList([fits.PrimaryHDU(), tbl])

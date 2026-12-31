@@ -31,6 +31,7 @@ from shapepipe.modules.jax_psf_package.render import (
     stamp_lie_derivatives,
 )
 from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from shapepipe.modules.psfex_reg_package.camera import MEGACAM, CameraGeometry
 
 jax.config.update("jax_enable_x64", True)
 
@@ -138,10 +139,10 @@ def _fit_bf_size_slope(
     return np.array([0.0, 0.0, bf_t], dtype=np.float64)
 
 
-def build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, xa, ya) -> dict:
+def build_geometry_arrays(fx, fy, u_fp, v_fp, ccd, xa, ya, camera: CameraGeometry = MEGACAM) -> dict:
     """Precompute numpy design arrays for focal-plane GP covariance construction."""
     return dict(
-        poly=(R.focal_plane_poly(fx, fy) * R.JOINT_FP_RMS).astype(np.float64),
+        poly=(camera.focal_plane_poly(fx, fy) * camera.fp_poly_rms).astype(np.float64),
         modes=R.ortho_design(u_fp, v_fp).astype(np.float64),
         xy=np.column_stack([xa, ya]).astype(np.float64),
         ccd=np.asarray(ccd, dtype=np.int32),
@@ -764,8 +765,9 @@ def solve_stage2_fisher_gp(
             np.sum(w_t0[single] * y_t0[single]) / np.maximum(np.sum(w_t0[single]), 1e-12)
         )
         ccd_tr = geom_tr_raw["ccd"]
-        ccd_gmean = np.full(40, g_mean_all, dtype=np.float64)
-        for c_id in range(40):
+        n_ccds_g = max(int(np.max(ccd_tr)) + 1, 40) if len(ccd_tr) else 40
+        ccd_gmean = np.full(n_ccds_g, g_mean_all, dtype=np.float64)
+        for c_id in range(n_ccds_g):
             mc = single & (ccd_tr == c_id)
             if np.sum(mc) >= 2:
                 ccd_gmean[c_id] = float(np.sum(w_t0[mc] * y_t0[mc]) / np.sum(w_t0[mc]))
