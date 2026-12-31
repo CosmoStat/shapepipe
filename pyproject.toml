@@ -48,6 +48,7 @@ dependencies = [
     "metacal",               # METACAL_NOISE=fusion (FusionFilter)
     "jax>=0.12.1",           # CPU build; the `cuda` extra adds the GPU plugin
     "frostz>=0.2",           # photometric redshifts
+    "sourcier>=0.1",         # PSF-filtered source detection
 ]
 
 
@@ -111,6 +112,8 @@ cs_util = { git = "https://github.com/CosmoStat/cs_util", branch = "develop" }
 weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20343ebe86b670f6a10bae040f31328ae4" }
 # Photometric redshifts; not on PyPI. Resolve main at lock generation; uv.lock pins the commit.
 frostz = { git = "https://github.com/calumhrmurray/frostz", branch = "main" }
+# PSF-filtered source detection; pinned to commit until public release.
+sourcier = { git = "https://github.com/calumhrmurray/sourcier", rev = "01ec199891f3a34be2d80c7170d86defe0d72ab9" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv
