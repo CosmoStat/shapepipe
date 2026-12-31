@@ -1,4 +1,7 @@
-"""Alias for :mod:`tael.gp_kernel`."""
+"""Alias for :mod:`tael.gp_kernel`.
+
+@sc [decision:star_selection_psf.psf_brighter_fatter]
+"""
 
 import sys
 
