@@ -5,26 +5,23 @@ ShapePipe's UNIONS catalogue I/O, SED loader (:func:`load_tile_sed`), and
 :class:`PSFExInterpolator` runner here.
 """
 
-import logging
-import multiprocessing as mp
+import multiprocessing
 import os
-import re
-from concurrent.futures import ProcessPoolExecutor, as_completed
-from pathlib import Path
+import sys
+import threading
+from concurrent.futures import ProcessPoolExecutor
 
 import numpy as np
 from astropy.io import fits
-from astropy.wcs import WCS
 from tael import evaluate as _eval
 
-from shapepipe.modules.psfex_reg_package.psfex_reg import _ccd_id_from_path
-from shapepipe.modules.psfex_reg_package.star_field import on_ccd_grid
-from shapepipe.modules.psfex_reg_package.star_fit import STAR_SKY_HDU
 from shapepipe.pipeline import file_io
 from shapepipe.utilities import threads
 
 try:
     import galsim
+    from galsim import Image, hsm
+
     import_fail = False
 except ImportError:
     import_fail = True
