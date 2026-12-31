@@ -22,7 +22,7 @@ BANDS = ("u", "g", "r", "i", "z", "z2")
 # Files of `inputs.aux`, which `sp stage` fetches: the dust map, the photo-z weights and
 # the stars of Gaia over the whole survey, DR3's magnitudes and colours, DR4's binaries.
 DUST_MAP = "sfd_ebv.fits"
-PHOTOZ_WEIGHTS = "frostz_bundle-v3-own.npz"
+PHOTOZ_WEIGHTS = "frostz_bundle-v4-own.npz"
 GAIA_DR3 = "gaia_dr3_unions.h5"
 GAIA_DR4 = "gaia_dr4_unions.h5"
 # Bounds within which an object is on a simulated CCD (2048 x 4612 without
