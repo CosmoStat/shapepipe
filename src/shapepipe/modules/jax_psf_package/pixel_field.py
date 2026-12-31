@@ -1,8 +1,4 @@
-"""Alias for :mod:`tael.pixel_field`.
-
-@sc [decision:star_selection_psf.star_selection_box]
-@sc [decision:star_selection_psf.psf_star_background]
-"""
+"""Alias for :mod:`tael.pixel_field`."""
 
 import sys
 
