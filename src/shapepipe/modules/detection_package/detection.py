@@ -2,6 +2,9 @@
 
 Re-exports image-level detection and LDAC assembly from :mod:`sourcier.image`,
 and keeps ShapePipe's UNIONS single-exposure sky-subtraction helpers here.
+
+@sc [decision:detection.tile_detection]
+@sc [decision:detection.saturation_level]
 """
 
 import zlib
@@ -31,6 +34,7 @@ from shapepipe.modules.detection_package.native_detection import (
     load_gaia_stars,
 )
 from shapepipe.modules.tractor_package import tile
+from shapepipe.utilities import detection
 
 
 @njit(cache=True)
