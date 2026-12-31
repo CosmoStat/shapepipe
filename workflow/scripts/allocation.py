@@ -162,6 +162,7 @@ PSF_HEADER_KEYS = ("POLDEG1", "ACCEPTED", "CHI2", "PSF_FWHM", "PSFREG_P",
                    "JPSF_TZ2", "JPSF_DU1", "JPSF_DU2",
                    "JPSF_TPS", "JPSF_RBL", "JPSF_RVD",
                    "JPSF_G1", "JPSF_G2",
+                   "JPSF_NTR", "JPSF_NGL", "JPSF_2P",
                    "RSV_N", "RSV_DG", "RSV_DT", "RSV_OK")
 PUBLISHED = ("products", "psf_headers.json", "psf_gate.json", "logs/sp.log",
              "STATUS.json", "COMPLETE.json", "MANIFEST.sha256")
