@@ -69,8 +69,11 @@ def coadd_psf_grid(
     star_thresh=22,
     chi2_thresh=2.0,
     reserve_verdict=True,
-    eval_psf=evaluate_psfex,
+    eval_psf=None,
 ):
+    """Coadd PSF on an ``n_grid x n_grid`` lattice using ``evaluate_psfex``."""
+    if eval_psf is None:
+        eval_psf = evaluate_psfex
     return _pf.coadd_psf_grid(
         tile_wcs,
         tile_shape,
@@ -84,12 +87,16 @@ def coadd_psf_grid(
     )
 
 
-def tile_filtered(image, weight, wcs, ccds, eval_psf=evaluate_psfex, **gates):
+def tile_filtered(image, weight, wcs, ccds, eval_psf=None, **gates):
     """A tile's PSF-filtered image and mean PSF.
 
     @sc [decision:detection.detection_kernel]
     """
-    return _pf.tile_filtered(image, weight, wcs, ccds, eval_psf=eval_psf, **gates)
+    if eval_psf is None:
+        eval_psf = evaluate_psfex
+    return _pf.tile_filtered(
+        image, weight, wcs, ccds, eval_psf=eval_psf, **gates
+    )
 
 
 def _default_wing_fn(stamps):
@@ -109,9 +116,14 @@ def coadd_r_psfs(
     n_cell=10,
     max_groups=480,
     wing=True,
-    eval_psf=evaluate_psfex,
-    wing_fn=_default_wing_fn,
+    eval_psf=None,
+    wing_fn=None,
 ):
+    """Build grouped r-band coadd PSFs using ``evaluate_psfex`` and wings."""
+    if eval_psf is None:
+        eval_psf = evaluate_psfex
+    if wing and wing_fn is None:
+        wing_fn = _default_wing_fn
     return _pf.coadd_r_psfs(
         tile_wcs,
         tile_shape,

@@ -9,8 +9,9 @@ import numpy as np
 from astropy.io import fits
 from astropy.wcs.wcs import InvalidCoordinateError
 
-from shapepipe.pipeline.sqlite_store import read_sqlitedict
 from sourcier.geometry import active_ccd_bounds, ccd_candidate_mask
+
+from shapepipe.pipeline.sqlite_store import read_sqlitedict
 
 
 def epochs(numbers, ra, dec, header, f_wcs_path, ccd_size, w_log=None):

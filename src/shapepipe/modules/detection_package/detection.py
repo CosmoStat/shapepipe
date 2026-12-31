@@ -32,6 +32,7 @@ from shapepipe.modules.detection_package.native_detection import (
 )
 from shapepipe.modules.tractor_package import tile
 
+
 @njit(cache=True)
 def _mask_disks(mask, xs, ys, radius):
     """Set circular disks of ``radius`` pixels around ``(xs, ys)`` to False."""
