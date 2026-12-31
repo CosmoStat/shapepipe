@@ -304,7 +304,7 @@ def _get_spatial_prior_eig(
     camera: CameraGeometry = MEGACAM,
 ):
     """Precompute and cache eigendecompositions of the (6*N_CCD)x(6*N_CCD) spatial priors."""
-    key = (camera.name, tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms))
+    key = (camera.name, int(camera.fp_poly_degree), tuple(ccd_rms_shape), tuple(ccd_rms_size), float(fp_poly_rms))
     if key in _SPATIAL_PRIOR_CACHE:
         return _SPATIAL_PRIOR_CACHE[key]
 
