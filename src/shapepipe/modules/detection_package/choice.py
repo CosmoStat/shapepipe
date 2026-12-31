@@ -1,5 +1,6 @@
-"""Two-filter PSF-matched choice rule (re-exported from ``sourcier``)."""
+"""Alias for :mod:`sourcier.choice`."""
 
-from sourcier import choice as _choice
+import sys
+from sourcier import choice as _mod
 
-globals().update({k: v for k, v in vars(_choice).items() if not k.startswith("__")})
+sys.modules[__name__] = _mod

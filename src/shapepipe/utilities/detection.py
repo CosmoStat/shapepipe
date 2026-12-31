@@ -1,5 +1,6 @@
-"""Source detection, flood-fill segmentation, and measurement (re-exported from ``sourcier``)."""
+"""Alias for :mod:`sourcier.core`."""
 
-from sourcier import core as _core
+import sys
+from sourcier import core as _mod
 
-globals().update({k: v for k, v in vars(_core).items() if not k.startswith("__")})
+sys.modules[__name__] = _mod
