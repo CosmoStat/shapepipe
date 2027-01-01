@@ -738,7 +738,7 @@ class ExposureWCSLog(dict):
 
     def names(self):
         """Every exposure in the log, in sorted order."""
-        return sorted(self._db.keys())
+        return sorted(k for k in self._db.keys() if k != "TILE_ID")
 
     def __missing__(self, exp_name):
         self[exp_name] = self._db[exp_name]
@@ -1727,25 +1727,26 @@ class JaxBackend(NumbaBackend):
             weight_source=weight_source,
             defect_weighting=defect_weighting,
         )
+        self._client = None
         if os.environ.get("SP_NGMIX_SERVER"):
             from shapepipe.modules.ngmix_package.batches import fit_remote
             from shapepipe.modules.ngmix_package.gpu_server import ServerClient
 
-            client = ServerClient(os.environ["SP_NGMIX_SERVER"])
-            run = lambda objs, cs, program="pipeline": fit_remote(  # noqa: E731
-                client, objs, cs, program
+            self._client = ServerClient(os.environ["SP_NGMIX_SERVER"])
+            self._run = lambda objs, cs, program="pipeline": fit_remote(  # noqa: E731
+                self._client, objs, cs, program
             )
         else:
             from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
 
-            run = JaxEngine().run
-        lock = Lock()
+            engine = JaxEngine()
+            lock = Lock()
 
-        def one_at_a_time(*args):
-            with lock:
-                return run(*args)
+            def one_at_a_time(*args):
+                with lock:
+                    return engine.run(*args)
 
-        self._run = one_at_a_time
+            self._run = one_at_a_time
 
     def detect(self, stamps, owners, counts=None):
         from ngmix.gexceptions import BootPSFFailure
@@ -1857,64 +1858,92 @@ class JaxBackend(NumbaBackend):
 
         @sc [decision:detection.per_image_detection]
         """
-        from shapepipe.modules.ngmix_package import aperture
         from shapepipe.modules.ngmix_package import per_image_detection as pid
         from shapepipe.modules.ngmix_package.batches import (
             TYPES,
+            aperture_band_columns,
+            fit_rows_remote_resident,
+            metacal_remote_keep,
             psf_epoch_fits,
             row_arrays,
+            row_ref_arrays,
             tag_band_result,
         )
 
-        mcal = self._run(objs, cen_sigmas, "metacal")
-        results = [None] * len(jobs)
-        psfs = {}
-        rows, row_cs, owners = [], [], []
-        for k, (job, o, m, hsc_obs) in enumerate(
-            zip(jobs, objs, mcal, hsc_obs_list)
-        ):
-            n_e, n = o["image"].shape[:2]
-            try:
-                reconv_fits, orig_fits = psf_epoch_fits(m, n_e)
-                psfs[k] = split_hsc_psf(job.stamp, reconv_fits, orig_fits)
-            except Exception as err:
-                results[k] = err
-                continue
-            c = (n - 1) / 2.0
-            wts, sigma = m["weights"][:n_e], m["sigma"][:n_e]
-            epochs = pid.stamp_epochs(o["jac"], o["offset"], (n, n))
-            r_names = fitted_epochs(job.stamp)
-            hsc = pid.hsc_epochs(hsc_obs, sigma, o["psf_offset"])
-            for row in job.rows:
-                bands, use, masks, origins = pid.prepare_row_for_stamp(
-                    row, epochs, r_names, (n, n), hsc
-                )
-                rows.append(row_arrays(
-                    m["images"][row["type"], use], wts[use] * ~masks,
-                    o["jac"][use], origins - c, sigma[use] ** 2,
-                    n_hsc=len(bands),
-                ))
-                row_cs.append(cen_sigmas[k])
-                owners.append((k, row, bands))
-        per_type = [[[] for _ in TYPES] for _ in objs]
-        if rows:
-            for (k, row, bands), arrays, fit in zip(
-                owners, rows, self._run(rows, row_cs, "fit_rows")
+        handles = []
+        loc = None
+        if self._client is not None:
+            mcal, handles, loc = metacal_remote_keep(self._client, objs, cen_sigmas)
+        else:
+            mcal = self._run(objs, cen_sigmas, "metacal")
+        try:
+            results = [None] * len(jobs)
+            psfs = {}
+            rows, row_cs, owners = [], [], []
+            for k, (job, o, m, hsc_obs) in enumerate(
+                zip(jobs, objs, mcal, hsc_obs_list)
             ):
-                tag_band_result(fit, bands).update(aperture.columns(
-                    arrays["image"], arrays["weight"], arrays["jac"],
-                    arrays["offset"], arrays["psf_irr"], arrays["band"],
-                    fit, bands,
-                ))
-                fit.update(pid.detection_columns(row))
-                per_type[k][row["type"]].append(fit)
-        for k in psfs:
-            reconv, orig = psfs[k]
-            results[k] = PerImageResult(
-                rows=pid.slot_rows(per_type[k], TYPES),
-                reconv=reconv, orig=orig,
-            )
-        return results
+                n_e, n = o["image"].shape[:2]
+                try:
+                    reconv_fits, orig_fits = psf_epoch_fits(m, n_e)
+                    psfs[k] = split_hsc_psf(job.stamp, reconv_fits, orig_fits)
+                except Exception as err:
+                    results[k] = err
+                    continue
+                c = (n - 1) / 2.0
+                sigma = m["sigma"][:n_e]
+                epochs = pid.stamp_epochs(o["jac"], o["offset"], (n, n))
+                r_names = fitted_epochs(job.stamp)
+                hsc = pid.hsc_epochs(hsc_obs, sigma, o["psf_offset"])
+                if self._client is not None:
+                    hid, obj_idx = loc[k]
+                    for row in job.rows:
+                        bands, use, masks, origins = pid.prepare_row_for_stamp(
+                            row, epochs, r_names, (n, n), hsc
+                        )
+                        rows.append(row_ref_arrays(
+                            hid, obj_idx, row["type"], use, masks,
+                            o["jac"][use], origins - c, sigma[use] ** 2,
+                            n_hsc=len(bands),
+                        ))
+                        row_cs.append(cen_sigmas[k])
+                        owners.append((k, row, bands))
+                else:
+                    wts = m["weights"][:n_e]
+                    for row in job.rows:
+                        bands, use, masks, origins = pid.prepare_row_for_stamp(
+                            row, epochs, r_names, (n, n), hsc
+                        )
+                        rows.append(row_arrays(
+                            m["images"][row["type"], use], wts[use] * ~masks,
+                            o["jac"][use], origins - c, sigma[use] ** 2,
+                            n_hsc=len(bands),
+                        ))
+                        row_cs.append(cen_sigmas[k])
+                        owners.append((k, row, bands))
+            per_type = [[[] for _ in TYPES] for _ in objs]
+            if rows:
+                fits = (
+                    fit_rows_remote_resident(self._client, rows, row_cs)
+                    if self._client is not None
+                    else self._run(rows, row_cs, "fit_rows")
+                )
+                for (k, row, bands), fit in zip(owners, fits):
+                    tag_band_result(fit, bands).update(
+                        aperture_band_columns(fit, bands)
+                    )
+                    fit.update(pid.detection_columns(row))
+                    per_type[k][row["type"]].append(fit)
+            for k in psfs:
+                reconv, orig = psfs[k]
+                results[k] = PerImageResult(
+                    rows=pid.slot_rows(per_type[k], TYPES),
+                    reconv=reconv, orig=orig,
+                )
+            return results
+        finally:
+            if handles and self._client is not None:
+                self._client.release(handles)
 
 
 def make_backend(name, per_image=False, **kwargs):

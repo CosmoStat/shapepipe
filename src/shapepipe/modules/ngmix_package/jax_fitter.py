@@ -303,6 +303,8 @@ def psf_template_flux_init(
     n_bands: int,
 ) -> jax.Array:
     """Exact linear PSF-template flux estimate per band (replaces ngmix PSFFluxFitter)."""
+    images = images.astype(jnp.float64)
+    weights = weights.astype(jnp.float64)
     det = jnp.maximum(psf_irr * psf_icc - psf_irc * psf_irc, DET_MIN)
     idet = 1.0 / det
     drr = psf_irr * idet
@@ -359,6 +361,8 @@ def fit_gauss_lm_batch(
     """
     M, E = images.shape[:2]
     P = 5 + n_bands
+    images = images.astype(jnp.float64)
+    weights = weights.astype(jnp.float64)
     ierrs = jnp.sqrt(jnp.maximum(weights, 0.0))
     n_valid_pix = jnp.sum(weights > 0.0, axis=(1, 2, 3)).astype(jnp.float64)
 
