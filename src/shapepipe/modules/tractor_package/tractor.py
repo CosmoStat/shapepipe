@@ -642,7 +642,7 @@ def prepare_hsc(
     try:
         if path is None:
             raise TooFewMatches(f"no Subaru {band} coadd in {hsc_dir}.")
-        coadd = HscCoadd(path, visit_psfs=visit_psfs)
+        coadd = HscCoadd(path, visit_psfs=visit_psfs) if visit_psfs else HscCoadd(path)
         if gaia_cat and len(ref):
             ra_star, dec_star, g_mag = load_gaia_stars(
                 str(gaia_cat), cat["XWIN_WORLD"], cat["YWIN_WORLD"]
