@@ -144,7 +144,10 @@ rule tile_photometry:
             forest=forest_dir(wc.tile)),
         parquet = lambda wc: tractor_phot(wc.tile),
         frostz_pq = lambda wc: frostz_sed(wc.tile),
-    priority: 60 * PHOTOMETRY_THREADS
+    # On a GPU node, keep tile_photometry below tile_ngmix so finished
+    # tiles run depth-first through ngmix -> make_cat instead of staging
+    # all photometry upfront and piling every tile_make_cat into a GPU-idle tail.
+    priority: (18 if JAX_SERVER else 60) * PHOTOMETRY_THREADS
     threads: PHOTOMETRY_THREADS
     retries: 1
     resources:
@@ -177,6 +180,8 @@ def _exposure_reader_env(tile):
     return env
 
 
+VIGNETS_THREADS = min(4, workflow.cores) if JAX_SERVER else 8
+
 # The PSF of each exposure at each galaxy.
 rule tile_vignets:
     input:
@@ -194,8 +199,8 @@ rule tile_vignets:
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
             env=_exposure_reader_env(wc.tile)),
-    priority: 240
-    threads: 8
+    priority: 30 * VIGNETS_THREADS
+    threads: VIGNETS_THREADS
     resources:
         mem_mb = lambda wc, attempt: 8000 * attempt,
     shell:
@@ -230,7 +235,7 @@ rule tile_ngmix:
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
                  "NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}),
-    priority: 20
+    priority: 25 if JAX_SERVER else 20
     threads: 1
     retries: 2
     resources:
