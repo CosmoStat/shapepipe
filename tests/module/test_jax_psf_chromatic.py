@@ -7,11 +7,11 @@ import jax
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package.colour_term import (
+from tael.colour_term import (
     MEGACAM_CALIBRATED,
     evaluate_chromatic_3_from_header,
 )
-from shapepipe.modules.jax_psf_package.chromatic import (
+from tael.chromatic import (
     MEGACAM_CALIBRATED as CHROMATIC_CALIBRATED,
     REF_BLN_MEAN_PSF_STAR,
     REF_VDCR_MEAN_PSF_STAR,
@@ -121,7 +121,7 @@ def test_observing_geometry_zenith_and_parallactic_parity():
 def test_brighter_fatter_slope_beside_the_colour_shift():
     """Colour correlates with magnitude: with the colour's shift taken off, the slope with
     flux comes out as drawn, outliers and an offset notwithstanding."""
-    from shapepipe.modules.jax_psf_package.gp_kernel import huber_slopes_with_offset
+    from tael.gp_kernel import huber_slopes_with_offset
 
     rng = np.random.default_rng(12345)
     n = 1200
@@ -142,11 +142,11 @@ def test_brighter_fatter_slope_beside_the_colour_shift():
 def test_chromatic_header_guardrails_and_single_mean_star_source():
     """Single mean-star source of truth, case-insensitive NONE,
     and safe handling of empty/invalid HA and AIRMASS header cards."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         MEAN_STAR_BLN_644,
         MEAN_STAR_VDCR,
     )
-    from shapepipe.modules.jax_psf_package.chromatic import (
+    from tael.chromatic import (
         exposure_geometry_from_header,
     )
 
@@ -182,7 +182,7 @@ def test_refraction_sign_magnitude_and_seeing_dilution():
 
     # DESI stellar V_DCR(b_ln) locus: strictly monotonic, consistent with MEAN_STAR_VDCR,
     # and flatter across early-M TiO bands than K dwarfs or late-M dwarfs.
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         MEAN_STAR_BLN_644,
         MEAN_STAR_VDCR,
         STAR_BLN_VDCR,

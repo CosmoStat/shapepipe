@@ -3,7 +3,7 @@
 import numpy as np
 import pytest
 
-from shapepipe.modules.jax_psf_package import first_stage as fs
+from tael import first_stage as fs
 
 ARCSEC = 1 / 3600
 

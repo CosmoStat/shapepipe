@@ -1,26 +1,7 @@
-"""PIXEL-LEVEL PSF PACKAGE.
+"""PERSISTENT MULTI-MODULE GPU SERVER PACKAGE.
 
-One Fisher-optimal PSF model of the pixels of an exposure's stars across all 40
-MegaCam CCDs, without PSFEx or HSM:
-
-- ``data``: load star vignettes, masks, focal-plane coordinates, and observing geometry,
-- ``pixel_field``: Stage-1 40-CCD non-affine pixel field and leftover-sky removal,
-- ``gp_kernel``: Stage-2 cross-CCD Fisher Gaussian process, brighter-fatter, and Empirical Bayes,
-- ``chromatic``, ``colour_term``: MegaCam WFC chromatic optics, Maunakea differential
-  refraction, and seeing dilution of achromatic ellipticity (constants in
-  ``colour_term.MEGACAM_CALIBRATED``),
-- ``render``: Lanczos rendering and adaptive moments in JAX, on CPU and GPU,
-- ``pipeline``: end-to-end exposure fit writing PSFEx-compatible ``.psf`` files.
+The pixel-level chromatic PSF model lives in the external :mod:`tael` package.
+This package retains only :mod:`~shapepipe.modules.jax_psf_package.gpu_server`,
+ShapePipe's persistent Unix-socket GPU daemon shared by PSF fitting, Tractor
+photometry, and ``frostz`` photo-z.
 """
-
-from shapepipe.modules.jax_psf_package.data import (
-    ExposureData,
-    load_exposure_from_files,
-    load_exposure_from_tar,
-)
-
-__all__ = [
-    "ExposureData",
-    "load_exposure_from_files",
-    "load_exposure_from_tar",
-]

@@ -1374,7 +1374,7 @@ class TractorPhotometry:
         # and zero second JAX/CUDA cold-start).
         if self.frostz_bundle_path is not None:
             from shapepipe.modules.frostz_package import load_bundle
-            from shapepipe.modules.jax_psf_package.colour_term import (
+            from tael.colour_term import (
                 galaxy_ur_spectral_moments,
             )
 

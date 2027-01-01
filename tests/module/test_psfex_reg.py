@@ -2,8 +2,8 @@
 
 import numpy as np
 
-from shapepipe.modules.jax_psf_package.pipeline import PRIORS
-from shapepipe.modules.psfex_reg_package.psfex_reg import (
+from tael.pipeline import PRIORS
+from tael.psfex_reg import (
     local_to_global,
     psfex_to_ortho_matrix,
 )

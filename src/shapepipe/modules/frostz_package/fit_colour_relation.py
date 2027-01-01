@@ -15,7 +15,7 @@ from typing import Iterable
 import h5py
 import numpy as np
 
-from shapepipe.modules.jax_psf_package.colour_term import (
+from tael.colour_term import (
     GALAXY_MAG_BLN_HSC_G,
     GALAXY_MAG_BLN_HSC_Z,
     GALAXY_MAG_KNOTS,

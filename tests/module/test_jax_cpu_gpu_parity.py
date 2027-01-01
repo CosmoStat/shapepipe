@@ -31,7 +31,7 @@ import numpy as np
 import pytest
 
 from shapepipe.modules.frostz_package.frostz import MOMENTS, FrostzBundle
-from shapepipe.modules.jax_psf_package import gp_kernel, pipeline
+from tael import gp_kernel, pipeline
 from shapepipe.modules.ngmix_package.gpu_server import Server
 from shapepipe.modules.ngmix_package.ngmix import (
     METACAL_TYPES,

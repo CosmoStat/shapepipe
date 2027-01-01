@@ -31,7 +31,7 @@ GAIA_DR4 = "gaia_dr4_unions.h5"
 # @sc [decision:detection.epoch_membership_ccd_bounds]
 IMAGE_SIMS_CCD_SIZE = "0,2047,0,4611"
 # psfex_reg_prior: the PSFs fitted to the pixels, each with the same model without
-# its colour term. tests/module/test_psfex_reg.py holds them to jax_psf_package/pipeline.py.
+# its colour term. tests/module/test_psfex_reg.py holds them to tael.pipeline.
 PIXEL_PSF_PRIORS = {
     "rung2_nonaffine": "rung2_nonaffine",
     "stack5": "rung2_nonaffine",

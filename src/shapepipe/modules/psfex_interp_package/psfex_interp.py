@@ -66,7 +66,7 @@ def load_tile_sed(
     """
     if not frostz_sed and not chromatic:
         return None
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         galaxy_fallback_spectral_moments,
         redden_moments,
     )
@@ -393,7 +393,7 @@ class PSFExInterpolator(object):
             reserve-star verdict (``RSV_OK = F``)
         star_field_slot : int, optional
             For a model with a star field
-            (:mod:`~shapepipe.modules.psfex_reg_package.star_field`), which of
+            (:mod:`tael.star_field`), which of
             its ``*_SLOT`` to evaluate (default ``GALAXY_SLOT``)
 
         Returns
@@ -558,7 +558,7 @@ class PSFExInterpolator(object):
         if self.interp_PSFs is None:
             chrom_sed = None
             if self._gaia_cat:
-                from shapepipe.modules.jax_psf_package.colour_term import (
+                from tael.colour_term import (
                     gaia_star_spectral_moments,
                     load_exposure_gaia_colours,
                 )
