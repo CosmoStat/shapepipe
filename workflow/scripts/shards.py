@@ -351,6 +351,21 @@ def _count_unclaimed(root, queue_dir):
     return sum(1 for f in d.glob("shard_*") if not f.suffix) if d.is_dir() else 0
 
 
+def _has_tile_kind(root):
+    """Whether any configured node kind in this campaign runs `phase: tile`."""
+    jobs_dir = root / "jobs"
+    if not jobs_dir.is_dir():
+        return False
+    for f in jobs_dir.glob("*.yaml"):
+        try:
+            doc = yaml.safe_load(f.read_text()) or {}
+        except Exception:
+            continue
+        if (doc.get("shards") or {}).get("phase") == "tile":
+            return True
+    return False
+
+
 def cmd_take(run_cfg):
     """In a job: take the next ready shards and run them, side by side, each on its share of
     the cores. A share whose shard is complete takes the next, while the job has twice the
@@ -377,6 +392,8 @@ def cmd_take(run_cfg):
     if spec.get("min_free_gb"):
         allocation.decline_full_node(n * float(spec["min_free_gb"]))
 
+    has_tile_kind = _has_tile_kind(root)
+
     def pick_next():
         if phase == "all":
             s = take_next(root, job, "queue")
@@ -388,13 +405,15 @@ def cmd_take(run_cfg):
             s = take_next(root, job, "queue_ready")
             return (s, "tile", "queue_ready") if s else None
         if phase == "auto":
-            if _count_unclaimed(root, "queue_ready") < max_ready:
+            ready_n = _count_unclaimed(root, "queue_ready")
+            if ready_n < max_ready:
                 if s := take_next(root, job, "queue"):
                     return (s, "prep", "queue")
             if s := take_next(root, job, "queue"):
                 return (s, "all", "queue")
-            if s := take_next(root, job, "queue_ready"):
-                return (s, "tile", "queue_ready")
+            if not has_tile_kind or ready_n > max_ready:
+                if s := take_next(root, job, "queue_ready"):
+                    return (s, "tile", "queue_ready")
             return None
         sys.exit(f"sp: invalid shards.phase={phase!r}; expected all, prep, tile, or auto")
 
@@ -591,7 +610,9 @@ class Stream:
         lists = {s: {p.name for e in self.exposures(s) or ()
                      for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])} for s in active}
         needed = set().union(*lists.values())
-        if self.two_phase and self.prep_store.is_dir():
+        # A fetch that has not said yet which exposures it needs may need any.
+        known = all(self.exposures(s) is not None for s in self.fetching)
+        if self.two_phase and self.prep_store.is_dir() and known:
             needed_exp_ids = {e for s in active for e in self.exposures(s) or ()}
             prep_store.prune_unused(self.prep_store, needed_exp_ids, active)
         # What has come of the shards on their way is in the room kept for them.
@@ -601,8 +622,6 @@ class Stream:
                    and self.shard_of.get(name) not in coming)
         limit = 1e9 * (self.images_gb - self.GB_PER_TILE * sum(
             len(self.c.shards[s]) for s in coming))
-        # A fetch that has not said yet which exposures it needs may need any.
-        known = all(self.exposures(s) is not None for s in self.fetching)
         for path in sorted(files, key=lambda p: files[p].st_mtime):
             name = path.name.removeprefix(".part.")
             of = self.shard_of.get(name)
@@ -621,11 +640,17 @@ class Stream:
         self.prep_ready, self.prep_taken = c.handed_ready()
         queued = c.queued()
         # The shared disk shows this machine what a job wrote in a folder minutes late,
-        # but at once after a write from here.
-        for s, job in (*self.taken.items(), *self.prep_taken.items()):
-            if job not in queued:
-                (mine := c.root / s / ".look").touch()
-                mine.unlink()
+        # but at once after a write from here. Refresh shard dirs and both queue dirs
+        # before concluding any ended job failed.
+        ended = [s for s, job in (*self.taken.items(), *self.prep_taken.items())
+                 if job not in queued]
+        if ended:
+            for d in (*(c.root / s for s in ended), c.root / "queue", c.root / "queue_ready"):
+                if d.is_dir():
+                    (mine := d / ".look").touch()
+                    mine.unlink(missing_ok=True)
+            self.ready, self.taken = c.handed()
+            self.prep_ready, self.prep_taken = c.handed_ready()
         for s in self.find_done():
             lost = c.status(s).get("compressed") is False
             print(f"[done] {s}" + (f", but not all its images were compressed: "
@@ -705,8 +730,12 @@ class Stream:
         elsewhere = {s for s in c.shards if self.claims and self.claims.done(s)}
         waiting = [s for s in self.order
                    if s not in self.done | active | self.set_aside() | elsewhere]
+        claimable_waiting = (
+            [s for s in waiting if self.claims.mine(s) or self.claims.free(s)]
+            if self.claims else waiting
+        )
         unprepped_remaining = (
-            len(waiting) + len(self.fetching) + len(self.ready) + len(self.taken)
+            len(claimable_waiting) + len(self.fetching) + len(self.ready) + len(self.taken)
         )
         has_tile_kind = any(
             (kcfg["shards"].get("phase") or "all") == "tile" for kcfg in c.kinds.values()

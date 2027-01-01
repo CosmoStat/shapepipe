@@ -1131,6 +1131,145 @@ def test_prep_store_saves_restores_and_prunes_exposures(tmp_path):
         full / f"work/exp/{sh}/{exp}/manifests/exp_psf.json"
     ).stat().st_mtime
 
+    # Orphaned .part.* archives/dirs from killed prep jobs are pruned when inactive,
+    # while active .part.* files are left untouched.
+    active_part = store / "exp" / sh / f".part.{exp}.9999.tar.zst"
+    orphan_part = store / "exp" / sh / ".part.9999999.9999.tar.zst"
+    orphan_shard_part = store / "shards" / ".part.shard_99999.9999"
+    active_part.write_text("in-flight")
+    orphan_part.write_text("orphan")
+    orphan_shard_part.mkdir(parents=True)
+    prep_store.prune_unused(store, needed_exps={exp}, active_shards={FIRST})
+    assert active_part.exists()
+    assert not orphan_part.exists()
+    assert not orphan_shard_part.exists()
+
     prep_store.prune_unused(store, needed_exps=set(), active_shards=set())
     assert prep_store.find_exp_archive(store, exp) is None
+    assert not active_part.exists()
     assert not (store / "shards" / FIRST).exists()
+
+
+def test_two_phase_tail_relaxes_with_other_machine_claims(stream):
+    """When the only remaining unprepped shard is claimed by another machine,
+    min_ready relaxes to 1 so our last prepared shard does not deadlock."""
+    class OtherClaims:
+        def __init__(self, mine_set, other_set, done_set):
+            self._mine, self._other, self._done = mine_set, other_set, done_set
+
+        def seen(self):
+            pass
+
+        def mine(self, s):
+            return s in self._mine
+
+        def free(self, s):
+            return s not in self._mine and s not in self._other and s not in self._done
+
+        def done(self, s):
+            return s in self._done
+
+        def give_up(self, s):
+            pass
+
+    s = stream.start(
+        shards={"ahead": 4, "images_gb": 100},
+        nodes={
+            "cpu": {"shards": {"phase": "prep", "jobs": 1}},
+            "gpu": {"shards": {"phase": "tile", "jobs": 1, "min_ready": 2}},
+        },
+    )
+    root = s.c.root
+    for done_s in (A, B):
+        (root / done_s).mkdir(exist_ok=True)
+        (root / done_s / "COMPLETE.json").write_text("{}\n")
+    (root / "queue_ready").mkdir(exist_ok=True)
+    (root / "queue_ready" / C).touch()
+    # C is ours (prepared); D is claimed by another machine (neither mine nor free).
+    s.claims = OtherClaims(mine_set={C}, other_set={D}, done_set={A, B})
+    s.claims_read = shards.time.time()
+    s.step()
+    assert stream.submitted == ["gpu"]
+
+
+def test_cmd_take_auto_preserves_gpu_buffer_when_tile_kind_exists(tmp_path, monkeypatch):
+    """When a `tile` (GPU) kind exists, CPU `auto` jobs leave `queue_ready/`
+    alone up to `max_ready` and drain only overflow above `max_ready`."""
+    c = _campaign(
+        tmp_path, monkeypatch,
+        nodes={
+            "cpu": {"shards": {"phase": "auto", "max_ready": 2, "each_job": 1}},
+            "gpu": {"shards": {"phase": "tile", "min_ready": 2, "each_job": 1}},
+        },
+    )
+    c.write_jobs()
+    for s in (FIRST, SECOND, THIRD):
+        c.write_shard(s) if s in c.shards else (c.root / s).mkdir()
+    # 2 prepared shards (<= max_ready=2) and empty queue/: CPU auto takes nothing.
+    (c.root / "queue_ready" / FIRST).touch()
+    (c.root / "queue_ready" / SECOND).touch()
+    monkeypatch.setenv("SLURM_JOB_ID", "11")
+    monkeypatch.setenv("SLURM_JOB_END_TIME", "200")
+    monkeypatch.delenv("SLURM_TMPDIR", raising=False)
+    monkeypatch.setattr(shards.allocation, "allocation_mem_mb", lambda: 1000)
+    monkeypatch.setattr(shards.os, "sched_getaffinity", lambda pid: {0, 1})
+    monkeypatch.setattr(shards.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(shards.gpu_servers, "gpus", lambda: [])
+
+    seen = []
+
+    class Run:
+        def __init__(self, cmd, env):
+            phase = cmd[cmd.index("--phase") + 1] if "--phase" in cmd else "all"
+            shard = Path(cmd[-1]).parent
+            seen.append((shard.name, phase))
+            self.shard = shard
+
+        def poll(self):
+            self.returncode = 0
+            (self.shard / "COMPLETE.json").touch()
+            return 0
+
+    monkeypatch.setattr(shards.subprocess, "Popen", Run)
+    assert shards.cmd_take(c.root / "jobs" / "cpu.yaml") == 0
+    assert seen == []
+
+    # Add a 3rd prepared shard (> max_ready=2): CPU auto drains exactly 1 shard
+    # and leaves 2 prepared shards for the GPU.
+    (c.root / "queue_ready" / THIRD).touch()
+    assert shards.cmd_take(c.root / "jobs" / "cpu.yaml") == 0
+    assert len(seen) == 1 and seen[0][1] == "tile"
+    assert shards._count_unclaimed(c.root, "queue_ready") == 2
+
+
+def test_look_refreshes_queue_ready_before_failing_prep(stream, monkeypatch):
+    """If the first directory listing missed a finished prep job's queue_ready/
+    entry due to shared-filesystem caching, look() refreshes queue dirs via
+    `.look` and does not falsely count the shard as failed."""
+    s = stream.start(
+        shards={"ahead": 4, "images_gb": 100},
+        nodes={
+            "cpu": {"shards": {"phase": "prep", "jobs": 1}},
+            "gpu": {"shards": {"phase": "tile", "jobs": 1, "min_ready": 1}},
+        },
+    )
+    root = s.c.root
+    (root / A).mkdir(exist_ok=True)
+    (root / "queue" / f"{A}.999").touch()
+    (root / "queue_ready").mkdir(exist_ok=True)
+
+    calls = {"ready": 0}
+    orig_handed_ready = s.c.handed_ready
+
+    def stale_then_fresh():
+        calls["ready"] += 1
+        if calls["ready"] == 1:
+            return set(), {}  # stale NFS cache before `.look` touch
+        (root / "queue_ready" / A).touch()
+        return orig_handed_ready()
+
+    monkeypatch.setattr(s.c, "handed_ready", stale_then_fresh)
+    s.look()
+    assert s.failed[A] == 0
+    assert A in s.prep_ready
+    assert not (root / "queue" / f"{A}.999").exists()

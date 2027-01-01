@@ -238,16 +238,30 @@ def prune_unused(store: Path, needed_exps: set[str], active_shards: set[str]) ->
     """Delete prepared archives and shard metadata no longer needed by any active shard."""
     exp_root = store / "exp"
     if exp_root.is_dir():
-        for p in exp_root.glob("*/*.tar*"):
-            if p.name.startswith("."):
+        for prefix_dir in exp_root.iterdir():
+            if not prefix_dir.is_dir():
                 continue
-            exp_id = p.name.split(".", 1)[0]
-            if exp_id not in needed_exps:
-                p.unlink(missing_ok=True)
+            for p in prefix_dir.iterdir():
+                if not p.is_file():
+                    continue
+                if p.name.startswith(".part."):
+                    parts = p.name.split(".", 3)
+                    exp_id = parts[2] if len(parts) > 2 else ""
+                elif p.name.startswith("."):
+                    continue
+                else:
+                    exp_id = p.name.split(".", 1)[0]
+                if exp_id and exp_id not in needed_exps:
+                    p.unlink(missing_ok=True)
     shards_root = store / "shards"
     if shards_root.is_dir():
         for p in shards_root.iterdir():
-            if p.name.startswith("."):
+            if p.name.startswith(".part."):
+                parts = p.name.split(".", 3)
+                shard_id = parts[2] if len(parts) > 2 else ""
+            elif p.name.startswith("."):
                 continue
-            if p.name not in active_shards:
+            else:
+                shard_id = p.name
+            if shard_id and shard_id not in active_shards:
                 shutil.rmtree(p, ignore_errors=True)

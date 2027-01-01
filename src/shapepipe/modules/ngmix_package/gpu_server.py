@@ -302,6 +302,8 @@ class Server:
         self.ready_q = queue.Queue(maxsize=3)
         self.inflight = queue.Queue(maxsize=4)
         self.scatter_pool = ThreadPoolExecutor(max_workers=4)
+        self._in_serve = False
+        self._scatter_error = None
         self._prep_started = False
         self._prep_lock = threading.Lock()
         self._res_lock = threading.Lock()
@@ -490,12 +492,12 @@ class Server:
         epoch_idx = packed["epoch_idx"]
         mask_bits = packed["mask_bits"]
         uniq = list(res_refs.keys())
+        live = [h for h in uniq if res_refs[h] is not None]
+        if not live:
+            return None, None
 
         if len(uniq) == 1:
-            entry = res_refs[uniq[0]]
-            if entry is None:
-                return None, None
-            mims, mwts, _, on_dev = entry
+            mims, mwts, _, on_dev = res_refs[live[0]]
             if on_dev:
                 return _get_gather_single_fn(n)(
                     mims, mwts,
@@ -507,16 +509,16 @@ class Server:
             return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask_bits))
 
         # Multi-handle batch (pooling across tiles/chunks/buckets): gather each
-        # handle using canonical padded slice lengths into fixed-shape batch buffers.
+        # live handle using canonical padded slice lengths into fixed-shape batch
+        # buffers. Rows whose client disconnected and released its handle remain
+        # zero-weighted so surviving clients in the same batch still finish.
         batch, n_e = epoch_idx.shape
-        first = next((res_refs[h] for h in uniq if res_refs[h] is not None), None)
-        if first is None:
-            return None, None
-        if all(res_refs[h] is not None and res_refs[h][3] for h in uniq):
+        first = res_refs[live[0]]
+        if all(res_refs[h][3] for h in live):
             scatter_fn = _get_scatter_gather_fn(n)
             images = jnp.zeros((batch, n_e, n, n), dtype=first[0].dtype)
             weights = jnp.zeros((batch, n_e, n, n), dtype=first[1].dtype)
-            for h in uniq:
+            for h in live:
                 mims, mwts, _, _ = res_refs[h]
                 sel = np.flatnonzero(hids == h)
                 p = _gather_pad_size(len(sel), batch)
@@ -536,11 +538,8 @@ class Server:
 
         im_host = np.zeros((batch, n_e, n, n), dtype=first[0].dtype)
         wt_host = np.zeros((batch, n_e, n, n), dtype=first[1].dtype)
-        for h in uniq:
-            entry = res_refs[h]
-            if entry is None:
-                return None, None
-            mims, mwts, _, on_dev = entry
+        for h in live:
+            mims, mwts, _, on_dev = res_refs[h]
             sel = np.flatnonzero(hids == h)
             oi = obj_idx[sel, None]
             st = shear_type[sel, None]
@@ -591,17 +590,21 @@ class Server:
         meta_to_send = None
         hid_to_send = None
         with req.out_lock:
-            if req.out is None:
-                req.out_meta, req.out_fd, req.out_mm, req.out = _alloc_shm(
-                    self.shm_dir, req.n, out_host
-                )
-            for k, v in out_host.items():
-                req.out[k][s:s + c] = v[off:off + c]
-            req.done += c
-            if req.done == req.n:
-                meta_to_send = req.out_meta
-                hid_to_send = req.hid
-                req.close_out(unlink=False)
+            try:
+                if req.out is None:
+                    req.out_meta, req.out_fd, req.out_mm, req.out = _alloc_shm(
+                        self.shm_dir, req.n, out_host
+                    )
+                for k, v in out_host.items():
+                    req.out[k][s:s + c] = v[off:off + c]
+                req.done += c
+                if req.done == req.n:
+                    meta_to_send = req.out_meta
+                    hid_to_send = req.hid
+                    req.close_out(unlink=False)
+            except BaseException:
+                req.close_out(unlink=True)
+                raise
         if meta_to_send is not None:
             payload = (meta_to_send, hid_to_send) if hid_to_send is not None else meta_to_send
             try:
@@ -699,21 +702,35 @@ class Server:
                     if req.res_received == req.n:
                         req.hid = self._finalize_resident(req)
                 self.scatter_pool.submit(
-                    self._scatter_piece, req, s, c, out_host, off
+                    self._scatter_task, req, s, c, out_host, off
                 )
                 off += c
+
+    def _restart_process(self, exc):
+        """Log a fatal worker exception and replace the server process."""
+        traceback.print_exception(type(exc), exc, exc.__traceback__)
+        print("gpu_server: worker thread failed; restarting", flush=True)
+        sys.stderr.flush()
+        os.execv(sys.executable, [
+            sys.executable, "-m", "shapepipe.modules.ngmix_package.gpu_server",
+            *sys.argv[1:]])
+
+    def _scatter_task(self, req, s, c, out_host, off):
+        """Write one result slice on the scatter pool, restarting on fatal errors."""
+        try:
+            self._scatter_piece(req, s, c, out_host, off)
+        except Exception as exc:
+            self._scatter_error = exc
+            if self._in_serve:
+                self._restart_process(exc)
+            raise
 
     def or_restart(self, loop):
         """Run a device thread; replace the process with a new server if it fails."""
         try:
             loop()
-        except Exception:
-            traceback.print_exc()
-            print("gpu_server: device thread failed; restarting", flush=True)
-            sys.stderr.flush()
-            os.execv(sys.executable, [
-                sys.executable, "-m", "shapepipe.modules.ngmix_package.gpu_server",
-                *sys.argv[1:]])
+        except Exception as exc:
+            self._restart_process(exc)
 
     def write_stats(self):
         s = dict(self.stats, wall_s=time.time() - self.stats["start"])
@@ -724,6 +741,7 @@ class Server:
         os.replace(tmp, self.stats_path)
 
     def serve(self):
+        self._in_serve = True
         if os.path.exists(self.path):
             os.unlink(self.path)
         shutil.rmtree(self.shm_dir, ignore_errors=True)
