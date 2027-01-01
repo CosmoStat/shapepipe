@@ -6,10 +6,10 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 
-from shapepipe.modules.jax_psf_package import pipeline as jax_pipe
+from tael import pipeline as jax_pipe
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
-from shapepipe.modules.psfex_reg_package import psfex_reg as reg
-from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
+from tael import psfex_reg as reg
+from tael import star_fit as sf_fit
 
 def _write_star_ldac(
     path: Path,

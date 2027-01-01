@@ -16,16 +16,16 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from shapepipe.modules.jax_psf_package.colour_term import (
+from tael.colour_term import (
     MEAN_STAR_BLN_644,
     MEAN_STAR_VDCR,
 )
 from shapepipe.modules.jax_psf_package.gpu_server import submit_to_server
-from shapepipe.modules.jax_psf_package.pipeline import write_jax_star_field
-from shapepipe.modules.jax_psf_package.render import model_basis_derivatives
+from tael.pipeline import write_jax_star_field
+from tael.render import model_basis_derivatives
 from shapepipe.modules.psfex_interp_package import psfex_interp
 from shapepipe.modules.psfex_interp_package.psfex_interp import PSFExInterpolator
-from shapepipe.modules.psfex_reg_package import star_field as sf
+from tael import star_field as sf
 from shapepipe.modules.psfex_reg_runner import fit_psf, psfex_reg_runner
 from shapepipe.pipeline.config import CustomParser, SetUpParser
 from workflow.scripts import run_config
@@ -312,7 +312,7 @@ def test_a_colour_term_without_colours_is_the_model_without_one(tmp_path):
     """What lets one default serve real photometry, a single band and simulated
     images: without star colours, stack5 fits the model the workflow runs in its
     place, to rounding."""
-    from shapepipe.modules.jax_psf_package.pipeline import (
+    from tael.pipeline import (
         run_standalone_rung2_exposure,
     )
 
@@ -342,7 +342,7 @@ def test_a_colour_term_without_colours_is_the_model_without_one(tmp_path):
 
 
 def test_standalone_rung2_and_validation_and_server_roundtrip(tmp_path):
-    from shapepipe.modules.jax_psf_package.pipeline import (
+    from tael.pipeline import (
         run_standalone_rung2_exposure,
     )
 
@@ -462,7 +462,7 @@ def test_too_few_stars_writes_rejected_psf_and_drops_exposure(tmp_path, monkeypa
     build_forest drop it cleanly instead of failing exp_psf."""
     import sqlite3
 
-    from shapepipe.modules.jax_psf_package.pipeline import (
+    from tael.pipeline import (
         run_standalone_rung2_exposure,
     )
     from workflow.scripts import allocation, build_forest, completeness, persist_exp
@@ -698,7 +698,7 @@ def test_the_exposure_log_names_the_star_colour_source(tmp_path, key, source, wi
 def test_a_ccd_past_the_edge_of_the_gaia_colours_keeps_its_validation(tmp_path):
     """The fit reads the colours of the whole exposure and refuses a table that
     misses it; one CCD of it off the table validates without star colours."""
-    from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
+    from tael.pipeline import run_standalone_rung2_exposure
 
     rng = np.random.default_rng(7)
     train, reserve = (tmp_path / f"star_split_ratio_{r}-2236653-5.fits" for r in (90, 10))
@@ -723,7 +723,7 @@ def test_a_ccd_past_the_edge_of_the_gaia_colours_keeps_its_validation(tmp_path):
 
 def test_sky_left_in_the_stamps_does_not_change_a_held_out_stars_size(tmp_path):
     """The fit takes a star's leftover sky off and validation takes off the same."""
-    from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
+    from tael.pipeline import run_standalone_rung2_exposure
 
     rng = np.random.default_rng(11)
     names = {r: f"star_split_ratio_{r}-2236653-5.fits" for r in (90, 10)}
@@ -769,7 +769,7 @@ def test_each_star_gets_its_own_sky_back(tmp_path):
 
 
 def test_the_stars_of_two_exposures_are_refused():
-    from shapepipe.modules.jax_psf_package.data import load_exposure_from_files
+    from tael.data import load_exposure_from_files
 
     with pytest.raises(ValueError, match="3141866, 3141867"):
         load_exposure_from_files(

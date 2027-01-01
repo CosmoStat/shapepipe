@@ -13,7 +13,7 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from sqlitedict import SqliteDict
 
-from shapepipe.modules.jax_psf_package.colour_term import (
+from tael.colour_term import (
     GALAXY_MAG_BLN,
     GALAXY_MAG_KNOTS,
     GALAXY_MAG_VDCR,
@@ -39,7 +39,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     load_tile_sed,
     native_psf_stamps,
 )
-from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from tael import psfex_reg as R
 from shapepipe.pipeline.config import CustomParser
 from tests.module.test_make_cat import _write_ngmix_cat
 
@@ -393,7 +393,7 @@ def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
     """2D Gaia (BP-RP, r) table is smooth across magnitudes including r > 21.5,
     shifts faint red stars redward relative to bright stars, and supplies
     0.25-mag knots for unmatched stars beyond r = 21.0."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         FAINT_STAR_MAG_KNOTS,
         GAIA_MAG_KNOTS,
         GAIA_STAR_COLOUR_TABLE,
@@ -423,8 +423,8 @@ def test_gaia_2d_desi_table_smooth_across_magnitudes_and_past_21_5():
 def test_star_colour_table_card_guards_low_count():
     """_build_ccd_meta reports JPSF_SCT='none' when fewer than 20 stars have
     valid colour and 'attached' when catalogue-attached colours are used."""
-    from shapepipe.modules.jax_psf_package.chromatic import ChromaticConfig
-    from shapepipe.modules.jax_psf_package.pipeline import _build_ccd_meta
+    from tael.chromatic import ChromaticConfig
+    from tael.pipeline import _build_ccd_meta
 
     s2 = dict(
         bf_slopes_3=np.zeros(3),
@@ -484,7 +484,7 @@ def test_load_tile_sed_applies_milky_way_dust_and_dereddens_fallback_mag(tmp_pat
     """Galactic dust reddens both own frostz colours and r-magnitude fallback
     colours, reads the magnitude table at MAG_AUTO - A_r, and leaves empty
     dust_map unreddened."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         MW_DUST_DBLN_PER_EBV,
         MW_DUST_DVDCR_PER_EBV,
     )
@@ -576,7 +576,7 @@ def test_galaxy_ur_2d_table_and_fitter_roundtrip(tmp_path):
         fit_from_catalogues,
         main as fit_colour_main,
     )
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         GALAXY_UR_BLN,
         GALAXY_UR_BSOFT_R,
         GALAXY_UR_BSOFT_U,

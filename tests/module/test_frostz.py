@@ -219,7 +219,7 @@ def test_load_sed_checks_the_objects(tmp_path):
 
 def test_gaia_star_spectral_moments_and_faint_fallback():
     """Gaia (BP-RP, r) maps smoothly to DESI-calibrated b_ln, including past r=21.5."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         FAINT_STAR_MAG_BLN,
         FAINT_STAR_MAG_KNOTS,
         gaia_star_spectral_moments,
@@ -264,7 +264,7 @@ def test_gaia_star_spectral_moments_and_faint_fallback():
 
 def test_load_exposure_gaia_colours_matches_npz(tmp_path):
     """Read Gaia BP-RP from .npz and match within radius."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         load_exposure_gaia_colours,
     )
 
@@ -555,7 +555,7 @@ def test_fit_catalogue_uses_2d_table_for_ur_only_and_keeps_other_bands_exact(
     """u,r-only rows in fit_catalogue take (B_LN, V_DCR) from the 2D (r_0, u - r)
     table while keeping frostz Z_PHOT; 5-band, r+i, NaN-flux, and min_bands=3
     rows behave untouched."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         galaxy_ur_spectral_moments,
     )
 
