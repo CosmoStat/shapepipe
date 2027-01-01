@@ -118,8 +118,10 @@ def photometry_env(tile):
 
 # Processes fitting the tile, photo-z's threads included: 8, or 7 or 6 where tiles side by
 # side then leave fewer of the job's cores idle, as three do on 21. On a GPU the JAX server
-# fits it, and two threads load its bands; without Tractor, four threads detect.
-PHOTOMETRY_THREADS = ((2 if JAX_SERVER else min(8, 7, 6, key=lambda n: workflow.cores % n))
+# fits the scene batches while up to 4 host threads stack r, build the r/HSC PSFs, load and
+# calibrate bands, and cut stamps; without Tractor, four threads detect.
+PHOTOMETRY_THREADS = ((min(4, max(2, workflow.cores // 2)) if JAX_SERVER
+                       else min(8, 7, 6, key=lambda n: workflow.cores % n))
                       if TRACTOR_PHOTOMETRY else 4)
 
 
@@ -232,9 +234,10 @@ rule tile_ngmix:
     threads: 1
     retries: 2
     resources:
-        # Peaks: numba 1.3 GB, and 1 GB for each Subaru coadd, which every chunk reads.
+        # Peaks: numba 1.3 GB, jax feeder ~1.8 GB (stamps stay resident on GPU server),
+        # plus 1 GB for each Subaru coadd read by every chunk.
         mem_mb = lambda wc, attempt: attempt * (
-            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND]
+            {"numba": 1600, "jax": 2200}[NGMIX_BACKEND]
             + 1000 * len(tile_hsc_bands(wc.tile)))
     shell:
         sp_shell("tile_ngmix", "config_tile_Ng.ini")

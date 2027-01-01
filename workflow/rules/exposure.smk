@@ -115,8 +115,7 @@ def _exp_psf_env():
 _EXP_PSF_CONFIG = (
     "config_exp_jax_psf.ini" if PSF_MODEL == "fitted" else "config_exp_fake.ini"
 )
-# Four threads feed the JAX server on GPU; two on CPU.
-_EXP_PSF_THREADS = 4 if JAX_SERVER and PSF_MODEL == "fitted" else 2
+_EXP_PSF_THREADS = 2
 
 
 rule exp_psf:

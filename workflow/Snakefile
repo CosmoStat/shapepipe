@@ -463,6 +463,17 @@ rule prepare_all_tiles:
 include: "rules/exposure.smk"
 include: "rules/tile.smk"
 
+rule prep_exposures:
+    input:
+        [exp_manifest(e, "exp_split") for e in EXP_NAME],
+        *([exp_manifest(e, "exp_weightmask") for e in EXP_NAME]
+          if EXPOSURE_MASKING == "weightmask" else []),
+        [exp_manifest(e, "exp_psf") for e in EXP_NAME],
+        [persisted(e) for e in PSF_EXPOSURES],
+        [exp_map(e) for e in PSF_EXPOSURES],
+        [STAR_CAT, *EXPOSURE_MAPS.values()] if PSF_EXPOSURES else [],
+
+
 rule all:
     default_target: True
     input:
