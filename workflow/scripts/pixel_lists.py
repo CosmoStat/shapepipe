@@ -47,14 +47,41 @@ def tile_pairs(tiles):
 
 
 def tile_exposure_index(tiles, db):
-    """Require prepared, nonempty and consistent incidence for every tile."""
+    """Require prepared, nonempty and consistent incidence for every tile.
+
+    ``db`` may be a single ``run_index.sqlite`` file, a flat run/products
+    directory containing ``run_index.sqlite``, or a sharded run directory
+    containing ``shard_*/products/index/run_index.sqlite``.
+    """
     requested = set(tiles)
-    with sqlite3.connect(f'file:{Path(db).resolve()}?mode=ro', uri=True) as conn:
-        ready = dict(conn.execute('SELECT tile_id, n_exp FROM tiles'))
-        edges = {t: set() for t in requested}
-        for tile, exp in conn.execute('SELECT tile_id, exp_id FROM tile_exposures'):
-            if tile in edges:
-                edges[tile].add(exp)
+    db_path = Path(db)
+    if db_path.is_dir():
+        dbs = sorted(
+            p.parent / 'products' / 'index' / 'run_index.sqlite'
+            for p in db_path.glob('shard_*/COMPLETE.json')
+            if (p.parent / 'products' / 'index' / 'run_index.sqlite').is_file()
+        )
+        if not dbs:
+            for cand in (
+                db_path / 'products' / 'index' / 'run_index.sqlite',
+                db_path / 'index' / 'run_index.sqlite',
+                db_path / 'run_index.sqlite',
+            ):
+                if cand.is_file():
+                    dbs = [cand]
+                    break
+    else:
+        dbs = [db_path]
+    ready = {}
+    edges = {t: set() for t in requested}
+    for path in dbs:
+        with sqlite3.connect(f'file:{path.resolve()}?mode=ro', uri=True) as conn:
+            for tile, n_exp in conn.execute('SELECT tile_id, n_exp FROM tiles'):
+                if tile in edges:
+                    ready[tile] = n_exp
+            for tile, exp in conn.execute('SELECT tile_id, exp_id FROM tile_exposures'):
+                if tile in edges:
+                    edges[tile].add(exp)
     missing = sorted(t for t in requested if t not in ready or not edges[t]
                      or ready[t] != len(edges[t]))
     if missing:

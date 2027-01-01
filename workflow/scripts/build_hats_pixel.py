@@ -7,6 +7,7 @@ configured external mask file; each is read only to compute its SHA-256.
 
 import argparse
 from fnmatch import fnmatch
+from functools import lru_cache
 import hashlib
 import json
 import math
@@ -24,7 +25,7 @@ from scipy.spatial import cKDTree
 from shapepipe.utilities.final_cat import read_final_cat
 
 import merge_star_cat
-from publication_sources import check_exposure_pixels, finished_sources
+from publication_sources import ProductStore, check_exposure_pixels, finished_sources
 from tile_universe import primary_mask
 
 # @sc [decision:survey_publication.row_partitioning]
@@ -71,6 +72,18 @@ EXPOSURE_METADATA_SCHEMA = pa.schema([
 ])
 
 
+@lru_cache(maxsize=64)
+def _hash_masks(key):
+    records = []
+    for path_str, _size, _mtime_ns in key:
+        digest = hashlib.sha256()
+        with Path(path_str).open('rb') as stream:
+            for block in iter(lambda: stream.read(1024 * 1024), b''):
+                digest.update(block)
+        records.append({'path': path_str, 'sha256': digest.hexdigest()})
+    return json.dumps(records, separators=(',', ':'))
+
+
 def metadata(sha, mask):
     """Return provenance, hashing each external mask without copying it.
 
@@ -78,19 +91,19 @@ def metadata(sha, mask):
     Every output carries the ShapePipe code SHA and the paths and SHA-256s of
     the external masks. tests/unit/test_publication_pixel.py reads them back.
     """
+    if isinstance(mask, dict) and 'SPSHA' in mask and 'MASKS' in mask:
+        return dict(mask)
     if not sha:
         raise ValueError("ShapePipe code SHA is required")
     masks = [mask] if isinstance(mask, (str, Path)) else list(mask)
     if not masks:
         raise ValueError('At least one configured mask is required')
-    records = []
-    for path in masks:
-        digest = hashlib.sha256()
-        with Path(path).open('rb') as stream:
-            for block in iter(lambda: stream.read(1024 * 1024), b''):
-                digest.update(block)
-        records.append({'path': str(path), 'sha256': digest.hexdigest()})
-    return {'SPSHA': sha, 'MASKS': json.dumps(records, separators=(',', ':'))}
+    key = tuple(
+        (str(p), st.st_size, st.st_mtime_ns)
+        for p in masks
+        for st in (Path(p).stat(),)
+    )
+    return {'SPSHA': sha, 'MASKS': _hash_masks(key)}
 
 
 def write_once(path, writer):
@@ -198,17 +211,23 @@ def match_star_object_ids(star_ra, star_dec, ref_ra, ref_dec, ref_ids,
 
 def _load_primary_tile_references(pixel, tile_source_list, products, run_dir):
     """Load pre-slice PRIMARY tile coordinates and ``OBJECT_ID`` for one pixel."""
-    tiles = finished_sources(pixel, 'tiles', tile_source_list, products, run_dir)
+    store = ProductStore.open(products)
+    tiles = finished_sources(pixel, 'tiles', tile_source_list, store, run_dir)
     ra_parts, dec_parts, id_parts = [], [], []
     for unit in tiles:
-        path = products / 'tiles' / unit[:2] / unit / f'final_cat-{unit}.hdf5'
+        path = store.tile_dir(unit) / f'final_cat-{unit}.hdf5'
         key = object_id_column(path)
-        data = read_final_cat(path, ['XWIN_WORLD', 'YWIN_WORLD', key])
+        with h5py.File(path, 'r') as cat:
+            has_slot = 'NGMIX_SLOT' in cat
+        cols = ['XWIN_WORLD', 'YWIN_WORLD', key] + (['NGMIX_SLOT'] if has_slot else [])
+        data = read_final_cat(path, cols)
         if len(data) == 0:
             continue
         ra = np.asarray(data['XWIN_WORLD'], dtype=np.float64)
         dec = np.asarray(data['YWIN_WORLD'], dtype=np.float64)
         keep = primary_mask(unit, ra, dec) & np.isfinite(ra) & np.isfinite(dec)
+        if has_slot:
+            keep &= np.asarray(data['NGMIX_SLOT']) == 0
         if not np.any(keep):
             continue
         ra_parts.append(ra[keep])
@@ -239,10 +258,12 @@ def _array_table(data):
 
 
 def _star_rows(products, exp):
-    manifest = products / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
+    store = ProductStore.open(products)
+    exp_base = store.exp_dir(exp)
+    manifest = exp_base / 'manifests' / 'exp_persist.json'
     if json.loads(manifest.read_text()).get('no_usable_psf') is not None:
         return None
-    data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
+    data = merge_star_cat.read_exposure(exp, exp_base / 'psf' / f'{exp}.tar')
     table = _array_table(data)
     # read_exposure supplies EXP_ID as fixed-width bytes; publish it as UTF-8
     # text so leading zeros survive and readers get strings.
@@ -267,12 +288,12 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
         raise ValueError(f'Unknown catalogue kind {kind}')
     if kind == 'stars' and tile_source_list is None:
         raise ValueError('tile_source_list is required when building stars')
-    products = Path(products_dir)
-    units = finished_sources(pixel, kind, source_list, products, run_dir)
+    store = ProductStore.open(products_dir)
+    units = finished_sources(pixel, kind, source_list, store, run_dir)
     pieces = []
     for unit in units:
         if kind == 'tiles':
-            path = products / 'tiles' / unit[:2] / unit / f'final_cat-{unit}.hdf5'
+            path = store.tile_dir(unit) / f'final_cat-{unit}.hdf5'
             key = object_id_column(path)
             # A column list may name either key; the published one is read.
             wanted = columns and list(dict.fromkeys(
@@ -280,7 +301,7 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
             rows = read_final_cat(path, wanted)
             table = publish_object_id(_array_table(rows), key)
         else:
-            table = _star_rows(products, unit)
+            table = _star_rows(store, unit)
             if table is None:  # none of its CCDs has a PSF
                 continue
         ra, dec = position_columns(kind, table.schema.names)
@@ -296,7 +317,7 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
         result = pa.concat_tables(pieces).sort_by([('_healpix_29', 'ascending')])
         if kind == 'stars':
             ref_ra, ref_dec, ref_ids = _load_primary_tile_references(
-                pixel, tile_source_list, products, run_dir
+                pixel, tile_source_list, store, run_dir
             )
             obj_ids = match_star_object_ids(
                 result['RA'].to_numpy(zero_copy_only=False),
@@ -312,7 +333,9 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
     result = result.replace_schema_metadata({k.encode(): v.encode() for k, v in metadata(sha, mask).items()})
     path = pixel_path(output, pixel)
     write_once(path, lambda tmp: pq.write_table(result, tmp, **get_parquet_write_table_kwargs(
-        result.schema, write_table_kwargs={'row_group_size': 32768})))
+        result.schema, write_table_kwargs={
+            'row_group_size': 32768, 'compression': 'zstd', 'compression_level': 3,
+        })))
     return path
 
 
@@ -386,14 +409,16 @@ def summarize_exposure_stars(data, n_ccds_valid=None):
 
 def _exposure_metadata_row(products, exp):
     """Build one exposure's metadata row from ``exp_persist.json`` and its tar."""
-    manifest = products / 'exp' / exp[:2] / exp / 'manifests' / 'exp_persist.json'
+    store = ProductStore.open(products)
+    exp_base = store.exp_dir(exp)
+    manifest = exp_base / 'manifests' / 'exp_persist.json'
     record = json.loads(manifest.read_text())
     files = record.get('files', [])
     n_ccds = sum(1 for f in files if fnmatch(f['name'], merge_star_cat.MEMBER_PATTERN))
     if record.get('no_usable_psf') is not None:
         stars = {'N_STARS_CLEAN': 0, 'N_CCDS_VALID': 0}
     else:
-        data = merge_star_cat.read_exposure(exp, merge_star_cat.exposure_tar(products, exp))
+        data = merge_star_cat.read_exposure(exp, exp_base / 'psf' / f'{exp}.tar')
         stars = summarize_exposure_stars(data, n_ccds_valid=n_ccds if files else None)
     header = record.get('exposure_header') or {}
     row = {field.name: None for field in EXPOSURE_METADATA_SCHEMA}
@@ -416,9 +441,9 @@ def build_exposure_metadata(pixel, source_list, products_dir, run_dir, output, s
     """Build the write-once per-pixel exposure metadata Parquet slice."""
     if pixel < 0 or pixel >= 12 * 4 ** HATS_ORDER:
         raise ValueError(f'Invalid order-5 pixel {pixel}')
-    products = Path(products_dir)
-    units = sorted(finished_sources(pixel, 'stars', source_list, products, run_dir))
-    rows = [_exposure_metadata_row(products, exp) for exp in units]
+    store = ProductStore.open(products_dir)
+    units = sorted(finished_sources(pixel, 'stars', source_list, store, run_dir))
+    rows = [_exposure_metadata_row(store, exp) for exp in units]
     table = exposure_metadata_table(rows)
     table = table.replace_schema_metadata(
         {k.encode(): v.encode() for k, v in metadata(sha, mask).items()}
