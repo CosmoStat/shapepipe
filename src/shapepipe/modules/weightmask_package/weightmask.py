@@ -98,15 +98,6 @@ def parse_ccd_index(file_number_string: str) -> int:
     return int(match.group(1))
 
 
-# ShapePipe's departures from weightmask's packaged defaults, each kept unless
-# the YAML sets it. Keeping dynamic_objlim off prevents L.A.Cosmic from raising
-# objlim with masked fraction on bright or crowded exposures, so compact cosmic
-# rays stay masked while faint star cores remain clean in sharp seeing.
-SHAPEPIPE_DEFAULTS = {
-    "cosmic_ray": {"dynamic_objlim": False},
-}
-
-
 def load_weightmask_config(
     config_path: str | Path | None = None,
     streak_masking: bool | None = None,
@@ -116,8 +107,8 @@ def load_weightmask_config(
     Parameters
     ----------
     config_path : str or pathlib.Path, optional
-        Optional YAML file containing overrides merged over
-        ``SHAPEPIPE_DEFAULTS`` and ``weightmask``'s packaged defaults.
+        Optional YAML file containing overrides merged over ``weightmask``'s
+        packaged defaults.
     streak_masking : bool, optional
         If provided, overrides ``streak_masking.enable`` after loading
         ``config_path``.
@@ -141,8 +132,6 @@ def load_weightmask_config(
                 )
             overrides = clean_config_dict(raw)
 
-    for section, defaults in SHAPEPIPE_DEFAULTS.items():
-        overrides[section] = defaults | dict(overrides.get(section) or {})
     if streak_masking is not None:
         overrides.setdefault("streak_masking", {})["enable"] = bool(
             streak_masking

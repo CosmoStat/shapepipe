@@ -262,7 +262,7 @@ def test_config_loading_and_helpers(tmp_path):
     cfg_default = load_weightmask_config()
     assert cfg_default["streak_masking"]["enable"] is True
     assert cfg_default["cosmic_ray"]["objlim"] == 5.0
-    assert cfg_default["cosmic_ray"]["dynamic_objlim"] is False
+    assert cfg_default["cosmic_ray"]["dynamic_objlim"] is True
 
     override_yml = tmp_path / "wm.yml"
     override_yml.write_text(
@@ -272,7 +272,7 @@ def test_config_loading_and_helpers(tmp_path):
     cfg_from_yml = load_weightmask_config(override_yml)
     assert cfg_from_yml["cosmic_ray"]["sigclip"] == 7.5
     assert cfg_from_yml["cosmic_ray"]["objlim"] == 5.0
-    assert cfg_from_yml["cosmic_ray"]["dynamic_objlim"] is False
+    assert cfg_from_yml["cosmic_ray"]["dynamic_objlim"] is True
     assert cfg_from_yml["streak_masking"]["enable"] is False
     cfg_objlim = tmp_path / "objlim.yml"
     cfg_objlim.write_text("cosmic_ray:\n  objlim: 12.0\n", encoding="utf-8")
