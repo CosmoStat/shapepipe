@@ -702,6 +702,38 @@ def test_a_machine_that_leaves_gives_back_its_shards_and_its_disk(
     assert s.c.handed() == (set(), {}) and not s.c.images_on_disk()
 
 
+def test_a_file_that_the_vault_refuses_whole_goes_in_parts(tmp_path, monkeypatch):
+    """The vault takes 5 GiB in one request; of a longer file it joins the parts of a
+    transaction."""
+    parts, requests = [], []
+
+    class Vault:
+        def __init__(self, host, **_):
+            assert host == "minoc.org"
+
+        def request(self, method, path, body, headers):
+            requests.append((method, path, headers))
+            if body:
+                parts.append(b"".join(body))
+                assert len(parts[-1]) == int(headers["Content-Length"])
+
+        def getresponse(self):
+            commits = requests[-1][2].get("x-put-txn-op") == "commit"
+            return SimpleNamespace(status=201 if commits else 202, headers={
+                "x-put-txn-id": "7", "x-put-segment-maxbytes": "5"})
+
+    monkeypatch.setattr(shards.claims.http.client, "HTTPSConnection", Vault)
+    monkeypatch.setattr(shards.claims.ssl, "create_default_context",
+                        lambda: SimpleNamespace(load_cert_chain=lambda cert: None))
+    file = tmp_path / "a.tar"
+    file.write_bytes(b"twelve bytes")
+    claims = shards.claims.Claims("cfis/c", "1", "cert")
+    assert claims.put_in_parts(file, "https://minoc.org/files/token/a.tar") == 201
+    assert parts == [b"twelv", b"e byt", b"es"]
+    assert requests[0][2]["x-total-length"] == "12"
+    assert all(h["x-put-txn-id"] == "7" for _, _, h in requests[1:])
+
+
 def test_a_machine_that_came_back_keeps_its_shards(vault):
     one, two = (shards.claims.Claims("cfis/c", m, "cert") for m in "12")
     one.seen()

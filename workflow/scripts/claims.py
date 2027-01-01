@@ -12,15 +12,19 @@ is deleted, so two that take one at the same moment cannot both have it.
 import base64
 import datetime
 import hashlib
+import http.client
 import re
+import ssl
 import subprocess
 import tarfile
 from pathlib import Path
+from urllib.parse import urlsplit
 from xml.etree import ElementTree
 from xml.sax.saxutils import escape, unescape
 
 VAULT = "https://cadc-west-01.canfar.net/vault"
 FILES = "https://ws-cadc.canfar.net/vault/files"
+WHOLE = 5 * 2**30  # bytes: the vault refuses a larger file in one request
 AWAY = datetime.timedelta(days=1)
 GIVEN_UP = "given-up"  # in place of the machine, in the claim of a shard that failed there
 
@@ -144,6 +148,33 @@ class Claims:
             raise OSError(f"the vault answered {status} to the claim of {name}")
         return self.mine(shard)
 
+    def put_in_parts(self, file, url):
+        """Send a file larger than WHOLE, as parts of one transaction, which the vault
+        joins when it is committed (minoc/PutTransaction.md in opencadc/storage-inventory)."""
+        u = urlsplit(url)
+        context = ssl.create_default_context()
+        context.load_cert_chain(self.cert)
+
+        def put(expected, body=None, length=0, **headers):
+            to = http.client.HTTPSConnection(u.netloc, context=context, timeout=900)
+            to.request("PUT", u.path, body, {"Content-Length": str(length)} | {
+                f"x-{k.replace('_', '-')}": str(v) for k, v in headers.items()})
+            answer = to.getresponse()
+            if answer.status != expected:
+                raise OSError(f"the vault answered {answer.status} to a part of {file.name}")
+            return answer
+
+        size = file.stat().st_size
+        answer = put(202, put_txn_op="start", total_length=size)
+        transaction = answer.headers["x-put-txn-id"]
+        part = int(answer.headers["x-put-segment-maxbytes"])
+        with open(file, "rb") as f:
+            for start in range(0, size, part):
+                end = min(start + part, size)
+                blocks = (f.read(min(2**20, end - at)) for at in range(start, end, 2**20))
+                put(202, blocks, end - start, put_txn_id=transaction)
+        return put(201, put_txn_id=transaction, put_txn_op="commit").status
+
     def deliver(self, name, products):
         """Put a shard's directory into its claim as `<shard>.tar`, and say it is done."""
         shard = products.name
@@ -157,7 +188,10 @@ class Claims:
         # The endpoint at ws-cadc takes 6 MB/s, the others a thirtieth of it.
         url = next(unescape(u) for u in re.findall(r"<vos:endpoint>([^<]*)", answer)
                    if "ws-cadc" in u)
-        status, _ = self.curl("-o", "/dev/null", "-T", str(tar), url)
+        if tar.stat().st_size > WHOLE:
+            status = self.put_in_parts(tar, url)
+        else:
+            status, _ = self.curl("-o", "/dev/null", "-T", str(tar), url)
         tar.unlink()
         _, head = self.curl("-L", "-I", f"{FILES}/{path}")
         digest = base64.b64decode(re.findall(r"(?im)^digest: md5=(\S+)", head)[-1])
