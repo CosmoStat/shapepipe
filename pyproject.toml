@@ -108,9 +108,8 @@ metacal = { git = "https://github.com/cailmdaley/metacal", rev = "808cb2934fe3e0
 # The column grammar uses cs_util's size (T = 2*sigma^2) and ellipticity
 # conversions. Resolve develop at lock generation; uv.lock pins the commit.
 cs_util = { git = "https://github.com/CosmoStat/cs_util", branch = "develop" }
-# weightmask 0.4.1 with one commit on top: cosmic rays on galaxies are flagged
-# where they outnumber bright stars (astroai/weightmask#88).
-weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20343ebe86b670f6a10bae040f31328ae4" }
+# astroai/weightmask main including #88 and #89; move to a tag once released.
+weightmask = { git = "https://github.com/astroai/weightmask", rev = "5f5c9bdbf272257a98341a5daecd8924fb466eec" }
 # Photometric redshifts; not on PyPI. Resolve main at lock generation; uv.lock pins the commit.
 frostz = { git = "https://github.com/calumhrmurray/frostz", branch = "main" }
 # Multi-CCD chromatic pixel PSF; pinned to commit until public release.
