@@ -242,6 +242,9 @@ gaia_colour_cat:
 # band stays out.
 hsc_z_dir:
 hsc_g_dir:
+# A folder of PSF models fitted to all 104 chips of a Subaru visit, <visit>.npz (tael).
+# They replace the coadds' own models, fitted chip by chip, of the visits that are there.
+hsc_visit_psf_dir: ""
 
 # The stars around which MASK_NATIVE marks a tile's objects (bits 1 and 2): Gaia DR3's, from
 # gaia_dr3_unions.h5 in inputs.aux (build_gaia_dr3_unions.py) on data. A simulation names its

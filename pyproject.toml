@@ -113,7 +113,7 @@ weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20
 # Photometric redshifts; not on PyPI. Resolve main at lock generation; uv.lock pins the commit.
 frostz = { git = "https://github.com/calumhrmurray/frostz", branch = "main" }
 # Multi-CCD chromatic pixel PSF; pinned to commit until public release.
-tael = { git = "https://github.com/calumhrmurray/tael", rev = "2a3b70184ca83ba5d982f4b203a85a733bf9cb1a" }
+tael = { git = "https://github.com/calumhrmurray/tael", rev = "ae13d77648604e9d461804a9d899f909632ba6a2" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv

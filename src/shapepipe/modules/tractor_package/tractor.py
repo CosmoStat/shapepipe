@@ -612,11 +612,13 @@ def prepare_hsc(
     prepared_dir: str | Path,
     headers_path: str | Path | None = None,
     gaia_cat: str | Path | None = None,
+    visit_psfs: str | Path | None = None,
 ) -> Path:
     """Mask what the bright stars of ``gaia_cat`` trail along the chips' columns of
     the tile's Subaru coadd in ``band``, z or g, align it to its bright resolved
     galaxies, measure the light its PSF lacks on its stars, and write it to
-    ``prepared_dir``.
+    ``prepared_dir``. Visits with a file in the folder ``visit_psfs`` take their PSF
+    from there (:class:`~shapepipe.utilities.hsc.HscCoaddPsf`).
 
     Returns ``hsc_<band>.pkl``, which :meth:`HscCoadd.load_prepared` opens. A tile
     without a coadd, or with one that can't be aligned, has the reason there.
@@ -640,7 +642,7 @@ def prepare_hsc(
     try:
         if path is None:
             raise TooFewMatches(f"no Subaru {band} coadd in {hsc_dir}.")
-        coadd = HscCoadd(path)
+        coadd = HscCoadd(path, visit_psfs=visit_psfs)
         if gaia_cat and len(ref):
             ra_star, dec_star, g_mag = load_gaia_stars(
                 str(gaia_cat), cat["XWIN_WORLD"], cat["YWIN_WORLD"]

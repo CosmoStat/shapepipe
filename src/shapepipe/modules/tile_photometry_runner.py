@@ -147,6 +147,7 @@ def tile_photometry_runner(
             prepare_hsc(
                 cat, file_number_string, band, folder, prepared_dir,
                 headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
+                visit_psfs=_opt("HSC_VISIT_PSF_DIR") or None,
             )
     if not bands:
         return None, None
