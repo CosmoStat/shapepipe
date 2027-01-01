@@ -79,6 +79,15 @@ deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
 - **Safe with existing files:** images already in `inputs.tiles`, `inputs.exposures`, or
   `inputs.held` are symlinked and never deleted. Setting `inputs.compressed` saves
   lossily compressed copies (1/16 noise quantization; ~24 TB for the survey) for reuse.
+- **Other exposure kinds (`stream.kind`):** the same `sp stream` / `sp stage` / `sp take` /
+  `sp status` loop streams individual Subaru HSC visits (`stream.kind: subaru_visit`,
+  `stream.band: g|z`, `stream.visit_list: ...` or `archive`) through
+  `workflow/scripts/exposure_kinds.py`. Each visit fetches its 104 science chips via
+  `stage_cadc.fetch`, fits `tael`'s 104-chip PSF via `python -m shapepipe.utilities.hsc_visit`
+  into `<visit>.npz` and `<visit>_stars.npz` (linked into `<products_dir>/{psf,stars}/` so
+  `hsc_visit_psf_dir` reads `<products_dir>/psf` directly), deletes raw chips as soon as both
+  files are written, and optionally shares/delivers across clusters via `shards.claims` and
+  multiple transfer nodes via `stream.fetch_hosts`.
 - **Other verbs:** `sp stage -c my_run.yaml` fetches and keeps all images first;
   `sp run -c my_run.yaml` runs all listed tiles as one shard inside your current Slurm
   allocation; `sp container pull` pre-fetches the image.

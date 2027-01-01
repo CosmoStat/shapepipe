@@ -73,6 +73,7 @@ import os
 import shlex
 import shutil
 import signal
+import socket
 import subprocess
 import sys
 import time
@@ -94,6 +95,7 @@ sys.path.insert(0, str(HERE))
 import allocation  # noqa: E402
 import claims  # noqa: E402
 import container  # noqa: E402
+import exposure_kinds  # noqa: E402
 import gpu_servers  # noqa: E402
 import prep_store  # noqa: E402
 import run_config  # noqa: E402
@@ -149,8 +151,9 @@ class Campaign:
                     if k in self.raw and k in self.cfg}
         self.images = Path(self.cfg["outputs"]["run_dir"]) / "images"
         self.streaming = self.images.is_dir() if streaming is None else streaming
+        self.kind = exposure_kinds.get(self.cfg)
         inputs = self.cfg["inputs"]
-        if self.streaming:
+        if self.streaming and self.kind.name == "tiles":
             self.raw["inputs"] = {**inputs,
                                   "held": [d for d in (*(inputs.get("held") or ()),
                                                        inputs["tiles"], inputs["exposures"])
@@ -162,8 +165,12 @@ class Campaign:
         self.spec = self.cfg["shards"]
         self.run = self.cfg["run"]
         self.root = Path(self.cfg["outputs"]["products_dir"])
-        self.bands = tile_universe.read_tile_bands(self.cfg["tile_list"])
-        self.shards = cut(self.bands)
+        if self.kind.name == "tiles":
+            self.bands = tile_universe.read_tile_bands(self.cfg["tile_list"])
+            self.shards = cut(self.bands)
+        else:
+            self.bands = {}
+            self.shards = self.kind.units(self.cfg)
         self.claims = self.spec.get("claims") and claims.Claims(
             self.spec["claims"], f"{self.machine}.{getpass.getuser()}.{self.run}",
             stage_cadc.CERT)
@@ -174,12 +181,7 @@ class Campaign:
 
     def images_on_disk(self):
         """{path: lstat} of the images of `sp stream`, those on their way included."""
-        out = {}
-        for d in ("tiles", "exposures"):
-            for f in os.scandir(self.images / d):
-                with contextlib.suppress(FileNotFoundError):  # it has just come whole
-                    out[Path(f.path)] = f.stat(follow_symlinks=False)
-        return out
+        return self.kind.images_on_disk(self.images)
 
     def images_gb(self):
         return round(sum(f.st_size for f in self.images_on_disk().values()) / 1e9, 1)
@@ -214,7 +216,7 @@ class Campaign:
         d = self.root / queue_dir
         if not d.is_dir():
             return set(), {}
-        names = [f.name for f in d.glob("shard_*")]
+        names = [f.name for f in d.glob(f"{self.kind.prefix}*")]
         return ({n for n in names if "." not in n},
                 dict(n.split(".") for n in names if "." in n))
 
@@ -228,12 +230,19 @@ class Campaign:
         return {k: cfg[k] for k in cfg if k in own - {"nodes"} | {"machine", "inputs", "outputs"}}
 
     def write_shard(self, shard):
-        """The shard's tile list and run config, for its fetch."""
+        """The unit's list/metadata and run config, for its fetch and execution."""
         d = self.root / shard
         d.mkdir(parents=True, exist_ok=True)
-        (d / "tiles.txt").write_text("".join(
-            f"{t} {self.bands[t] or ''}".strip() + "\n" for t in self.shards[shard]))
-        return write_shard(self.config(self.cfg), shard, self.root)
+        if self.kind.name == "tiles":
+            (d / "tiles.txt").write_text("".join(
+                f"{t} {self.bands[t] or ''}".strip() + "\n" for t in self.shards[shard]))
+            return write_shard(self.config(self.cfg), shard, self.root)
+        write_json(d / "visit.json", self.shards[shard])
+        unit_cfg = {**self.config(self.cfg), "run": f"{self.cfg['run']}_{shard}",
+                    "outputs": {"run_dir": str(self.cfg["outputs"]["run_dir"]),
+                                "products_dir": str(d)}}
+        (d / "run.yaml").write_text(yaml.safe_dump(unit_cfg, sort_keys=False))
+        return d / "run.yaml"
 
     def write_jobs(self):
         """What a job of each kind runs."""
@@ -248,18 +257,30 @@ class Campaign:
 
 
 def fetch_shared(c):
-    """Fetch the image and the files all tiles read, and stop if one is missing that only
+    """Fetch the image and the files all units read, and stop if one is missing that only
     the user can put there, before hours of downloads."""
+    kind = getattr(c, "kind", None) or exposure_kinds.get(c.cfg)
     if not c.cfg.get("container"):
         container.pull()
-    if lines := stage_cadc.missing_by_hand(c.cfg):
+    if lines := kind.missing_by_hand(c.cfg):
         sys.exit("sp stage: " + "\n  ".join(lines))
-    shared = stage_cadc.shared_files(c.cfg)
+    shared = kind.shared_files(c.cfg)
     stage_cadc.check_shared(shared)
-    stage_cadc.stage({}, c.cfg["inputs"], shared=shared)
+    if shared:
+        stage_cadc.stage({}, c.cfg["inputs"], shared=shared)
 
 
 def cmd_stage(c, a):
+    kind = getattr(c, "kind", None) or exposure_kinds.get(c.cfg)
+    if kind.name != "tiles":
+        if not a.one_shard:
+            fetch_shared(c)
+            for uid, meta in c.shards.items():
+                kind.stage_unit(uid, meta, c.images, c.cfg, connections=a.connections)
+            return
+        meta = json.loads((c.root / "visit.json").read_text())
+        kind.stage_unit(c.root.name, meta, c.images, c.cfg, connections=a.connections)
+        return
     tiles = [t for shard in c.shards.values() for t in shard]
     if not a.one_shard:
         fetch_shared(c)
@@ -316,12 +337,12 @@ def submit(c, kind, queued):
     return jobid, account
 
 
-def take_next(root, job, queue_dir="queue"):
-    """Rename the first ready shard in ``queue_dir`` for this job, or None."""
+def take_next(root, job, queue_dir="queue", prefix="shard_"):
+    """Rename the first ready unit in ``queue_dir`` for this job, or None."""
     d = root / queue_dir
     if not d.is_dir():
         return None
-    for f in sorted(f for f in d.glob("shard_*") if not f.suffix):
+    for f in sorted(f for f in d.glob(f"{prefix}*") if not f.suffix):
         taken = f.with_name(f"{f.name}.{job}")
         # Another job may be first. A shared disk may also say so of a rename that it
         # did, so what counts is what is there.
@@ -332,23 +353,23 @@ def take_next(root, job, queue_dir="queue"):
     return None
 
 
-def take(root, job, n, queue_dir="queue"):
-    """The first n ready shards for this job, with those it had before Slurm started it
+def take(root, job, n, queue_dir="queue", prefix="shard_"):
+    """The first n ready units for this job, with those it had before Slurm started it
     again."""
     d = root / queue_dir
     def had():
         if not d.is_dir():
             return []
-        return sorted(f.stem for f in d.glob(f"shard_*.{job}")
+        return sorted(f.stem for f in d.glob(f"{prefix}*.{job}")
                       if not (root / f.stem / "COMPLETE.json").exists())
-    while len(had()) < n and take_next(root, job, queue_dir):
+    while len(had()) < n and take_next(root, job, queue_dir, prefix):
         pass
     return had()
 
 
-def _count_unclaimed(root, queue_dir):
+def _count_unclaimed(root, queue_dir, prefix="shard_"):
     d = root / queue_dir
-    return sum(1 for f in d.glob("shard_*") if not f.suffix) if d.is_dir() else 0
+    return sum(1 for f in d.glob(f"{prefix}*") if not f.suffix) if d.is_dir() else 0
 
 
 def _has_tile_kind(root):
@@ -384,6 +405,8 @@ def cmd_take(run_cfg):
     """
     raw = run_config.read(run_cfg)
     cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
+    kind = exposure_kinds.get(cfg)
+    prefix = kind.prefix
     root, spec = Path(cfg["outputs"]["products_dir"]), cfg["shards"]
     phase = spec.get("phase") or "all"
     max_ready = int(spec["max_ready"]) if spec.get("max_ready") is not None else 4
@@ -396,44 +419,44 @@ def cmd_take(run_cfg):
 
     def pick_next():
         if phase == "all":
-            s = take_next(root, job, "queue")
+            s = take_next(root, job, "queue", prefix)
             return (s, "all", "queue") if s else None
         if phase == "prep":
-            s = take_next(root, job, "queue")
+            s = take_next(root, job, "queue", prefix)
             return (s, "prep", "queue") if s else None
         if phase == "tile":
-            s = take_next(root, job, "queue_ready")
+            s = take_next(root, job, "queue_ready", prefix)
             return (s, "tile", "queue_ready") if s else None
         if phase == "auto":
-            ready_n = _count_unclaimed(root, "queue_ready")
+            ready_n = _count_unclaimed(root, "queue_ready", prefix)
             if ready_n < max_ready:
-                if s := take_next(root, job, "queue"):
+                if s := take_next(root, job, "queue", prefix):
                     return (s, "prep", "queue")
-            if s := take_next(root, job, "queue"):
+            if s := take_next(root, job, "queue", prefix):
                 return (s, "all", "queue")
             if not has_tile_kind or ready_n > max_ready:
-                if s := take_next(root, job, "queue_ready"):
+                if s := take_next(root, job, "queue_ready", prefix):
                     return (s, "tile", "queue_ready")
             return None
         sys.exit(f"sp: invalid shards.phase={phase!r}; expected all, prep, tile, or auto")
 
-    # Claim initial shards, including any held before Slurm restarted this job.
+    # Claim initial units, including any held before Slurm restarted this job.
     initial = []
     if phase in ("all", "prep"):
-        initial = [(s, phase, "queue") for s in take(root, job, n, "queue")]
+        initial = [(s, phase, "queue") for s in take(root, job, n, "queue", prefix)]
     elif phase == "tile":
-        initial = [(s, "tile", "queue_ready") for s in take(root, job, n, "queue_ready")]
+        initial = [(s, "tile", "queue_ready") for s in take(root, job, n, "queue_ready", prefix)]
     elif phase == "auto":
         for qdir, rphase in (("queue_ready", "tile"), ("queue", "prep")):
             d = root / qdir
             if d.is_dir():
-                for f in sorted(d.glob(f"shard_*.{job}")):
+                for f in sorted(d.glob(f"{prefix}*.{job}")):
                     if not (root / f.stem / "COMPLETE.json").exists():
                         initial.append((f.stem, rphase, qdir))
         while len(initial) < n and (nxt := pick_next()):
             initial.append(nxt)
     if not initial:
-        print("sp: no shard is ready", flush=True)
+        print(f"sp: no {kind.unit_label[:-1]} is ready", flush=True)
         return 0
 
     cores = sorted(os.sched_getaffinity(0))
@@ -466,7 +489,7 @@ def cmd_take(run_cfg):
                     shutil.rmtree(build_tmp, ignore_errors=True)
                 env["SP_JOB_IMAGE"] = str(job_image)
 
-        if gpu_servers.gpus() and phase != "prep":
+        if kind.uses_gpu_servers and gpu_servers.gpus() and phase != "prep":
             srv_cfg = dict(cfg)
             srv_cfg["container"] = str(job_image) if job_image else container.image(cfg)
             if allocation.uses_jax_server(srv_cfg):
@@ -478,7 +501,9 @@ def cmd_take(run_cfg):
                 job_servers += ngmix_procs
                 env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
 
-        runs, stopped = {}, []  # {Popen: (shard, run_phase, qdir, cores, began)}
+        runs, stopped = {}, []  # {Popen: (unit, run_phase, qdir, cores, began)}
+        unit_threads = min(share, int((cfg.get("stream") or {}).get("threads") or share))
+        max_failures = 1 if kind.name == "tiles" else max(3, n // 2)
 
         def stop(*_):
             stopped.append(True)
@@ -486,21 +511,35 @@ def cmd_take(run_cfg):
                 run.terminate()
 
         def start(shard, run_phase, qdir, mine):
-            shard_cfg = str(write_shard(raw, shard, root))
-            if run_phase == "all" and phase == "all":
-                cmd = ["taskset", "-c", mine, str(SP), "run", "-c", shard_cfg]
+            if kind.name == "tiles":
+                shard_cfg = str(write_shard(raw, shard, root))
+                if run_phase == "all" and phase == "all":
+                    cmd = ["taskset", "-c", mine, str(SP), "run", "-c", shard_cfg]
+                else:
+                    cmd = [
+                        "taskset", "-c", mine, str(SP), "run",
+                        "--phase", run_phase, "--prep-store", str(prep_store_path),
+                        "--shard", shard, "-c", shard_cfg,
+                    ]
             else:
+                unit_cfg = {
+                    **raw, "run": f"{raw['run']}_{shard}",
+                    "outputs": {"run_dir": str(cfg["outputs"]["run_dir"]),
+                                "products_dir": str(root / shard)},
+                }
+                cfg_path = root / shard / "run.yaml"
+                cfg_path.parent.mkdir(parents=True, exist_ok=True)
+                cfg_path.write_text(yaml.safe_dump(unit_cfg, sort_keys=False))
                 cmd = [
-                    "taskset", "-c", mine, str(SP), "run",
-                    "--phase", run_phase, "--prep-store", str(prep_store_path),
-                    "--shard", shard, "-c", shard_cfg,
+                    "taskset", "-c", mine, sys.executable, str(HERE / "exposure_kinds.py"),
+                    "run-unit", str(cfg_path), "--threads", str(unit_threads),
                 ]
             runs[subprocess.Popen(cmd, env=env)] = (shard, run_phase, qdir, mine, time.time())
 
         signal.signal(signal.SIGTERM, stop)
         for i, (shard, run_phase, qdir) in enumerate(initial):
             start(shard, run_phase, qdir, ",".join(map(str, cores[i * share:(i + 1) * share])))
-        longest, worst = 0, 0
+        longest, worst, n_failed = 0, 0, 0
         while runs:
             time.sleep(5)
             for run in [r for r in runs if r.poll() is not None]:
@@ -509,16 +548,21 @@ def cmd_take(run_cfg):
                     (root / "queue_ready").mkdir(parents=True, exist_ok=True)
                     (root / "queue_ready" / shard).touch()
                     (root / "queue" / f"{shard}.{job}").unlink(missing_ok=True)
+                if run.returncode != 0:
+                    n_failed += 1
                 longest = max(longest, time.time() - began)
                 worst = worst or run.returncode
                 left = float(os.environ.get("SLURM_JOB_END_TIME", 0)) - time.time()
-                if not (worst or stopped) and left > 2 * longest and (nxt := pick_next()):
+                if (not stopped and n_failed < max_failures
+                        and left > 2 * longest and (nxt := pick_next())):
                     start(*nxt, mine)
-        return worst
+        return worst if kind.name == "tiles" else (0 if n_failed < max_failures else worst)
     finally:
         gpu_servers.stop(job_servers)
         if job_image is not None:
             shutil.rmtree(job_image, ignore_errors=True)
+        if tmpdir := os.environ.get("SLURM_TMPDIR"):
+            shutil.rmtree(Path(tmpdir) / f"sp-jax-cache-{job}", ignore_errors=True)
 
 
 class Stream:
@@ -554,14 +598,25 @@ class Stream:
 
     def __init__(self, c):
         self.c = c
+        self.kind = c.kind
         self.ahead, self.attempts = int(c.spec["ahead"]), self.ATTEMPTS
         self.images_gb = float(c.spec["images_gb"])
-        self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
-                         for path in (*stage_cadc.tile_files(t, c.cfg["inputs"], run_config.BANDS),
-                                      stage_cadc.r_exposures_path(t, c.cfg["inputs"]))}
+        stream_cfg = c.cfg.get("stream") or {}
+        self.max_fetches = int(stream_cfg.get("fetches") or self.FETCHES)
+        raw_hosts = stream_cfg.get("fetch_hosts") or ()
+        self.fetch_hosts = (
+            [h.strip() for h in raw_hosts.split(",") if h.strip()]
+            if isinstance(raw_hosts, str) else list(raw_hosts)
+        )
+        self.fetch_host_of = {}  # {unit: host}
+        if self.kind.name == "tiles":
+            self.shard_of = {path.name: s for s, tiles in c.shards.items() for t in tiles
+                             for path in (*stage_cadc.tile_files(t, c.cfg["inputs"], run_config.BANDS),
+                                          stage_cadc.r_exposures_path(t, c.cfg["inputs"]))}
+        else:
+            self.shard_of = {}
         self.claims = c.claims
-        begin = f"shard_{int(c.spec.get('begin') or 0):05d}"
-        self.order = sorted(c.shards, key=lambda s: s < begin)
+        self.order = self.kind.order(c.shards, c.spec.get("begin"))
         self.claims_read = 0
         if self.claims:
             self.claims.seen()  # before a job starts on a shard that another machine has
@@ -571,7 +626,7 @@ class Stream:
         self.prep_taken = {}   # {shard: the job that has it in queue_ready/}
         self.prep_ready = set()
         self.prep_store = Path(c.cfg["outputs"]["run_dir"]) / "prepared_exp"
-        self.two_phase = any(
+        self.two_phase = self.kind.name == "tiles" and any(
             (kcfg["shards"].get("phase") or "all") != "all"
             for kcfg in c.kinds.values()
         )
@@ -580,13 +635,20 @@ class Stream:
         self.failed = collections.Counter()
         self.find_done()
 
+    def unit_of_image(self, path):
+        if self.kind.name == "tiles":
+            return self.shard_of.get(path.name.removeprefix(".part."))
+        return path.parent.name
+
     def exposures(self, shard):
+        if not self.kind.hold_raw_for_tiles:
+            return ()
         f = self.c.root / shard / "exposures.txt"
         return f.read_text().split() if f.exists() else None
 
     def find_done(self):
         new = {s for s in self.c.shards.keys() - self.done
-               if (self.c.root / s / "COMPLETE.json").exists()}
+               if self.kind.is_done(self.c.root, s, self.c.shards[s])}
         self.done |= new
         return new
 
@@ -599,36 +661,43 @@ class Stream:
         return {s for s, n in self.failed.items() if n >= self.attempts} - self.done
 
     def make_room(self, shard=None):
-        """Delete the coadds of complete shards, then what no shard needs until one
-        more shard fits. Whether it does."""
+        """Delete raw files of complete units, then unused files until one more unit fits."""
         files = self.c.images_on_disk()
         coming = {*self.fetching, *([shard] if shard else [])}
         active = (
             self.taken.keys() | self.ready
             | self.prep_taken.keys() | self.prep_ready | coming
         )
-        lists = {s: {p.name for e in self.exposures(s) or ()
-                     for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])} for s in active}
-        needed = set().union(*lists.values())
-        # A fetch that has not said yet which exposures it needs may need any.
-        known = all(self.exposures(s) is not None for s in self.fetching)
-        if self.two_phase and self.prep_store.is_dir() and known:
-            needed_exp_ids = {e for s in active for e in self.exposures(s) or ()}
-            prep_store.prune_unused(self.prep_store, needed_exp_ids, active)
-        # What has come of the shards on their way is in the room kept for them.
-        theirs = set().union(*(lists[s] for s in coming))
+        if self.kind.hold_raw_for_tiles:
+            lists = {s: {p.name for e in self.exposures(s) or ()
+                         for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])} for s in active}
+            needed = set().union(*lists.values())
+            # A fetch that has not said yet which exposures it needs may need any.
+            known = all(self.exposures(s) is not None for s in self.fetching)
+            if self.two_phase and self.prep_store.is_dir() and known:
+                needed_exp_ids = {e for s in active for e in self.exposures(s) or ()}
+                prep_store.prune_unused(self.prep_store, needed_exp_ids, active)
+            theirs = set().union(*(lists[s] for s in coming))
+        else:
+            needed, known, theirs = set(), True, set()
         used = sum(st.st_size for path, st in files.items()
-                   if (name := path.name.removeprefix(".part.")) not in theirs
-                   and self.shard_of.get(name) not in coming)
-        limit = 1e9 * (self.images_gb - self.GB_PER_TILE * sum(
-            len(self.c.shards[s]) for s in coming))
+                   if path.name.removeprefix(".part.") not in theirs
+                   and self.unit_of_image(path) not in coming)
+        limit = 1e9 * (self.images_gb - sum(
+            self.kind.work_size_gb(s, self.c.shards[s]) for s in coming))
         for path in sorted(files, key=lambda p: files[p].st_mtime):
             name = path.name.removeprefix(".part.")
-            of = self.shard_of.get(name)
+            of = self.unit_of_image(path)
             if of in self.done or (used > limit and of not in active
                                    and name not in needed and (of or known)):
                 path.unlink(missing_ok=True)
                 used -= files[path].st_size
+        if not self.kind.hold_raw_for_tiles:
+            visits_root = self.c.images / "visits"
+            if visits_root.is_dir():
+                for u in self.done - active:
+                    with contextlib.suppress(OSError):
+                        (visits_root / u).rmdir()
         return used <= limit
 
     def look(self):
@@ -667,7 +736,8 @@ class Stream:
                 (c.root / "queue" / f"{s}.{job}").unlink(missing_ok=True)
                 del self.taken[s]
             elif job not in queued:
-                self.fail(s, f"job {job} ended without its catalogues")
+                noun = "catalogues" if self.kind.name == "tiles" else "products"
+                self.fail(s, f"job {job} ended without its {noun}")
                 del self.taken[s]
                 was = c.root / "queue" / f"{s}.{job}"
                 if s in self.set_aside() or (self.claims and not self.claims.mine(s)):
@@ -682,7 +752,8 @@ class Stream:
                 (c.root / "queue_ready" / f"{s}.{job}").unlink(missing_ok=True)
                 del self.prep_taken[s]
             elif job not in queued:
-                self.fail(s, f"job {job} ended without its catalogues")
+                noun = "catalogues" if self.kind.name == "tiles" else "products"
+                self.fail(s, f"job {job} ended without its {noun}")
                 del self.prep_taken[s]
                 was = c.root / "queue_ready" / f"{s}.{job}"
                 if s in self.set_aside() or (self.claims and not self.claims.mine(s)):
@@ -712,6 +783,7 @@ class Stream:
             if process.poll() is None:
                 continue
             del self.fetching[s]
+            self.fetch_host_of.pop(s, None)
             if process.returncode == 0:
                 (c.root / "queue" / s).touch()
                 self.ready.add(s)
@@ -768,14 +840,19 @@ class Stream:
                 )
                 useful = math.ceil((len(self.ready) + extra_ready) / each)
             else:
-                useful = math.ceil(len(self.ready) / each)
+                min_ready = int(spec.get("min_ready") or 1)
+                watermark = min_ready if (claimable_waiting or self.fetching) else 1
+                useful = (
+                    math.ceil(len(self.ready) / each)
+                    if len(self.ready) >= watermark else 0
+                )
             for _ in range(min(useful - states.count("PENDING"), int(spec["jobs"]) - len(states))):
                 job, account = submit(c, kind, queued)
                 queued[job] = (kind, "PENDING", account)
 
         room, checked = True, False
         for s in waiting:
-            if (len(self.fetching) >= self.FETCHES
+            if (len(self.fetching) >= self.max_fetches
                     or len(self.ready) + len(self.fetching) >= self.ahead):
                 break
             if self.claims and not (self.claims.mine(s) or self.claims.free(s)):
@@ -788,7 +865,7 @@ class Stream:
         if not checked:
             room = self.make_room()
         if waiting and not (active or self.fetching or room):
-            sys.exit(f"sp stream: no shard fits in shards.images_gb: {self.images_gb:.0f}")
+            sys.exit(f"sp stream: no {self.kind.unit_label[:-1]} fits in shards.images_gb: {self.images_gb:.0f}")
         return not (waiting or active or self.delivering)
 
     def share(self):
@@ -823,22 +900,37 @@ class Stream:
     def log(self, shard, verb="fetch"):
         return self.c.root / "logs" / f"{verb}-{shard}.log"
 
-    def start(self, verb, shard, *args):
+    def start(self, verb, shard, *args, host=None):
+        cmd = [sys.executable, str(HERE / "shards.py"), *map(str, args)]
+        local_name = socket.gethostname().split(".")[0]
+        if host and host.split(".")[0] != local_name:
+            cmd = ["ssh", "-o", "BatchMode=yes", "-o", "ConnectTimeout=15",
+                   "-o", "ServerAliveInterval=30", "-o", "ServerAliveCountMax=3",
+                   host, shlex.join(cmd)]
         with open(self.log(shard, verb), "a") as log:
             return subprocess.Popen(
-                [sys.executable, str(HERE / "shards.py"), *map(str, args)],
+                cmd,
                 stdout=log, stderr=subprocess.STDOUT,
                 # It ends with this process, however that ends.
                 preexec_fn=lambda: ctypes.CDLL(None).prctl(1, signal.SIGTERM))
 
+    def _pick_fetch_host(self):
+        if not self.fetch_hosts:
+            return None
+        busy = collections.Counter(self.fetch_host_of.values())
+        return min(self.fetch_hosts, key=lambda h: busy[h])
+
     def fetch(self, shard):
+        host = self._pick_fetch_host()
+        if host:
+            self.fetch_host_of[shard] = host
         self.fetching[shard] = self.start(
-            "fetch", shard, "stage", self.c.write_shard(shard), "--one-shard")
+            "fetch", shard, "stage", self.c.write_shard(shard), "--one-shard", host=host)
 
     def summary(self):
         elsewhere = self.claims and sum(self.claims.done(s) for s in self.c.shards.keys() - self.done)
         running = len(self.taken) + len(self.prep_taken)
-        return (f"[stream] {len(self.done)} of {len(self.c.shards)} shards done"
+        return (f"[stream] {len(self.done)} of {len(self.c.shards)} {self.kind.unit_label} done"
                 + (f" and {elsewhere} elsewhere" if self.claims else "")
                 + f", {running} running, {len(self.ready)} ready"
                 + (f", {len(self.prep_ready)} prepared" if self.two_phase else "")
@@ -858,15 +950,25 @@ class Stream:
             except (OSError, subprocess.SubprocessError) as e:
                 print(f"[retry] {e}", flush=True)
             if not finished:
-                time.sleep(60)
+                deadline = time.time() + 60
+                while time.time() < deadline:
+                    if any(p.poll() is not None
+                           for p in (*self.fetching.values(), *self.delivering.values())):
+                        break
+                    time.sleep(min(2, max(0.0, deadline - time.time())))
         if idle := [job for job, (_, state, _) in self.c.queued().items() if state == "PENDING"]:
             subprocess.run(["scancel", *idle], check=True)
         if self.claims:
             self.claims.leave()
         aside = self.set_aside()
         for path in self.c.images_on_disk():
-            if self.shard_of.get(path.name) not in aside:
+            if self.unit_of_image(path) not in aside:
                 path.unlink(missing_ok=True)
+        if not self.kind.hold_raw_for_tiles and (self.c.images / "visits").is_dir():
+            for d in list((self.c.images / "visits").iterdir()):
+                if d.is_dir() and d.name not in aside:
+                    with contextlib.suppress(OSError):
+                        d.rmdir()
         if aside:
             sys.exit(f"sp stream: set aside after {self.attempts} failures: "
                      f"{', '.join(sorted(aside))}. Their logs are in {self.c.root / 'logs'}. "
@@ -876,7 +978,7 @@ class Stream:
 def cmd_stream(c, a):
     if c.cfg["input_type"] != "data":
         sys.exit("sp stream: runs real sky; `sp run` runs simulated images")
-    for d in (c.images / "tiles", c.images / "exposures"):
+    for d in (c.images / sub for sub in c.kind.image_subdirs()):
         d.mkdir(parents=True, exist_ok=True)
     lock = open(c.images / "lock", "w")
     try:
@@ -886,9 +988,11 @@ def cmd_stream(c, a):
     if a.leave:
         if jobs := c.queued():
             subprocess.run(["scancel", *jobs], check=True)
-        for path in (*c.images_on_disk(), *(c.root / "queue").glob("shard_*"),
-                     *(c.root / "queue_ready").glob("shard_*")):
+        for path in (*c.images_on_disk(), *(c.root / "queue").glob(f"{c.kind.prefix}*"),
+                     *(c.root / "queue_ready").glob(f"{c.kind.prefix}*")):
             path.unlink(missing_ok=True)
+        if not c.kind.hold_raw_for_tiles:
+            shutil.rmtree(c.images / "visits", ignore_errors=True)
         shutil.rmtree(Path(c.cfg["outputs"]["run_dir"]) / "prepared_exp", ignore_errors=True)
         return c.claims and c.claims.leave()
     fetch_shared(c)
@@ -938,35 +1042,46 @@ def cmd_status(c, a):
     ready, taken = c.handed()
     prep_ready, prep_taken = c.handed_ready()
     per_shard, counts = {}, collections.Counter()
-    for s, tiles in c.shards.items():
+    for s, meta in c.shards.items():
         st = c.status(s)
         job = prep_taken.get(s) or taken.get(s) or st.get("job")
-        if (c.root / s / "COMPLETE.json").exists():
+        if c.kind.is_done(c.root, s, meta):
             state = "complete"
         elif s in prep_taken or s in taken:
             state = "running"
         elif st:
-            state = (f"failed (exit {st['exit_code']}, "
-                     f"{st['n_final_tiles']}/{len(tiles)} tiles)")
+            detail = (f", {st['n_final_tiles']}/{len(meta)} tiles"
+                      if c.kind.name == "tiles" else "")
+            state = f"failed (exit {st['exit_code']}{detail})"
         elif s in prep_ready:
             state = "prepared"
         else:
             state = "ready" if s in ready else "waiting"
         counts[state.split()[0]] += 1
-        per_shard[s] = {"tiles": tiles, "state": state, "jobid": job,
-                        "node": st.get("node"), "cores": st.get("cores"),
-                        "seconds": st.get("seconds"), "head": st.get("head")}
-    n_done = sum(len(v["tiles"]) for v in per_shard.values() if v["state"] == "complete")
+        entry = {"state": state, "jobid": job,
+                 "node": st.get("node"), "cores": st.get("cores"),
+                 "seconds": st.get("seconds"), "head": st.get("head")}
+        if c.kind.name == "tiles":
+            entry["tiles"] = meta
+        else:
+            entry["visit"] = meta["visit"]
+            entry["band"] = meta["band"]
+        per_shard[s] = entry
+    n_done = sum(c.kind.item_count(c.shards[s]) for s, v in per_shard.items()
+                 if v["state"] == "complete")
+    n_total = sum(c.kind.item_count(m) for m in c.shards.values())
     jobs = {i: {**j, "core_h": j["elapsed_s"] * j["cpus"] / 3600, "cpu_h": j["cpu_s"] / 3600}
             for i, j in acct.items()}
     ended = [j for j in jobs.values() if j["state"] == "COMPLETED"]
-    per_tile = lambda key: round(sum(j[key] for j in ended) / n_done, 2) if n_done else None
-    doc = {"run": c.run, "machine": c.machine, "at": now(),
-           "shards": len(c.shards), "tiles": sum(map(len, c.shards.values())),
-           "states": counts, "tiles_complete": n_done,
+    per_item = lambda key: round(sum(j[key] for j in ended) / n_done, 2) if n_done else None
+    item_key = "tile" if c.kind.name == "tiles" else "visit"
+    doc = {"run": c.run, "machine": c.machine, "kind": c.kind.name, "at": now(),
+           "shards": len(c.shards), c.kind.item_label: n_total,
+           "states": counts, f"{c.kind.item_label}_complete": n_done,
            "core_h_total": round(sum(j["core_h"] for j in jobs.values()), 1),
            "cpu_h_total": round(sum(j["cpu_h"] for j in jobs.values()), 1),
-           "core_h_per_tile": per_tile("core_h"), "cpu_h_per_tile": per_tile("cpu_h"),
+           f"core_h_per_{item_key}": per_item("core_h"),
+           f"cpu_h_per_{item_key}": per_item("cpu_h"),
            "peak_rss_gb_max": round(max((j["max_rss_gb"] for j in jobs.values()), default=0), 1),
            "per_shard": per_shard, "jobs": jobs}
     if c.streaming:
@@ -976,10 +1091,11 @@ def cmd_status(c, a):
     write_json(c.root / "status.json", doc)
     for s, v in per_shard.items():
         if v["state"] != "complete" or a.verbose:
-            print(f"  {s} {v['state']:<12} job {v['jobid']}  {' '.join(v['tiles'])}")
-    print(f"[status] {c.run} on {c.machine}: {dict(counts)}; {n_done}/{doc['tiles']} tiles "
-          f"complete; {doc['core_h_total']} core-h spent, {doc['core_h_per_tile']} "
-          f"core-h/tile ({doc['cpu_h_per_tile']} CPU-h/tile), peak RSS "
+            label = " ".join(v["tiles"]) if c.kind.name == "tiles" else f"{v['band']} {v['visit']}"
+            print(f"  {s} {v['state']:<12} job {v['jobid']}  {label}")
+    print(f"[status] {c.run} on {c.machine}: {dict(counts)}; {n_done}/{n_total} {c.kind.item_label} "
+          f"complete; {doc['core_h_total']} core-h spent, {doc[f'core_h_per_{item_key}']} "
+          f"core-h/{item_key} ({doc[f'cpu_h_per_{item_key}']} CPU-h/{item_key}), peak RSS "
           f"{doc['peak_rss_gb_max']} GB -> {c.root / 'status.json'}")
 
 
