@@ -22,7 +22,7 @@ See `tests/README.md`, `workflow/README.md`, and `docs/source/workflow.md` for d
 
 ## Development workflow
 
-- **`develop` is the integration branch** (`main` / `master` are release branches). Redesign what you touch into the cleanest shape rather than stapling onto an old design. Open a PR when a human should review the change (a new interface, a change in a scientific quantity, or anything collaborators run by hand).
+- **Fast into `edge`, slow into `develop`:** `edge` is the leading development branch — fold verified work straight into `edge` once tests pass, with no PR, human review, or pause for a running survey (live runs execute from their own pinned worktree). `develop` is the Cail-reviewed stable branch (`main` / `master` are release branches); open a PR against `develop` when a feature is settled and ready for human review. Redesign what you touch into the cleanest shape rather than stapling onto an old design.
 - **Rapid iteration:** a PR that changes science defaults does not need a completed full rerun to merge — state what the rerun is expected to show and verify on real tiles with `sp run` and `workflow/scripts/compare_runs.py`.
 - **Project knowledge:** durable decisions live in PRs, issues, docstrings, `docs/`, and `astra.yaml`. Any local `.felt/` directory is gitignored and machine-local.
 
