@@ -158,16 +158,42 @@ def hsc_g_moment(wave_um, f_nu, z_grid, response):
     return hsc_band_moment(wave_um, f_nu, z_grid, response, LAM_REF_HSC_G_NM)
 
 
+def _counts_flat(b, cap):
+    """Weights, of mean 1, that make every bin ``b`` count the same, up to ``cap``."""
+    count = np.bincount(b)
+    weights = np.minimum(cap, count.max() / count[b])
+    return weights / weights.mean()
+
+
+def _flat_in_z(zs):
+    # Fixed bins, the last open from z = 1.72. With frostz.training_weights they
+    # start at the lowest redshift of the sample and go on to the highest, which
+    # in simulations shifted B_LN and made the redshifts above z = 1.5 worse.
+    b = (np.log1p(zs) / 0.05).astype(int)
+    return _counts_flat(np.clip(b, 0, int(np.log1p(1.8) / 0.05)), 10.0)
+
+
+def flat_weights(zs, mag):
+    """Weights flat in ``ln(1 + z)`` and in r."""
+    b = ((np.clip(mag, *MAG_RANGE) - MAG_RANGE[0]) / 0.5).astype(int)
+    weights = _flat_in_z(zs) * _counts_flat(np.minimum(b, 18), 20.0)
+    return weights / weights.mean()
+
+
 def lensing_r_weights(zs, mag_spec, mag_shear, w_shear):
     """Reweight spectra to the shear-weighted r-magnitude distribution."""
-    return frostz.training_weights(
-        zs,
-        np.clip(mag_spec, *MAG_RANGE),
-        target_mag=np.clip(mag_shear, *MAG_RANGE),
-        target_weights=w_shear,
-        mag_step=0.25,
-        mag_cap=25.0,
-    )
+    weights = _flat_in_z(zs)
+    edges = np.arange(MAG_RANGE[0], MAG_RANGE[1] + 0.01, 0.25)
+    good = np.isfinite(mag_shear) & (w_shear > 0)
+    want = np.histogram(
+        np.clip(mag_shear[good], *MAG_RANGE), edges, weights=w_shear[good]
+    )[0] / w_shear[good].sum()
+    b = np.digitize(np.clip(mag_spec, *MAG_RANGE), edges) - 1
+    b = np.minimum(b, len(edges) - 2)
+    have = np.bincount(b, weights, len(edges) - 1) / weights.sum()
+    weights = weights * want[b] / np.maximum(have[b], 1e-6)
+    weights = np.minimum(weights / weights.mean(), 25.0)
+    return weights / weights.mean()
 
 
 def train(
@@ -229,12 +255,12 @@ def train(
     zs = np.clip(zs, z_grid[0], z_grid[-1])
     phot = replace(phot, mag=np.clip(phot.mag, *MAG_RANGE))
     if weights is None:
-        weights = frostz.training_weights(zs, phot.mag)
+        weights = flat_weights(zs, phot.mag)
     sample, z_lik = phot, zs
     if joint is not None:
         joint = replace(joint, mag=np.clip(joint.mag, *MAG_RANGE))
         if joint_weights is None:
-            joint_weights = frostz.training_weights(zs, joint.mag)
+            joint_weights = flat_weights(zs, joint.mag)
         sample, z_lik = phot + joint, np.concatenate([zs, zs])
         weights = np.concatenate([weights, joint_weights])
 

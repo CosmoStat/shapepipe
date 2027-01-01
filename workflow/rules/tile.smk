@@ -119,8 +119,10 @@ def photometry_env(tile):
 
 # Processes fitting the tile, photo-z's threads included: 8, or 7 or 6 where tiles side by
 # side then leave fewer of the job's cores idle, as three do on 21. On a GPU the JAX server
-# fits it, and two threads load its bands; without Tractor, four threads detect.
-PHOTOMETRY_THREADS = ((2 if JAX_SERVER else min(8, 7, 6, key=lambda n: workflow.cores % n))
+# fits the scene batches while up to 4 host threads stack r, build the r/HSC PSFs, load and
+# calibrate bands, and cut stamps; without Tractor, four threads detect.
+PHOTOMETRY_THREADS = ((min(4, max(2, workflow.cores // 2)) if JAX_SERVER
+                       else min(8, 7, 6, key=lambda n: workflow.cores % n))
                       if TRACTOR_PHOTOMETRY else 4)
 
 
@@ -143,7 +145,10 @@ rule tile_photometry:
             forest=forest_dir(wc.tile)),
         parquet = lambda wc: tractor_phot(wc.tile),
         frostz_pq = lambda wc: frostz_sed(wc.tile),
-    priority: 60 * PHOTOMETRY_THREADS
+    # On a GPU node, keep tile_photometry below tile_ngmix so finished
+    # tiles run depth-first through ngmix -> make_cat instead of staging
+    # all photometry upfront and piling every tile_make_cat into a GPU-idle tail.
+    priority: (18 if JAX_SERVER else 60) * PHOTOMETRY_THREADS
     threads: PHOTOMETRY_THREADS
     retries: 1
     resources:
@@ -176,6 +181,8 @@ def _exposure_reader_env(tile):
     return env
 
 
+VIGNETS_THREADS = min(4, workflow.cores) if JAX_SERVER else 8
+
 # The PSF of each exposure at each galaxy.
 rule tile_vignets:
     input:
@@ -193,8 +200,8 @@ rule tile_vignets:
             "tile_vignets", wc.tile,
             forest=forest_dir(wc.tile),
             env=_exposure_reader_env(wc.tile)),
-    priority: 240
-    threads: 8
+    priority: 30 * VIGNETS_THREADS
+    threads: VIGNETS_THREADS
     resources:
         mem_mb = lambda wc, attempt: 8000 * attempt,
     shell:
@@ -229,13 +236,14 @@ rule tile_ngmix:
                  # numba caches compiled kernels beside its source,
                  # read-only in the container: one cache per run.
                  "NUMBA_CACHE_DIR": f"{RUN_DIR}/.numba-cache"}),
-    priority: 20
+    priority: 25 if JAX_SERVER else 20
     threads: 1
     retries: 2
     resources:
-        # Peaks: numba 1.3 GB, and 1 GB for each Subaru coadd, which every chunk reads.
+        # Peaks: numba 1.3 GB, jax feeder ~1.8 GB (stamps stay resident on GPU server),
+        # plus 1 GB for each Subaru coadd read by every chunk.
         mem_mb = lambda wc, attempt: attempt * (
-            {"numba": 1600, "jax": 4000}[NGMIX_BACKEND]
+            {"numba": 1600, "jax": 2200}[NGMIX_BACKEND]
             + 1000 * len(tile_hsc_bands(wc.tile)))
     shell:
         sp_shell("tile_ngmix", "config_tile_Ng.ini")

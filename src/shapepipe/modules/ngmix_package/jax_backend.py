@@ -46,6 +46,7 @@ jax.config.update("jax_enable_x64", True)
 jax.config.update("jax_default_matmul_precision", "highest")
 jax_cache.use()
 
+from .aperture import MIN_LEFT as AP_MIN_LEFT, MIN_VARIANCE as AP_MIN_VARIANCE, SIGMA as AP_SIGMA  # noqa: E402
 from .batches import (  # noqa: E402
     INIT_T,
     LM_PARS,
@@ -169,9 +170,87 @@ def _patches_program(mcal_fn, n_bands, images, weights, noises, psfs,
     return {"images": mims, "sigma": sig, "nvf": nvf, "psf_ok": psf_ok, "tables": tables}
 
 
+def _aperture_fluxes_single(image, weight, vs, us, areas, psf_irr, band, pars, cov, flags, n_bands):
+    """Exact float64 JAX port of :func:`.aperture.fluxes`, fused into ``_fit_rows_program``."""
+    image = image.astype(jnp.float64)
+    weight = weight.astype(jnp.float64)
+    s2 = AP_SIGMA * AP_SIGMA
+    s_w_raw = s2 - psf_irr
+    sampled = s_w_raw > AP_MIN_VARIANCE
+    s_w = jnp.where(sampled, s_w_raw, 1.0)
+
+    dv = vs - pars[0]
+    du = us - pars[1]
+    ap_w = jnp.where(
+        sampled[:, None, None],
+        (s2 / s_w[:, None, None]) * jnp.exp(
+            -0.5 * jnp.clip((dv * dv + du * du) / s_w[:, None, None], 0.0, 200.0)
+        ),
+        0.0,
+    )
+
+    g1, g2, T = pars[2], pars[3], pars[4]
+    den = 1.0 + jnp.minimum(g1 * g1 + g2 * g2, 0.999)
+    e1, e2 = 2.0 * g1 / den, 2.0 * g2 / den
+    c_vv = 0.5 * T * (1.0 - e1) + psf_irr
+    c_uu = 0.5 * T * (1.0 + e1) + psf_irr
+    c_vu = 0.5 * T * e2
+    det = c_vv * c_uu - c_vu * c_vu
+    det_safe = jnp.maximum(det, 1e-30)
+    norm = pars[5 + band] * areas / (2.0 * jnp.pi)
+    quad = (
+        c_uu[:, None, None] * dv * dv
+        - 2.0 * c_vu * dv * du
+        + c_vv[:, None, None] * du * du
+    ) / det_safe[:, None, None]
+    model = (norm / jnp.sqrt(det_safe))[:, None, None] * jnp.exp(
+        -0.5 * jnp.clip(quad, -100.0, 200.0)
+    )
+
+    seen = weight > 0.0
+    flux_e = jnp.sum(ap_w * jnp.where(seen, image, model), axis=(1, 2))
+    var_e = jnp.sum(
+        jnp.where(seen, (ap_w * ap_w) / jnp.where(seen, weight, 1.0), 0.0),
+        axis=(1, 2),
+    )
+    left_e = (
+        jnp.sum((ap_w * ap_w) * seen, axis=(1, 2))
+        * areas * s_w / (jnp.pi * s2 * s2)
+    )
+
+    # Centre-bias correction: 1 - tr(A C) with A = (Sigma(max(T, 0)) + SIGMA^2 I)^-1.
+    T_pos = jnp.maximum(T, 0.0)
+    m_vv = 0.5 * T_pos * (1.0 - e1) + s2
+    m_uu = 0.5 * T_pos * (1.0 + e1) + s2
+    m_vu = 0.5 * T_pos * e2
+    mdet = jnp.maximum(m_vv * m_uu - m_vu * m_vu, 1e-30)
+    tr_ac = (m_uu * cov[0, 0] - 2.0 * m_vu * cov[0, 1] + m_vv * cov[1, 1]) / mdet
+    scale = 1.0 - tr_ac
+
+    keep = sampled & (left_e > AP_MIN_LEFT)
+    ok_fit = flags == 0
+    out_f, out_e = [], []
+    for b in range(n_bands):
+        eb = keep & (band == b)
+        w_raw = jnp.where(eb, left_e / jnp.where(eb, var_e, 1.0), 0.0)
+        w_sum = jnp.sum(w_raw)
+        has = jnp.any(eb) & (w_sum > 0.0) & ok_fit
+        w = jnp.where(has, w_raw / jnp.where(has, w_sum, 1.0), 0.0)
+        f_b = jnp.where(has, scale * jnp.sum(w * flux_e), jnp.nan)
+        e_b = jnp.where(
+            has,
+            scale * jnp.sqrt(jnp.sum(w * w * var_e))
+            / jnp.where(has, jnp.sum(w * left_e), 1.0),
+            jnp.nan,
+        )
+        out_f.append(f_b)
+        out_e.append(e_b)
+    return jnp.stack(out_f), jnp.stack(out_e)
+
+
 def _fit_rows_program(n_bands, images, weights, jac, offset, psf_irr,
                       band_ids, cen_sigma):
-    """Per-image detection: cold fits of (R, E) rows.
+    """Per-image detection: cold fits of (R, E) rows with fused aperture fluxes.
 
     Each row is one image of one object with its own Jacobian origins
     (the detected centre on each epoch) and its neighbour mask in the weight.
@@ -180,7 +259,18 @@ def _fit_rows_program(n_bands, images, weights, jac, offset, psf_irr,
     res = _fit_cold(
         images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma,
     )
-    return {k: res[k] for k in ("pars", "pars_cov", "s2n", "s2n_band", "flags", "niter")}
+    flux_ap, flux_ap_err = jax.vmap(
+        lambda im, wt, v, u, a, pr, bid, p, c, f: _aperture_fluxes_single(
+            im, wt, v, u, a, pr, bid, p, c, f, n_bands
+        )
+    )(
+        images, weights, vs, us, areas, psf_irr, band_ids,
+        res["pars"], res["pars_cov"], res["flags"],
+    )
+    out = {k: res[k] for k in ("pars", "pars_cov", "s2n", "s2n_band", "flags", "niter")}
+    out["flux_ap"] = flux_ap
+    out["flux_ap_err"] = flux_ap_err
+    return out
 
 
 def _fit_cold(images, weights, vs, us, areas, psf_irr, band_ids, n_bands,

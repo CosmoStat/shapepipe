@@ -49,6 +49,7 @@ dependencies = [
     "jax>=0.12.1",           # CPU build; the `cuda` extra adds the GPU plugin
     "frostz>=0.2",           # photometric redshifts
     "tael>=0.1",             # multi-CCD chromatic pixel PSF
+    "sourcier>=0.1",         # PSF-filtered source detection
 ]
 
 
@@ -114,6 +115,8 @@ weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20
 frostz = { git = "https://github.com/calumhrmurray/frostz", branch = "main" }
 # Multi-CCD chromatic pixel PSF; pinned to commit until public release.
 tael = { git = "https://github.com/calumhrmurray/tael", rev = "ae13d77648604e9d461804a9d899f909632ba6a2" }
+# PSF-filtered source detection; pinned to commit until public release.
+sourcier = { git = "https://github.com/calumhrmurray/sourcier", rev = "f983edab3c48501da6bc5b8e99b7f0708a704e78" }
 
 [build-system]
 # Declaring a build backend makes shapepipe an installed package (not a uv

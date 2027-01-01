@@ -37,6 +37,7 @@ from .constants import (
     FLAG_NOT_FITTED,
     MAX_FRACMASKED,
     MODEL_ERR_FRAC,
+    NPAR,
     NPSF,
     OBJECT_ID_OFFSET,
     PIX_SCALE,
@@ -45,6 +46,28 @@ from .constants import (
 LOGGER = logging.getLogger(__name__)
 # Least sigma of the Gaussian aperture of the colors, ``FLUX_SW`` [arcsec].
 SW_FLOOR_ARCSEC: float = 0.6
+
+
+def _chunk_for(stamp_s: int, n_src: int, n_bands: int, budget: float | None, platform: str) -> int:
+    """Pure-NumPy mirror of ``jax_backend.chunk_for`` so server clients never import JAX."""
+    if budget is None:
+        if platform != "gpu":
+            return 1
+        budget = float(os.environ.get("SP_TRACTOR_BUDGET", 1.6e10))
+    fft_n = 2 * int(stamp_s)
+    per_scene = n_src * (NPAR + 1) * n_bands * fft_n * (fft_n // 2 + 1) * 8 * 5
+    exp_val = np.clip(np.floor(np.log2(max(budget / per_scene, 1.0))), 3, 10)
+    return int(2**exp_val)
+
+
+def _room_for(chunk: int) -> int:
+    return chunk * max(256 // chunk, 4)
+
+
+_REMOTE_SCENE_ARRAY_KEYS = (
+    "data", "ivar", "psf", "x0", "y0", "theta0", "point", "active", "free",
+    "start", "sig_w", "model_err",
+)
 
 
 def _select_backend(backend: str, cpu_threads: int | None = None):
@@ -378,15 +401,33 @@ def fit_tile_arrays(
         re_pix=fr_clean,
         bin_factors=b_factors,
     )
-    eng, eng_name, jax_dev = _select_backend(
-        backend, cpu_threads=1 if n_workers > 1 else None
+    jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()
+    use_server = (
+        bool(jax_srv)
+        and os.environ.get("SP_IN_JAX_SERVER") != "1"
+        and str(backend or "auto").strip().lower() in ("auto", "gpu", "jax")
     )
-    use_mp = (
-        n_workers > 1
-        and eng_name == "jax_cpu"
-    )
-    if use_mp:
-        eng_name = f"jax_cpu_mp{n_workers}"
+    if use_server:
+        from shapepipe.modules.jax_psf_package import gpu_server
+
+        srv_sock = gpu_server._choose_socket(jax_srv)
+        srv_shm_dir = gpu_server.shm_dir_for(srv_sock)
+        info = gpu_server.submit_to_server(
+            srv_sock, {"op": "tractor_backend", "backend": backend}
+        )
+        eng, eng_name, jax_dev = None, info["backend"], None
+        platform = info["platform"]
+        use_mp = False
+        max_steps = 40
+    else:
+        eng, eng_name, jax_dev = _select_backend(
+            backend, cpu_threads=1 if n_workers > 1 else None
+        )
+        platform = jax_dev.platform
+        use_mp = n_workers > 1 and eng_name == "jax_cpu"
+        if use_mp:
+            eng_name = f"jax_cpu_mp{n_workers}"
+        max_steps = eng.MAX_STEPS
 
     theta0 = [
         scenes.start_params(bucket.nbr, re0 / bucket.bin)
@@ -395,9 +436,11 @@ def fit_tile_arrays(
     fitted = [theta.copy() for theta in theta0]
 
     def _chunk(bucket):
+        if use_server:
+            return _chunk_for(bucket.S, bucket.K, n_bands, budget, platform)
         return eng.chunk_for(
             bucket.S, bucket.K, n_bands, budget=budget,
-            platform=jax_dev.platform,
+            platform=platform,
         )
 
     def _arguments(b, part, sky):
@@ -418,7 +461,7 @@ def fit_tile_arrays(
             data=data,
             ivar=iv,
             psf=psf[cells[idx]],
-            bin_factor=m,
+            bin_factor=int(m),
             x0=bucket.x0[part],
             y0=bucket.y0[part],
             theta0=theta0[b][part],
@@ -428,14 +471,37 @@ def fit_tile_arrays(
             active=bucket.active[part],
             free=bucket.free[part],
             start=fitted[b][part],
-            n_iter=eng.MAX_STEPS if n_iter is None else n_iter,
+            n_iter=int(max_steps if n_iter is None else n_iter),
             chunk=_chunk(bucket),
-            sky=sky,
+            sky=bool(sky),
             sig_w=sig_w.astype(np.float32),
-            sig_floor=sw_sig_floor / m,
+            sig_floor=float(sw_sig_floor / m),
             model_err=model_errs[idx],
-            pix_scale=pix_scale,
+            pix_scale=float(pix_scale),
         )
+
+    def _fit_remote_arguments(arguments):
+        from shapepipe.modules.jax_psf_package import gpu_server
+        from shapepipe.modules.ngmix_package.gpu_server import _put_shm, _take_shm, _unlink
+
+        arrs = {k: arguments[k] for k in _REMOTE_SCENE_ARRAY_KEYS}
+        kwargs = {k: v for k, v in arguments.items() if k not in _REMOTE_SCENE_ARRAY_KEYS}
+        in_shm = _put_shm(srv_shm_dir, arrs)
+        try:
+            resp = gpu_server.submit_to_server(
+                srv_sock,
+                {
+                    "op": "tractor_scenes",
+                    "backend": backend,
+                    "in_shm": list(in_shm),
+                    "shm_dir": srv_shm_dir,
+                    "kwargs": kwargs,
+                },
+            )
+        except BaseException:
+            _unlink(in_shm[0])
+            raise
+        return _take_shm(*resp["out_shm"])
 
     def _fit(rows, sky, store):
         """Fit ``rows[b]`` of each bucket ``b`` and ``store`` the results.
@@ -448,7 +514,7 @@ def fit_tile_arrays(
                 # Several parts a worker, since some scenes take far more steps.
                 size = max(len(loc) // (4 * n_workers), 1)
             else:
-                size = eng.room_for(_chunk(buckets[b]))
+                size = _room_for(_chunk(buckets[b]))
             parts += [(b, loc[i : i + size]) for i in range(0, len(loc), size)]
         # The slowest scenes first, so that no worker is left with them.
         parts.sort(key=lambda p: -(buckets[p[0]].S ** 2) * buckets[p[0]].K)
@@ -468,18 +534,31 @@ def fit_tile_arrays(
                     rest.append(p)
             parts = first_per_bucket + rest
 
-        def _fit_part(p):
-            arguments = _arguments(*p, sky)
-            if use_mp:
-                return pool.submit(_fit_in_worker, arguments).result()
-            return eng.fit_scenes(device=jax_dev, **arguments)
+        if use_mp:
+            def _fit_part(p):
+                return pool.submit(_fit_in_worker, _arguments(*p, sky)).result()
 
-        # A thread for each part in flight: no more stamps are cut than that.
-        results = feeders.map(_fit_part, parts) if use_mp else map(_fit_part, parts)
-        for (b, part), res in zip(parts, results):
-            bucket = buckets[b]
-            store(bucket.idx[part], res, bucket, bucket.dropped[part])
-            fitted[b][part] = res["theta"]
+            results = feeders.map(_fit_part, parts)
+            for (b, part), res in zip(parts, results):
+                bucket = buckets[b]
+                store(bucket.idx[part], res, bucket, bucket.dropped[part])
+                fitted[b][part] = res["theta"]
+        elif parts:
+            # Prefetch the next part's CPU stamp extraction while the GPU fits the current part.
+            with ThreadPoolExecutor(max_workers=1) as prep_pool:
+                nxt = prep_pool.submit(_arguments, *parts[0], sky)
+                for idx_p, (b, part) in enumerate(parts):
+                    arguments = nxt.result()
+                    if idx_p + 1 < len(parts):
+                        nxt = prep_pool.submit(_arguments, *parts[idx_p + 1], sky)
+                    res = (
+                        _fit_remote_arguments(arguments)
+                        if use_server
+                        else eng.fit_scenes(device=jax_dev, **arguments)
+                    )
+                    bucket = buckets[b]
+                    store(bucket.idx[part], res, bucket, bucket.dropped[part])
+                    fitted[b][part] = res["theta"]
 
     def _store(idx, res, bucket: scenes.SceneBucket, dropped_sub):
         out["flux"][idx] = res["flux"]

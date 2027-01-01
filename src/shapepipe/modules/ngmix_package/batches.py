@@ -303,6 +303,74 @@ def lanes(batch_size, n):
     return max(1, min(batch_size, batch_size * 51**2 // n**2))
 
 
+def aperture_band_columns(fit, bands):
+    """Expand fused GPU ``flux_ap`` / ``flux_ap_err`` vectors into catalogue keys."""
+    if fit.get("flags", 1) != 0 or "flux_ap" not in fit:
+        return {}
+    flux = np.atleast_1d(fit.pop("flux_ap"))
+    err = np.atleast_1d(fit.pop("flux_ap_err"))
+    out = {"flux_ap": float(flux[0]), "flux_ap_err": float(err[0])}
+    for k, name in enumerate(bands, start=1):
+        out[f"flux_ap_{name}"] = float(flux[k])
+        out[f"flux_ap_err_{name}"] = float(err[k])
+    return out
+
+
+def row_ref_arrays(hid, obj_idx, shear_type, epoch_idx, mask, jac, offset, psf_irr, n_hsc=0):
+    """One row of per-image detection referencing GPU-resident metacal arrays.
+
+    Avoids copying ``(E, N, N)`` images and float64 weights back across
+    ``/dev/shm``; only compact epoch indices and bit-packed neighbour masks
+    leave the feeder.
+    """
+    mask_b = np.asarray(mask, dtype=np.bool_)
+    n_e, ny, nx = mask_b.shape
+    mask_bits = np.packbits(mask_b.reshape(n_e, ny * nx), axis=1)
+    return {
+        "hid": np.int64(hid),
+        "obj_idx": np.int32(obj_idx),
+        "shear_type": np.int32(shear_type),
+        "epoch_idx": np.asarray(epoch_idx, dtype=np.int32),
+        "mask_bits": mask_bits,
+        "jac": np.asarray(jac, dtype=np.float64),
+        "offset": np.asarray(offset, dtype=np.float64),
+        "psf_irr": np.asarray(psf_irr, dtype=np.float64),
+        "band": epoch_bands(n_e, n_hsc),
+        "stamp_n": int(ny),
+    }
+
+
+def pack_row_refs(rows, n_e, batch):
+    """Pack :func:`row_ref_arrays` items into contiguous batch arrays."""
+    first = rows[0]
+    mask_cols = first["mask_bits"].shape[1]
+    out = {
+        "hid": np.empty(batch, dtype=np.int64),
+        "obj_idx": np.empty(batch, dtype=np.int32),
+        "shear_type": np.empty(batch, dtype=np.int32),
+        "epoch_idx": np.empty((batch, n_e), dtype=np.int32),
+        "mask_bits": np.full((batch, n_e, mask_cols), 0xFF, dtype=np.uint8),
+        "jac": np.empty((batch, n_e, 2, 2), dtype=np.float64),
+        "offset": np.empty((batch, n_e, 2), dtype=np.float64),
+        "psf_irr": np.empty((batch, n_e), dtype=np.float64),
+        "band": np.empty((batch, n_e), dtype=np.int32),
+    }
+    for b in range(batch):
+        r = rows[b] if b < len(rows) else first
+        e = len(r["epoch_idx"])
+        out["hid"][b] = r["hid"]
+        out["obj_idx"][b] = r["obj_idx"]
+        out["shear_type"][b] = r["shear_type"]
+        out["epoch_idx"][b, :e] = r["epoch_idx"]
+        out["epoch_idx"][b, e:] = r["epoch_idx"][0]
+        if b < len(rows):
+            out["mask_bits"][b, :e] = r["mask_bits"]
+        for k in ("jac", "offset", "psf_irr", "band"):
+            out[k][b, :e] = r[k]
+            out[k][b, e:] = r[k][0]
+    return out
+
+
 def row_arrays(image, weight, jac, offset, psf_irr, n_hsc=0):
     """One row of per-image detection as arrays, for the ``fit_rows`` program.
 
@@ -355,7 +423,7 @@ def fit_one(out, j, t=None):
     """
     ix = (j,) if t is None else (j, t)
     s2n_band = out["s2n_band"][ix] if "s2n_band" in out else None
-    return assemble_fit_result(
+    res = assemble_fit_result(
         out["pars"][ix],
         out["pars_cov"][ix],
         out["s2n"][ix],
@@ -363,6 +431,10 @@ def fit_one(out, j, t=None):
         out["niter"][ix],
         s2n_band=s2n_band,
     )
+    if res["flags"] == 0 and "flux_ap" in out:
+        res["flux_ap"] = np.asarray(out["flux_ap"][ix], dtype=np.float64)
+        res["flux_ap_err"] = np.asarray(out["flux_ap_err"][ix], dtype=np.float64)
+    return res
 
 
 def split(out, j, program="pipeline"):
@@ -401,4 +473,63 @@ def fit_remote(client, objects, cen_sigmas, program="pipeline"):
     for key, idx in groups.items():
         for j, i in enumerate(idx):
             results[i] = split(out[key], j, program)
+    return results
+
+
+def metacal_remote_keep(client, objects, cen_sigmas):
+    """Run ``metacal_keep`` on the GPU server: returns ``(meta_list, handles, loc)``.
+
+    Each object ``i`` gets its PSF/sigma metadata in ``meta_list[i]`` and its
+    GPU-resident handle + index ``loc[i] = (hid, j)`` without copying the
+    ``(5, E, N, N)`` images or weights back across ``/dev/shm``.
+    """
+    groups = {}
+    for key, idx in buckets(objects, by_bands=False).items():
+        groups[("metacal_keep", *key, 1)] = idx
+    stream = (
+        (
+            key,
+            (
+                pack([objects[i] for i in idx], key[1], len(idx)),
+                np.asarray([cen_sigmas[i] for i in idx], dtype=float),
+            ),
+        )
+        for key, idx in groups.items()
+    )
+    raw = client.run(stream)
+    results = [None] * len(objects)
+    loc = [None] * len(objects)
+    handles = []
+    for key, idx in groups.items():
+        meta_out, hid = raw[key]
+        handles.append(hid)
+        for j, i in enumerate(idx):
+            results[i] = {k: v[j] for k, v in meta_out.items()}
+            loc[i] = (hid, j)
+    return results, handles, loc
+
+
+def fit_rows_remote_resident(client, rows, cen_sigmas):
+    """Fit :func:`row_ref_arrays` rows directly against GPU-resident metacal stamps."""
+    groups = {}
+    for i, r in enumerate(rows):
+        n_e = next(b for b in EPOCH_BUCKETS if b >= len(r["epoch_idx"]))
+        n = r["stamp_n"]
+        n_bands = int(r["band"].max()) + 1
+        groups.setdefault(("fit_rows_resident", n_e, n, n_bands), []).append(i)
+    stream = (
+        (
+            key,
+            (
+                pack_row_refs([rows[i] for i in idx], key[1], len(idx)),
+                np.asarray([cen_sigmas[i] for i in idx], dtype=float),
+            ),
+        )
+        for key, idx in groups.items()
+    )
+    out = client.run(stream)
+    results = [None] * len(rows)
+    for key, idx in groups.items():
+        for j, i in enumerate(idx):
+            results[i] = fit_one(out[key], j)
     return results

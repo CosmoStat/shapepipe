@@ -46,17 +46,28 @@ deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
 
 - **Resumable:** state is what is on disk and in the queue; re-run `sp stream` after any stop.
 - **CPU or GPU, whichever comes free first:** `nodes:` names the kinds of node that jobs may
-  run on, each with the keys that differ there. Jobs for all of them wait in the queue:
+  run on, each with the keys that differ there. Jobs for all of them wait in the queue.
+  For high GPU and CPU utilization on mixed clusters, decouple CPU-only exposure preparation
+  from GPU tile compute with `shards.phase` (`prep`, `tile`, `auto`) and a `min_ready`
+  watermark so GPU jobs launch only once enough prepared shards are ready and share
+  job-level persistent GPU servers across concurrent shards (`each_job: 2`):
 
   ```yaml
   nodes:
-    cpu: {}
+    cpu:
+      shards: {phase: auto, max_ready: 6}
     gpu:
-      shards: {cpus: 16, jobs: 2, sbatch: "--partition=pscomp --gres=gpu:L40S:1"}
+      shards: {phase: tile, min_ready: 2, each_job: 2, cpus: 16, jobs: 2,
+               sbatch: "--partition=pscomp --gres=gpu:L40S:1"}
       ngmix_backend: jax
       apptainer_args: --nv
       pythonpath: /path/to/jax-cuda12-plugin
   ```
+  CPU `auto` jobs prepare exposures into `<run_dir>/prepared_exp` (shared across neighbouring
+  shards) and publish shards to `queue_ready/` up to `max_ready`, then run full shards or
+  drain `queue_ready/` if GPUs are busy. GPU `tile` jobs wait for `min_ready` prepared shards
+  (relaxing to 1 at the campaign tail), start persistent `jax-psf` and `ngmix` servers once
+  per Slurm job, and run prepared shards back-to-back until `queue_ready/` empties.
 - **Several clusters, one campaign:** give the same command on each, with the same tile list
   and the same `shards.claims`, a directory of the archive's vault. A machine claims each
   shard there before it fetches it, and puts its products there, one tar a shard. A
@@ -120,11 +131,14 @@ Defaults and comments live in [config.yaml](config.yaml). Any unlisted key stops
 | `psfex_reg_prior`, `psf_galaxies_held_out` | PSF focal-plane prior; hold reserve stars out of galaxy PSF (needed for $\tau_2$) |
 | `ngmix_backend`, `clean` | `numba` (CPU) or `jax` (GPU); keep/delete node-local work |
 
-**GPUs.** When a job has GPUs, `sp run` starts one JAX server per GPU for `exp_psf` and
-`tile_photometry`. In a kind of node under `nodes`, set GPU sbatch flags/account in `shards`, `apptainer_args: --nv`, and
-`pythonpath` pointing to `jax-cuda12-plugin[with-cuda]`. Add `ngmix_backend: jax` to run
-metacalibration on GPUs (on an L40S with 16 cores this saves about a fifth of the
-core-hours; 24 cores spend the savings waiting on the GPU).
+**GPUs.** When a job has GPUs and runs tile stages, `sp take` (or standalone `sp run`) starts
+one persistent `jax-psf` server per GPU for `exp_psf`, Tractor scene batches, and batched
+`frostz`, plus one pipelined `ngmix` GPU server per GPU when `ngmix_backend: jax` (keeping
+per-image metacalibrated stamps resident on the server across `fit_rows` with fused GPU
+aperture fluxes). All concurrent and sequential shards inside a Slurm job share the same
+unpacked container sandbox and warm GPU servers. Pair `nodes.gpu.shards.phase: tile` with
+`min_ready` and `each_job: 2` alongside CPU `phase: auto` (or `prep`) nodes so GPUs run
+tile compute without sitting idle through exposure masking.
 
 ## Image simulations
 

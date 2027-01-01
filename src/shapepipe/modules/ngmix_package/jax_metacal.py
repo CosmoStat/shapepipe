@@ -16,8 +16,6 @@ Erin Sheldon's FusionFilter (arXiv:2610.35998), generalized to:
 
 from __future__ import annotations
 
-from functools import partial
-
 import jax
 import jax.numpy as jnp
 import numpy as np
@@ -34,7 +32,6 @@ from .batches import (
     SHEAR_STEP,
     TYPES,
     default_pad_and_npix,
-    good_fft_size,
     lanes,
     shear_matrices,
 )
@@ -480,7 +477,6 @@ def _metacal_single_epoch_impl(
 ) -> tuple[jax.Array, jax.Array]:
     """Core single-epoch FusionFilter MetaCal returning (images_5xNxN, noise_var_factor)."""
     n = image.shape[0]
-    nhalf = npix // 2 + 1
     lo = (npix - n) // 2
     r = n // 2
     frac = (n - 1) / 2.0 - r  # 0.0 for odd N (51), -0.5 for even N (32, 48, 64)
@@ -615,7 +611,7 @@ def _metacal_single_epoch_impl(
     khs_tot = khs_gal + gN * facN * (arg2_N <= kcut_noi2)
 
     ims = jnp.fft.irfft2(khs_tot, s=(npix, npix), axes=(-2, -1))
-    ims = ims[:, lo : lo + n, lo : lo + n].astype(jnp.float64)
+    ims = ims[:, lo : lo + n, lo : lo + n]
     if noise_table:
         transfer = pts_half[0] + hfilt_half[0] ** 2 * pts_rot_half[0]
         return ims, noise_var_factor, filtered_noise_jax(
@@ -694,9 +690,9 @@ def make_batched_metacal_fn(
         ims_5, nvf = out[:2]
         return (ims_5, wt / nvf, sig_t, nvf, psf_ok) + tuple(out[2:])
 
-    # Micro-batch across epochs, at most 256 of 51 pixels at a time and fewer larger ones, so
-    # H100 SMs stay 100% saturated while peak VRAM stays bounded (~4-8 GB) even at B=1024+ galaxies!
-    most = lanes(256, stamp_size)
+    # Micro-batch across epochs, at most 512 of 51 pixels at a time and fewer larger ones, so
+    # GPU SMs stay saturated while peak VRAM stays bounded (~2-6 GB).
+    most = lanes(512, stamp_size)
 
     def _one_epoch_packed(args):
         return _one_epoch(*args)

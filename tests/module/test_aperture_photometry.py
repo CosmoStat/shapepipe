@@ -438,7 +438,8 @@ def test_sheared_photoz_dispatches_to_gpu_server_and_matches_direct(tmp_path, mo
     )
 
     monkeypatch.delenv("SP_JAX_SERVER", raising=False)
-    ref = measure(cat, tmp_path, bundle, frostz_backend="cpu")
+    ref_auto = measure(cat, tmp_path, bundle, frostz_backend="auto")
+    ref_cpu = measure(cat, tmp_path, bundle, frostz_backend="cpu")
 
     calls = []
 
@@ -452,10 +453,10 @@ def test_sheared_photoz_dispatches_to_gpu_server_and_matches_direct(tmp_path, mo
     via_srv = measure(cat, tmp_path, bundle, frostz_backend="auto")
     assert calls == [("/dev/shm/fake.sock", "frostz", "auto")]
     for name in map(str.upper, TYPES):
-        np.testing.assert_allclose(via_srv[f"Z_PHOT_{name}"], ref[f"Z_PHOT_{name}"], atol=1e-6)
+        np.testing.assert_allclose(via_srv[f"Z_PHOT_{name}"], ref_auto[f"Z_PHOT_{name}"], atol=1e-6)
 
     calls.clear()
     cpu_only = measure(cat, tmp_path, bundle, frostz_backend="cpu")
     assert calls == []
     for name in map(str.upper, TYPES):
-        np.testing.assert_array_equal(cpu_only[f"Z_PHOT_{name}"], ref[f"Z_PHOT_{name}"])
+        np.testing.assert_array_equal(cpu_only[f"Z_PHOT_{name}"], ref_cpu[f"Z_PHOT_{name}"])

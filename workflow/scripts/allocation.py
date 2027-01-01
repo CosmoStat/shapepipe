@@ -72,6 +72,7 @@ sys.path.insert(0, str(HERE))
 import container  # noqa: E402
 import gpu_servers  # noqa: E402
 import build_index  # noqa: E402
+import prep_store  # noqa: E402
 import run_config  # noqa: E402
 import run_report  # noqa: E402
 import stage_cadc  # noqa: E402
@@ -413,9 +414,35 @@ def decline_full_node(need_gb):
     sys.exit(1)
 
 
+def _parse_allocation_args(argv):
+    """Extract optional two-phase flags before forwarding remaining args to Snakemake."""
+    phase = "all"
+    store = None
+    shard = None
+    extra = []
+    i = 0
+    while i < len(argv):
+        tok = argv[i]
+        if tok == "--phase" and i + 1 < len(argv):
+            phase = argv[i + 1]
+            i += 2
+        elif tok == "--prep-store" and i + 1 < len(argv):
+            store = Path(argv[i + 1])
+            i += 2
+        elif tok == "--shard" and i + 1 < len(argv):
+            shard = argv[i + 1]
+            i += 2
+        else:
+            extra.append(tok)
+            i += 1
+    if phase not in ("all", "prep", "tile"):
+        sys.exit(f"sp: invalid --phase {phase!r}; expected all, prep, or tile")
+    return phase, store, shard, extra
+
+
 def main():
     run_cfg = Path(sys.argv[1]).resolve()
-    extra = sys.argv[2:]
+    phase, prep_store_path, shard_name, extra = _parse_allocation_args(sys.argv[2:])
     if not (os.environ.get("SLURM_JOB_ID") and os.environ.get("SLURM_TMPDIR")):
         sys.exit("sp: `sp run` runs everything on this machine; call it inside a "
                  "Slurm allocation (an sbatch script, or salloc), never on a login node")
@@ -424,6 +451,7 @@ def main():
     machine = cfg["machine"]
     shards = cfg["shards"]
     dest = Path(cfg["outputs"]["products_dir"])
+    shard_name = shard_name or dest.name
     tile_bands = tile_universe.read_tile_bands(cfg["tile_list"])
     tiles = list(tile_bands)
     cfg = choose_bands(cfg, tile_bands)
@@ -434,14 +462,15 @@ def main():
     mem_mb = int(allocation_mem_mb() * MEM_FRACTION) \
         - int(shards.get("tmp_reserve_gb", 0)) * 1024
 
-    local = Path(os.environ["SLURM_TMPDIR"]) / f"sp-{cfg['run']}"
+    local = Path(os.environ["SLURM_TMPDIR"]) / f"sp-{cfg['run']}-{phase}"
     shutil.rmtree(local, ignore_errors=True)
     local.mkdir(parents=True)
     for d in ("tmp", "cache", "state"):
         (local / d).mkdir()
-    for name in PUBLISHED:
-        p = dest / name
-        shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
+    if phase != "prep":
+        for name in PUBLISHED:
+            p = dest / name
+            shutil.rmtree(p) if p.is_dir() else p.unlink(missing_ok=True)
     dest.mkdir(parents=True, exist_ok=True)
     if folder := cfg["inputs"].get("compressed"):
         Path(folder).mkdir(parents=True, exist_ok=True)  # containers bind it
@@ -460,27 +489,37 @@ def main():
                XDG_CACHE_HOME=str(local / "cache"),
                APPTAINERENV_XDG_CACHE_HOME=str(local / "cache"),
                SP_RUN_CONFIG=str(local / "run.yaml"))
-    # The jobs read the image unpacked on the node.
-    raw["container"] = cfg["container"] = image
-    if not Path(image).is_dir():
-        raw["container"] = cfg["container"] = str(local / "image")
-        subprocess.run(["apptainer", "build", "--sandbox", cfg["container"], image],
-                       env=env, check=True, stdout=subprocess.DEVNULL,
-                       stderr=subprocess.DEVNULL)
+    # Reuse a job-level unpacked sandbox if cmd_take prepared one; else unpack locally.
+    job_image = os.environ.get("SP_JOB_IMAGE", "").strip()
+    if job_image and Path(job_image).is_dir():
+        raw["container"] = cfg["container"] = job_image
+    else:
+        raw["container"] = cfg["container"] = image
+        if not Path(image).is_dir():
+            raw["container"] = cfg["container"] = str(local / "image")
+            subprocess.run(["apptainer", "build", "--sandbox", cfg["container"], image],
+                           env=env, check=True, stdout=subprocess.DEVNULL,
+                           stderr=subprocess.DEVNULL)
     (local / "run.yaml").write_text(yaml.safe_dump(raw, sort_keys=False))
-    compressing = compress_images(cfg, tile_bands, env, dest / "logs" / "compress.log")
+    compressing = (
+        compress_images(cfg, tile_bands, env, dest / "logs" / "compress.log")
+        if phase != "tile" else None
+    )
 
-    servers = []
-    if gpu_servers.gpus() and uses_jax_server(cfg):
-        servers, psf_socks = gpu_servers.start(cfg, dest / "logs")
-        env.update(SP_JAX_SERVER=psf_socks, APPTAINERENV_SP_JAX_SERVER=psf_socks)
+    # Start per-shard GPU servers only when running tile stages and cmd_take did
+    # not already start persistent job-level servers.
+    own_servers = []
+    if phase != "prep" and gpu_servers.gpus():
+        if not os.environ.get("SP_JAX_SERVER") and uses_jax_server(cfg):
+            psf_procs, psf_socks = gpu_servers.start(cfg, dest / "logs")
+            own_servers += psf_procs
+            env.update(SP_JAX_SERVER=psf_socks, APPTAINERENV_SP_JAX_SERVER=psf_socks)
+        if not os.environ.get("SP_NGMIX_SERVER") and cfg.get("ngmix_backend") == "jax":
+            ngmix_procs, socks = gpu_servers.start_ngmix(cfg, dest / "logs")
+            own_servers += ngmix_procs
+            env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
 
-    if cfg.get("ngmix_backend") == "jax" and gpu_servers.gpus():
-        ngmix, socks = gpu_servers.start_ngmix(cfg, dest / "logs")
-        servers += ngmix
-        env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
-
-    status = {"run": cfg["run"], "exit_code": None, "partial": False,
+    status = {"run": cfg["run"], "phase": phase, "exit_code": None, "partial": False,
               "n_tiles": len(tiles), "cores": cores, "mem_mb": mem_mb,
               **{k: json.loads((code / "snapshot.json").read_text())[k] for k in ("head", "dirty")},
               "node": socket.gethostname().split(".")[0],
@@ -498,12 +537,78 @@ def main():
                  "--rerun-triggers", "mtime", "--show-failed-logs", "--printshellcmds",
                  "--software-deployment-method", "apptainer",
                  "--apptainer-args", shlex.join(args)]
-    print(f"sp: in allocation {status['job']} on {status['node']}: {cores} cores, "
-          f"{mem_mb} MB, {len(tiles)} tiles, node-local root {local}", flush=True)
+    print(f"sp: in allocation {status['job']} on {status['node']} (phase={phase}): "
+          f"{cores} cores, {mem_mb} MB, {len(tiles)} tiles, node-local root {local}",
+          flush=True)
     start = time.time()
-    rc = run_snakemake(local, env, [*snakemake, "prepare_all_tiles"], status)
+    io_workers = min(8, max(1, cores))
+
+    if phase == "prep":
+        rc = run_snakemake(local, env, [*snakemake, "prepare_all_tiles"], status)
+        if rc == 0:
+            build_index.build(tiles, work, index)
+            exps = build_index.campaign_exposures(index)
+            if prep_store_path:
+                restored = prep_store.restore_exposures(
+                    prep_store_path, local, exps, full=False, max_workers=io_workers
+                )
+                if restored:
+                    print(f"sp: reused {len(restored)}/{len(exps)} prepared exposures "
+                          f"from {prep_store_path}", flush=True)
+            rc = run_snakemake(local, env, [*snakemake, "prep_exposures", *extra], status)
+            if rc == 0 and prep_store_path:
+                saved = prep_store.save_exposures(
+                    prep_store_path, local, exps, max_workers=io_workers
+                )
+                prep_store.save_shard_meta(prep_store_path, local, shard_name)
+                print(f"sp: archived {saved} new exposure(s) ({len(exps)} total) -> "
+                      f"{prep_store_path}", flush=True)
+        if compressing:
+            signal.signal(signal.SIGTERM, lambda *_: compressing.terminate())
+            if rc:
+                compressing.terminate()
+            compressing.wait()
+        signal.signal(signal.SIGTERM, signal.SIG_IGN)
+        (dest / "logs").mkdir(parents=True, exist_ok=True)
+        if (local / "sp.log").exists():
+            shutil.copy2(local / "sp.log", dest / "logs" / "sp-prep.log")
+        elapsed = round(time.time() - start)
+        if cfg["clean"]:
+            shutil.rmtree(local, ignore_errors=True)
+        print(f"sp: {cfg['run']} prep exit {rc} in {elapsed} s -> {prep_store_path}",
+              flush=True)
+        sys.exit(rc)
+
+    if phase == "tile" and prep_store_path and prep_store.restore_shard_meta(
+        prep_store_path, local, shard_name
+    ) and index.is_file():
+        t_stage = time.time()
+        exps = build_index.campaign_exposures(index)
+        restored = prep_store.restore_exposures(
+            prep_store_path, local, exps, full=True, max_workers=io_workers
+        )
+        # Keep merged exposure products newer than per-exposure manifests.
+        ts = time.time()
+        for p in (local / "products").glob("*"):
+            if p.is_file():
+                os.utime(p, (ts, ts))
+        print(f"sp: staged {len(restored)}/{len(exps)} prepared exposures in "
+              f"{time.time() - t_stage:.1f} s", flush=True)
+        rc = 0
+    else:
+        rc = run_snakemake(local, env, [*snakemake, "prepare_all_tiles"], status)
+        if rc == 0:
+            build_index.build(tiles, work, index)
+            if prep_store_path:
+                exps = build_index.campaign_exposures(index)
+                restored = prep_store.restore_exposures(
+                    prep_store_path, local, exps, full=True, max_workers=io_workers
+                )
+                if restored:
+                    print(f"sp: reused {len(restored)}/{len(exps)} prepared exposures "
+                          f"from {prep_store_path}", flush=True)
+
     if rc == 0:
-        build_index.build(tiles, work, index)
         rc = run_snakemake(local, env, [*snakemake, "all", *extra], status)
         with open(local / "sp.log", "a") as log, contextlib.redirect_stdout(log):
             run_report.report(cfg, work, index)
@@ -515,7 +620,7 @@ def main():
         status["compressed"] = compressing.wait() == 0
     signal.signal(signal.SIGTERM, signal.SIG_IGN)
     status.update(exit_code=rc, seconds=round(time.time() - start))
-    gpu_servers.stop(servers)
+    gpu_servers.stop(own_servers)
     complete = publish(local, dest, status, with_exp=bool(shards.get("publish_exp")))
     if cfg["clean"]:
         shutil.rmtree(local, ignore_errors=True)

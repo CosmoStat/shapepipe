@@ -261,3 +261,42 @@ def test_the_centre_s_share_comes_off():
     taken, taken_err = aperture.fluxes(images, np.ones_like(images), jacs, offsets, irr, np.zeros(3, int), p, cov)
     assert taken[0] == pytest.approx(plain[0] * (1 - share))
     assert taken_err[0] == pytest.approx(plain_err[0] * (1 - share))
+
+
+def test_jax_aperture_matches_numpy_reference():
+    """Fused JAX ``_aperture_fluxes_single`` matches NumPy ``aperture.fluxes`` to 1e-12."""
+    import jax.numpy as jnp
+    from shapepipe.modules.ngmix_package.jax_backend import _aperture_fluxes_single
+    from shapepipe.modules.ngmix_package.jax_fitter import make_sky_coords
+
+    shape = galsim.Exponential(half_light_radius=0.4).shear(g1=-0.2, g2=0.1)
+    r_img, jacs, offsets, irr = stamps(shape.withFlux(800.0))
+    z_img = stamps(shape.withFlux(300.0), EPOCHS[1:2])[0]
+    images = np.concatenate([r_img[[0, 2]], z_img])
+    jacs_b = jacs[[0, 2, 1]]
+    offs_b = offsets[[0, 2, 1]]
+    irr_b = irr[[0, 2, 1]]
+    band = np.array([0, 0, 1], dtype=np.int32)
+    weight = np.ones_like(images)
+    weight[0, :, : N // 2] = 0.0
+    p = pars(0.3, -0.2, 0.1, 800.0, 300.0)
+    cov = np.zeros((7, 7))
+    cov[0, 0], cov[1, 1], cov[0, 1], cov[1, 0] = 0.004, 0.003, 0.0005, 0.0005
+
+    ref_f, ref_e = aperture.fluxes(images, weight, jacs_b, offs_b, irr_b, band, p, cov)
+    vs, us, areas = make_sky_coords(N, jnp.asarray(jacs_b), jnp.asarray(offs_b))
+    jax_f, jax_e = _aperture_fluxes_single(
+        jnp.asarray(images.astype(np.float32)), jnp.asarray(weight),
+        vs, us, areas, jnp.asarray(irr_b), jnp.asarray(band),
+        jnp.asarray(p), jnp.asarray(cov), jnp.int32(0), 2,
+    )
+    np.testing.assert_allclose(np.asarray(jax_f), ref_f, rtol=1e-6)
+    np.testing.assert_allclose(np.asarray(jax_e), ref_e, rtol=1e-6)
+    jax_f64, jax_e64 = _aperture_fluxes_single(
+        jnp.asarray(images), jnp.asarray(weight),
+        vs, us, areas, jnp.asarray(irr_b), jnp.asarray(band),
+        jnp.asarray(p), jnp.asarray(cov), jnp.int32(0), 2,
+    )
+    np.testing.assert_allclose(np.asarray(jax_f64), ref_f, rtol=1e-12)
+    np.testing.assert_allclose(np.asarray(jax_e64), ref_e, rtol=1e-12)
+

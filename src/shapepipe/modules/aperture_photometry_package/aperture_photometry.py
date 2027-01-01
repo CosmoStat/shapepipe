@@ -17,14 +17,12 @@ shapes.
 """
 
 from concurrent.futures import ThreadPoolExecutor
-import os
 from pathlib import Path
 import pickle
-import tempfile
 
 import numpy as np
 
-from shapepipe.modules.frostz_package import load_bundle
+from shapepipe.modules.frostz_package import MIN_BANDS, load_bundle
 from shapepipe.modules.ngmix_package.aperture import SIGMA
 from shapepipe.modules.ngmix_package.batches import TYPES, shear_matrices
 from shapepipe.modules.tractor_package import gaia_zp, tile
@@ -186,38 +184,22 @@ def measure(
     r_idx = BANDS.index("r")
     mag = AB_UJY_ZP - 2.5 * np.log10(np.maximum(flux[:, :, r_idx], 1e-9))
 
-    jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()
-    if jax_srv and str(frostz_backend).strip().lower() in ("auto", "gpu", "jax"):
-        from shapepipe.modules.jax_psf_package.gpu_server import (
-            _choose_socket,
-            submit_to_server,
-        )
-
-        with tempfile.TemporaryDirectory(dir="/dev/shm", prefix="sp-frostz-") as tmpdir:
-            in_path = Path(tmpdir) / "in.npz"
-            out_path = Path(tmpdir) / "out.npy"
-            np.savez(in_path, flux=flux, err=err, mag=mag)
-            submit_to_server(
-                _choose_socket(jax_srv),
-                {
-                    "op": "frostz",
-                    "bundle_path": str(bundle_path),
-                    "input_path": str(in_path),
-                    "output_path": str(out_path),
-                    "backend": frostz_backend,
-                    "n_workers": n_workers,
-                },
-            )
-            z_phot = np.load(out_path)
-    else:
+    # Batch all five metacalibrated views into one frostz call on only rows with
+    # enough valid bands (skipping undetected/single-band NaN rows).
+    n_types = len(TYPES)
+    f_flat = flux.reshape(n_types * n, len(BANDS))
+    e_flat = err.reshape(n_types * n, len(BANDS))
+    m_flat = mag.reshape(n_types * n)
+    ok_flat = np.isfinite(f_flat) & np.isfinite(e_flat) & (e_flat > 0.0)
+    valid = ok_flat.sum(axis=1) >= MIN_BANDS
+    z_flat = np.full(n_types * n, np.nan, dtype=np.float32)
+    if np.any(valid):
         bundle = load_bundle(bundle_path)
-        z_phot = [
-            bundle.fit(
-                flux[t], err[t], np.isfinite(flux[t]), mag[t],
-                n_workers=n_workers, backend=frostz_backend,
-            )["Z_PHOT"]
-            for t in range(len(TYPES))
-        ]
+        z_flat[valid] = bundle.fit(
+            f_flat[valid], e_flat[valid], ok_flat[valid], m_flat[valid],
+            n_workers=n_workers, backend=frostz_backend, min_bands=MIN_BANDS,
+        )["Z_PHOT"]
+    z_phot = z_flat.reshape(n_types, n)
 
     out = {}
     for t, name in enumerate(TYPES):

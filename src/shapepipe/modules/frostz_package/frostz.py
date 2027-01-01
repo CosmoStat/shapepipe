@@ -165,7 +165,42 @@ class FrostzBundle:
         """
         # Double precision, as the square of an error can leave float32's range.
         flux, err = np.asarray(flux, dtype=float), np.asarray(err, dtype=float)
-        ok = ok & np.isfinite(flux) & np.isfinite(err) & (err > 0)
+        ok = np.asarray(ok, dtype=bool) & np.isfinite(flux) & np.isfinite(err) & (err > 0)
+        mag = np.asarray(mag, dtype=float)
+        jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()
+        mode = str(backend or "auto").strip().lower()
+        if (
+            jax_srv
+            and os.environ.get("SP_IN_JAX_SERVER") != "1"
+            and mode in ("auto", "gpu", "jax")
+            and len(flux) > 0
+        ):
+            from shapepipe.modules.jax_psf_package import gpu_server
+            from shapepipe.modules.ngmix_package.gpu_server import (
+                _put_shm, _take_shm, _unlink,
+            )
+
+            sock = gpu_server._choose_socket(jax_srv)
+            shm_dir = gpu_server.shm_dir_for(sock)
+            in_shm = _put_shm(shm_dir, {"flux": flux, "err": err, "ok": ok, "mag": mag})
+            try:
+                resp = gpu_server.submit_to_server(
+                    sock,
+                    {
+                        "op": "frostz",
+                        "bundle_path": self.path,
+                        "in_shm": list(in_shm),
+                        "shm_dir": shm_dir,
+                        "seed": int(seed),
+                        "n_workers": int(n_workers),
+                        "backend": backend,
+                        "min_bands": int(min_bands),
+                    },
+                )
+            except BaseException:
+                _unlink(in_shm[0])
+                raise
+            return _take_shm(*resp["out_shm"])
         engine = _resolve_backend(backend)
         if engine in ("gpu", "jax"):
             engine = "jax"

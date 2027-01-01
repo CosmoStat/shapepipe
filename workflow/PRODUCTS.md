@@ -54,6 +54,14 @@ With photo-z, the catalogue has each row's own photometry on every
 image (`config/cfis/final_cat_aperture.param`): `FLUX_AP_<band>_<TYPE>` and `FLUXERR_AP_<band>_<TYPE>`
 [uJy], NaN where the band has no data, and `Z_PHOT_<TYPE>`.
 
+Joint multi-band fits carry each band's matched-filter S/N (`NGMIX_SNR_R_<TYPE>`,
+`NGMIX_SNR_G_<TYPE>`, `NGMIX_SNR_Z_<TYPE>`) alongside the combined `NGMIX_SNR_<TYPE>` and
+calibrated sky inverse variances (`NGMIX_IVAR_R`, `NGMIX_IVAR_G`, `NGMIX_IVAR_Z`), and the
+calibrated shear sample exported by `sp_validation` exposes Subaru *g*'s share of squared
+S/N directly as `G_SHARE`. Early shear diagnostics show a B-mode in galaxies whose shapes
+come mostly from Subaru *g*; analyses should track or cut on `G_SHARE` (or the per-band
+S/N share in the uncut catalogue) while its origin is investigated.
+
 `TILE_OBJECT_DIST` is a diagnostic: **never cut or bin on it**. The rows far
 from a tile object are the galaxies the tile's one detection missed, so
 dropping them selects on that detection, which does not respond to shear, and

@@ -71,6 +71,7 @@ import json
 import math
 import os
 import shlex
+import shutil
 import signal
 import subprocess
 import sys
@@ -93,6 +94,8 @@ sys.path.insert(0, str(HERE))
 import allocation  # noqa: E402
 import claims  # noqa: E402
 import container  # noqa: E402
+import gpu_servers  # noqa: E402
+import prep_store  # noqa: E402
 import run_config  # noqa: E402
 import stage_cadc  # noqa: E402
 import tile_universe  # noqa: E402
@@ -205,12 +208,19 @@ class Campaign:
                     if kind not in self.kinds and state == "PENDING"]:
             subprocess.run(["scancel", *jobs], check=True)
 
-    def handed(self):
+    def handed(self, queue_dir="queue"):
         """The shards that a job may take, and {shard: the job that has it}, from one
         listing, in which a shard that is being taken is one or the other."""
-        names = [f.name for f in (self.root / "queue").glob("shard_*")]
+        d = self.root / queue_dir
+        if not d.is_dir():
+            return set(), {}
+        names = [f.name for f in d.glob("shard_*")]
         return ({n for n in names if "." not in n},
                 dict(n.split(".") for n in names if "." in n))
+
+    def handed_ready(self):
+        """Prepared shards waiting for or running their tile stage (`queue_ready/`)."""
+        return self.handed("queue_ready")
 
     def config(self, cfg):
         """`cfg`, one of the campaign's, as a run config: the keys that are its own."""
@@ -227,7 +237,7 @@ class Campaign:
 
     def write_jobs(self):
         """What a job of each kind runs."""
-        for d in ("jobs", "queue", "logs"):
+        for d in ("jobs", "queue", "queue_ready", "logs"):
             (self.root / d).mkdir(parents=True, exist_ok=True)
         for kind, cfg in self.kinds.items():
             f = self.root / "jobs" / f"{kind}.yaml"
@@ -306,9 +316,12 @@ def submit(c, kind, queued):
     return jobid, account
 
 
-def take_next(root, job):
-    """Rename the first ready shard in queue/ for this job, or None."""
-    for f in sorted(f for f in (root / "queue").glob("shard_*") if not f.suffix):
+def take_next(root, job, queue_dir="queue"):
+    """Rename the first ready shard in ``queue_dir`` for this job, or None."""
+    d = root / queue_dir
+    if not d.is_dir():
+        return None
+    for f in sorted(f for f in d.glob("shard_*") if not f.suffix):
         taken = f.with_name(f"{f.name}.{job}")
         # Another job may be first. A shared disk may also say so of a rename that it
         # did, so what counts is what is there.
@@ -319,60 +332,193 @@ def take_next(root, job):
     return None
 
 
-def take(root, job, n):
+def take(root, job, n, queue_dir="queue"):
     """The first n ready shards for this job, with those it had before Slurm started it
     again."""
+    d = root / queue_dir
     def had():
-        return sorted(f.stem for f in (root / "queue").glob(f"shard_*.{job}")
+        if not d.is_dir():
+            return []
+        return sorted(f.stem for f in d.glob(f"shard_*.{job}")
                       if not (root / f.stem / "COMPLETE.json").exists())
-    while len(had()) < n and take_next(root, job):
+    while len(had()) < n and take_next(root, job, queue_dir):
         pass
     return had()
+
+
+def _count_unclaimed(root, queue_dir):
+    d = root / queue_dir
+    return sum(1 for f in d.glob("shard_*") if not f.suffix) if d.is_dir() else 0
+
+
+def _has_tile_kind(root):
+    """Whether any configured node kind in this campaign runs `phase: tile`."""
+    jobs_dir = root / "jobs"
+    if not jobs_dir.is_dir():
+        return False
+    for f in jobs_dir.glob("*.yaml"):
+        try:
+            doc = yaml.safe_load(f.read_text()) or {}
+        except Exception:
+            continue
+        if (doc.get("shards") or {}).get("phase") == "tile":
+            return True
+    return False
 
 
 def cmd_take(run_cfg):
     """In a job: take the next ready shards and run them, side by side, each on its share of
     the cores. A share whose shard is complete takes the next, while the job has twice the
-    time left that its longest shard took and none has failed."""
+    time left that its longest shard took and none has failed.
+
+    Supports single-phase (`phase: all`) and two-phase opportunistic scheduling:
+    - `prep`: runs exposure prep only into `<run_dir>/prepared_exp` and publishes
+      each shard into `queue_ready/`.
+    - `tile`: takes prepared shards from `queue_ready/` and runs tile stages only.
+    - `auto`: opportunistic CPU mode; preps raw shards while `queue_ready/` is below
+      `max_ready`, then runs full shards from `queue/` or drains `queue_ready/`.
+
+    When GPUs are allocated (and `phase != "prep"`), the Apptainer sandbox and the
+    persistent `jax-psf` and `ngmix` GPU servers are started once for the whole job
+    and shared across all concurrent and subsequent shards.
+    """
     raw = run_config.read(run_cfg)
     cfg = run_config.load(REPO / "workflow" / "config.yaml", raw)
     root, spec = Path(cfg["outputs"]["products_dir"]), cfg["shards"]
+    phase = spec.get("phase") or "all"
+    max_ready = int(spec["max_ready"]) if spec.get("max_ready") is not None else 4
+    prep_store_path = Path(cfg["outputs"]["run_dir"]) / "prepared_exp"
     n, job = int(spec.get("each_job") or 1), os.environ["SLURM_JOB_ID"]
     if spec.get("min_free_gb"):
         allocation.decline_full_node(n * float(spec["min_free_gb"]))
-    shards = take(root, job, n)
-    if not shards:
+
+    has_tile_kind = _has_tile_kind(root)
+
+    def pick_next():
+        if phase == "all":
+            s = take_next(root, job, "queue")
+            return (s, "all", "queue") if s else None
+        if phase == "prep":
+            s = take_next(root, job, "queue")
+            return (s, "prep", "queue") if s else None
+        if phase == "tile":
+            s = take_next(root, job, "queue_ready")
+            return (s, "tile", "queue_ready") if s else None
+        if phase == "auto":
+            ready_n = _count_unclaimed(root, "queue_ready")
+            if ready_n < max_ready:
+                if s := take_next(root, job, "queue"):
+                    return (s, "prep", "queue")
+            if s := take_next(root, job, "queue"):
+                return (s, "all", "queue")
+            if not has_tile_kind or ready_n > max_ready:
+                if s := take_next(root, job, "queue_ready"):
+                    return (s, "tile", "queue_ready")
+            return None
+        sys.exit(f"sp: invalid shards.phase={phase!r}; expected all, prep, tile, or auto")
+
+    # Claim initial shards, including any held before Slurm restarted this job.
+    initial = []
+    if phase in ("all", "prep"):
+        initial = [(s, phase, "queue") for s in take(root, job, n, "queue")]
+    elif phase == "tile":
+        initial = [(s, "tile", "queue_ready") for s in take(root, job, n, "queue_ready")]
+    elif phase == "auto":
+        for qdir, rphase in (("queue_ready", "tile"), ("queue", "prep")):
+            d = root / qdir
+            if d.is_dir():
+                for f in sorted(d.glob(f"shard_*.{job}")):
+                    if not (root / f.stem / "COMPLETE.json").exists():
+                        initial.append((f.stem, rphase, qdir))
+        while len(initial) < n and (nxt := pick_next()):
+            initial.append(nxt)
+    if not initial:
         print("sp: no shard is ready", flush=True)
         return 0
-    cores, share = sorted(os.sched_getaffinity(0)), len(os.sched_getaffinity(0)) // len(shards)
+
+    cores = sorted(os.sched_getaffinity(0))
+    share = len(cores) // len(initial)
     # The image follows the links to these. A run's memory is the least of its limits.
-    env = dict(os.environ, SLURM_MEM_PER_NODE=str(allocation.allocation_mem_mb() // len(shards)),
+    env = dict(os.environ, SLURM_MEM_PER_NODE=str(allocation.allocation_mem_mb() // len(initial)),
                APPTAINER_BIND=",".join(map(str, stage_cadc.held_dirs(cfg["inputs"]))))
-    runs, stopped = {}, []      # {the run of a shard: (shard, its cores, when it began)}
 
-    def stop(*_):
-        stopped.append(True)
-        for run in runs:
-            run.terminate()
+    # Unpack the container sandbox once per Slurm job and share persistent GPU
+    # servers across all concurrent and sequential shards in this allocation.
+    job_image = None
+    job_servers = []
+    try:
+        if tmpdir := os.environ.get("SLURM_TMPDIR"):
+            img_candidate = Path(
+                cfg.get("container") or container.CACHE / f"shapepipe-{container.tag()}.sif"
+            )
+            if img_candidate.is_file():
+                job_image = Path(tmpdir) / f"sp-job-{job}-image"
+                build_tmp = Path(tmpdir) / f"sp-job-{job}-tmp"
+                shutil.rmtree(job_image, ignore_errors=True)
+                build_tmp.mkdir(parents=True, exist_ok=True)
+                try:
+                    subprocess.run(
+                        ["apptainer", "build", "--sandbox", str(job_image), str(img_candidate)],
+                        env={**env, "TMPDIR": str(build_tmp), "APPTAINER_TMPDIR": str(build_tmp)},
+                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    )
+                finally:
+                    shutil.rmtree(build_tmp, ignore_errors=True)
+                env["SP_JOB_IMAGE"] = str(job_image)
 
-    def start(shard, mine):
-        runs[subprocess.Popen(
-            ["taskset", "-c", mine, str(SP), "run", "-c", str(write_shard(raw, shard, root))],
-            env=env)] = shard, mine, time.time()
+        if gpu_servers.gpus() and phase != "prep":
+            srv_cfg = dict(cfg)
+            srv_cfg["container"] = str(job_image) if job_image else container.image(cfg)
+            if allocation.uses_jax_server(srv_cfg):
+                psf_procs, psf_socks = gpu_servers.start(srv_cfg, root / "logs")
+                job_servers += psf_procs
+                env.update(SP_JAX_SERVER=psf_socks, APPTAINERENV_SP_JAX_SERVER=psf_socks)
+            if srv_cfg.get("ngmix_backend") == "jax":
+                ngmix_procs, socks = gpu_servers.start_ngmix(srv_cfg, root / "logs")
+                job_servers += ngmix_procs
+                env.update(SP_NGMIX_SERVER=socks, APPTAINERENV_SP_NGMIX_SERVER=socks)
 
-    signal.signal(signal.SIGTERM, stop)
-    for i, shard in enumerate(shards):
-        start(shard, ",".join(map(str, cores[i * share:(i + 1) * share])))
-    longest, worst = 0, 0
-    while runs:
-        time.sleep(5)
-        for run in [r for r in runs if r.poll() is not None]:
-            _, mine, began = runs.pop(run)
-            longest, worst = max(longest, time.time() - began), worst or run.returncode
-            left = float(os.environ.get("SLURM_JOB_END_TIME", 0)) - time.time()
-            if not (worst or stopped) and left > 2 * longest and (nxt := take_next(root, job)):
-                start(nxt, mine)
-    return worst
+        runs, stopped = {}, []  # {Popen: (shard, run_phase, qdir, cores, began)}
+
+        def stop(*_):
+            stopped.append(True)
+            for run in runs:
+                run.terminate()
+
+        def start(shard, run_phase, qdir, mine):
+            shard_cfg = str(write_shard(raw, shard, root))
+            if run_phase == "all" and phase == "all":
+                cmd = ["taskset", "-c", mine, str(SP), "run", "-c", shard_cfg]
+            else:
+                cmd = [
+                    "taskset", "-c", mine, str(SP), "run",
+                    "--phase", run_phase, "--prep-store", str(prep_store_path),
+                    "--shard", shard, "-c", shard_cfg,
+                ]
+            runs[subprocess.Popen(cmd, env=env)] = (shard, run_phase, qdir, mine, time.time())
+
+        signal.signal(signal.SIGTERM, stop)
+        for i, (shard, run_phase, qdir) in enumerate(initial):
+            start(shard, run_phase, qdir, ",".join(map(str, cores[i * share:(i + 1) * share])))
+        longest, worst = 0, 0
+        while runs:
+            time.sleep(5)
+            for run in [r for r in runs if r.poll() is not None]:
+                shard, run_phase, qdir, mine, began = runs.pop(run)
+                if run.returncode == 0 and run_phase == "prep":
+                    (root / "queue_ready").mkdir(parents=True, exist_ok=True)
+                    (root / "queue_ready" / shard).touch()
+                    (root / "queue" / f"{shard}.{job}").unlink(missing_ok=True)
+                longest = max(longest, time.time() - began)
+                worst = worst or run.returncode
+                left = float(os.environ.get("SLURM_JOB_END_TIME", 0)) - time.time()
+                if not (worst or stopped) and left > 2 * longest and (nxt := pick_next()):
+                    start(*nxt, mine)
+        return worst
+    finally:
+        gpu_servers.stop(job_servers)
+        if job_image is not None:
+            shutil.rmtree(job_image, ignore_errors=True)
 
 
 class Stream:
@@ -420,8 +566,15 @@ class Stream:
         if self.claims:
             self.claims.seen()  # before a job starts on a shard that another machine has
         self.done = set()
-        self.taken = {}        # {shard: the job that has it}
+        self.taken = {}        # {shard: the job that has it in queue/}
         self.ready = set()
+        self.prep_taken = {}   # {shard: the job that has it in queue_ready/}
+        self.prep_ready = set()
+        self.prep_store = Path(c.cfg["outputs"]["run_dir"]) / "prepared_exp"
+        self.two_phase = any(
+            (kcfg["shards"].get("phase") or "all") != "all"
+            for kcfg in c.kinds.values()
+        )
         self.fetching = {}     # {shard: process}
         self.delivering = {}
         self.failed = collections.Counter()
@@ -450,10 +603,18 @@ class Stream:
         more shard fits. Whether it does."""
         files = self.c.images_on_disk()
         coming = {*self.fetching, *([shard] if shard else [])}
-        active = self.taken.keys() | self.ready | coming
+        active = (
+            self.taken.keys() | self.ready
+            | self.prep_taken.keys() | self.prep_ready | coming
+        )
         lists = {s: {p.name for e in self.exposures(s) or ()
                      for p in stage_cadc.exp_paths(e, self.c.cfg["inputs"])} for s in active}
         needed = set().union(*lists.values())
+        # A fetch that has not said yet which exposures it needs may need any.
+        known = all(self.exposures(s) is not None for s in self.fetching)
+        if self.two_phase and self.prep_store.is_dir() and known:
+            needed_exp_ids = {e for s in active for e in self.exposures(s) or ()}
+            prep_store.prune_unused(self.prep_store, needed_exp_ids, active)
         # What has come of the shards on their way is in the room kept for them.
         theirs = set().union(*(lists[s] for s in coming))
         used = sum(st.st_size for path, st in files.items()
@@ -461,8 +622,6 @@ class Stream:
                    and self.shard_of.get(name) not in coming)
         limit = 1e9 * (self.images_gb - self.GB_PER_TILE * sum(
             len(self.c.shards[s]) for s in coming))
-        # A fetch that has not said yet which exposures it needs may need any.
-        known = all(self.exposures(s) is not None for s in self.fetching)
         for path in sorted(files, key=lambda p: files[p].st_mtime):
             name = path.name.removeprefix(".part.")
             of = self.shard_of.get(name)
@@ -475,16 +634,23 @@ class Stream:
     def look(self):
         """Read what jobs did since the last pass. {jobid: (kind, state, account)} of those
         in the queue."""
-        c, before = self.c, self.taken
+        c, before, before_prep = self.c, self.taken, self.prep_taken
         # In this order: a job that has a shard is in the queue, or was.
         self.ready, self.taken = c.handed()
+        self.prep_ready, self.prep_taken = c.handed_ready()
         queued = c.queued()
         # The shared disk shows this machine what a job wrote in a folder minutes late,
-        # but at once after a write from here.
-        for s, job in self.taken.items():
-            if job not in queued:
-                (mine := c.root / s / ".look").touch()
-                mine.unlink()
+        # but at once after a write from here. Refresh shard dirs and both queue dirs
+        # before concluding any ended job failed.
+        ended = [s for s, job in (*self.taken.items(), *self.prep_taken.items())
+                 if job not in queued]
+        if ended:
+            for d in (*(c.root / s for s in ended), c.root / "queue", c.root / "queue_ready"):
+                if d.is_dir():
+                    (mine := d / ".look").touch()
+                    mine.unlink(missing_ok=True)
+            self.ready, self.taken = c.handed()
+            self.prep_ready, self.prep_taken = c.handed_ready()
         for s in self.find_done():
             lost = c.status(s).get("compressed") is False
             print(f"[done] {s}" + (f", but not all its images were compressed: "
@@ -497,20 +663,40 @@ class Stream:
         for s, job in list(self.taken.items()):
             if s not in before and job in queued:
                 print(f"[start] {s} in {queued[job][0]} job {job}", flush=True)
-            if s in self.done:
-                (c.root / "queue" / f"{s}.{job}").unlink()
+            if s in self.done or s in self.prep_ready or s in self.prep_taken:
+                (c.root / "queue" / f"{s}.{job}").unlink(missing_ok=True)
                 del self.taken[s]
             elif job not in queued:
                 self.fail(s, f"job {job} ended without its catalogues")
                 del self.taken[s]
                 was = c.root / "queue" / f"{s}.{job}"
                 if s in self.set_aside() or (self.claims and not self.claims.mine(s)):
-                    was.unlink()
+                    was.unlink(missing_ok=True)
                 else:
                     was.rename(c.root / "queue" / s)
                     self.ready.add(s)
+        for s, job in list(self.prep_taken.items()):
+            if s not in before_prep and job in queued:
+                print(f"[start] {s} (tile) in {queued[job][0]} job {job}", flush=True)
+            if s in self.done:
+                (c.root / "queue_ready" / f"{s}.{job}").unlink(missing_ok=True)
+                del self.prep_taken[s]
+            elif job not in queued:
+                self.fail(s, f"job {job} ended without its catalogues")
+                del self.prep_taken[s]
+                was = c.root / "queue_ready" / f"{s}.{job}"
+                if s in self.set_aside() or (self.claims and not self.claims.mine(s)):
+                    was.unlink(missing_ok=True)
+                else:
+                    was.rename(c.root / "queue_ready" / s)
+                    self.prep_ready.add(s)
         self.drop({s for s in self.ready
-                   if s in self.done or (self.claims and not self.claims.mine(s))})
+                   if s in self.done or s in self.prep_ready or s in self.prep_taken
+                   or (self.claims and not self.claims.mine(s))})
+        for s in list(self.prep_ready):
+            if s in self.done or (self.claims and not self.claims.mine(s)):
+                (c.root / "queue_ready" / s).unlink(missing_ok=True)
+                self.prep_ready.discard(s)
         return queued
 
     def drop(self, shards):
@@ -534,20 +720,59 @@ class Stream:
             else:
                 print(f"[retry] the fetch of {s} stopped: see {self.log(s)}", flush=True)
 
+        if self.claims:
+            self.share()
+        active = (
+            self.taken.keys() | self.ready
+            | self.prep_taken.keys() | self.prep_ready
+            | self.fetching.keys()
+        )
+        elsewhere = {s for s in c.shards if self.claims and self.claims.done(s)}
+        waiting = [s for s in self.order
+                   if s not in self.done | active | self.set_aside() | elsewhere]
+        claimable_waiting = (
+            [s for s in waiting if self.claims.mine(s) or self.claims.free(s)]
+            if self.claims else waiting
+        )
+        unprepped_remaining = (
+            len(claimable_waiting) + len(self.fetching) + len(self.ready) + len(self.taken)
+        )
+        has_tile_kind = any(
+            (kcfg["shards"].get("phase") or "all") == "tile" for kcfg in c.kinds.values()
+        )
+
         for kind, cfg in c.kinds.items():
             states = [state for k, state, _ in queued.values() if k == kind]
             spec = cfg["shards"]
-            useful = math.ceil(len(self.ready) / int(spec.get("each_job") or 1))
+            phase = spec.get("phase") or "all"
+            each = int(spec.get("each_job") or 1)
+            if phase == "tile":
+                min_ready = int(spec.get("min_ready") or 1)
+                watermark = min_ready if unprepped_remaining > 0 else 1
+                useful = (
+                    max(1, len(self.prep_ready) // max(each, watermark))
+                    if len(self.prep_ready) >= watermark else 0
+                )
+            elif phase == "prep":
+                cap = spec.get("max_ready")
+                headroom = (
+                    max(0, int(cap) - len(self.prep_ready) - len(self.prep_taken))
+                    if cap is not None else len(self.ready)
+                )
+                useful = math.ceil(min(len(self.ready), headroom) / each)
+            elif phase == "auto":
+                cap = int(spec["max_ready"]) if spec.get("max_ready") is not None else 4
+                extra_ready = (
+                    max(0, len(self.prep_ready) - cap) if has_tile_kind
+                    else len(self.prep_ready)
+                )
+                useful = math.ceil((len(self.ready) + extra_ready) / each)
+            else:
+                useful = math.ceil(len(self.ready) / each)
             for _ in range(min(useful - states.count("PENDING"), int(spec["jobs"]) - len(states))):
                 job, account = submit(c, kind, queued)
                 queued[job] = (kind, "PENDING", account)
 
-        if self.claims:
-            self.share()
-        active = self.taken.keys() | self.ready | self.fetching.keys()
-        elsewhere = {s for s in c.shards if self.claims and self.claims.done(s)}
-        waiting = [s for s in self.order
-                   if s not in self.done | active | self.set_aside() | elsewhere]
         room, checked = True, False
         for s in waiting:
             if (len(self.fetching) >= self.FETCHES
@@ -574,7 +799,8 @@ class Stream:
         if time.time() - self.claims_read > self.CLAIMS_S:
             self.claims.seen()
             self.claims_read = time.time()
-            if lost := [job for s, job in self.taken.items() if not self.claims.mine(s)]:
+            if lost := [job for s, job in (*self.taken.items(), *self.prep_taken.items())
+                        if not self.claims.mine(s)]:
                 subprocess.run(["scancel", *lost], check=True)
         for s in self.set_aside():
             if self.claims.mine(s):
@@ -611,10 +837,12 @@ class Stream:
 
     def summary(self):
         elsewhere = self.claims and sum(self.claims.done(s) for s in self.c.shards.keys() - self.done)
+        running = len(self.taken) + len(self.prep_taken)
         return (f"[stream] {len(self.done)} of {len(self.c.shards)} shards done"
                 + (f" and {elsewhere} elsewhere" if self.claims else "")
-                + f", {len(self.taken)} running, {len(self.ready)} ready, "
-                f"{len(self.fetching)} being fetched, {len(self.set_aside())} set aside; "
+                + f", {running} running, {len(self.ready)} ready"
+                + (f", {len(self.prep_ready)} prepared" if self.two_phase else "")
+                + f", {len(self.fetching)} being fetched, {len(self.set_aside())} set aside; "
                 f"{self.c.images_gb():.0f} GB of images")
 
     def run(self):
@@ -658,8 +886,10 @@ def cmd_stream(c, a):
     if a.leave:
         if jobs := c.queued():
             subprocess.run(["scancel", *jobs], check=True)
-        for path in (*c.images_on_disk(), *(c.root / "queue").glob("shard_*")):
+        for path in (*c.images_on_disk(), *(c.root / "queue").glob("shard_*"),
+                     *(c.root / "queue_ready").glob("shard_*")):
             path.unlink(missing_ok=True)
+        shutil.rmtree(Path(c.cfg["outputs"]["run_dir"]) / "prepared_exp", ignore_errors=True)
         return c.claims and c.claims.leave()
     fetch_shared(c)
     c.write_jobs()
@@ -706,17 +936,20 @@ def sacct(jobids):
 def cmd_status(c, a):
     acct = sacct([f.stem.removeprefix("slurm-") for f in (c.root / "logs").glob("slurm-*.out")])
     ready, taken = c.handed()
+    prep_ready, prep_taken = c.handed_ready()
     per_shard, counts = {}, collections.Counter()
     for s, tiles in c.shards.items():
         st = c.status(s)
-        job = taken.get(s) or st.get("job")
+        job = prep_taken.get(s) or taken.get(s) or st.get("job")
         if (c.root / s / "COMPLETE.json").exists():
             state = "complete"
-        elif s in taken:
+        elif s in prep_taken or s in taken:
             state = "running"
         elif st:
             state = (f"failed (exit {st['exit_code']}, "
                      f"{st['n_final_tiles']}/{len(tiles)} tiles)")
+        elif s in prep_ready:
+            state = "prepared"
         else:
             state = "ready" if s in ready else "waiting"
         counts[state.split()[0]] += 1

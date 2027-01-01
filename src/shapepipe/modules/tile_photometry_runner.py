@@ -7,6 +7,7 @@ fused ``frostz`` photo-z.
 
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 import os
 from pathlib import Path
 
@@ -29,10 +30,9 @@ from shapepipe.modules.tractor_package.tile import SATURATED, pixel_xy, tile_nam
 from shapepipe.modules.tractor_package.tractor import (
     catalogue_from_dict,
     prepare_hsc,
-    save_r_psf,
 )
 from shapepipe.pipeline.exp_utils import get_exp_output_dirs
-from shapepipe.utilities import cfis
+from shapepipe.utilities import cfis, threads
 
 
 @module_runner(
@@ -142,23 +142,16 @@ def tile_photometry_runner(
     )
     del catalogue, columns, exp_hdus, ldac_data
 
-    for band in HSC_BANDS:
-        if folder := _opt(f"HSC_{band.upper()}_DIR"):
-            prepare_hsc(
-                cat, file_number_string, band, folder, prepared_dir,
-                headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
-                visit_psfs=_opt("HSC_VISIT_PSF_DIR") or None,
-            )
-    if not bands:
-        return None, None
-
     weightless = [b.strip() for b in _opt("WEIGHTLESS_BANDS").split(",") if b.strip()]
     tile_dash = tile_name_dash(file_number_string)
-    r_psf = None
-    if ccds is not None and "r" in bands and len(cat["XWIN_WORLD"]):
+    want_r_psf = bool(bands and ccds is not None and "r" in bands and len(cat["XWIN_WORLD"]))
+    hsc_tasks = [(band, folder) for band in HSC_BANDS if (folder := _opt(f"HSC_{band.upper()}_DIR"))]
+    visit_psfs = _opt("HSC_VISIT_PSF_DIR") or None
+
+    def _compute_r_psf():
         ccd_size = [int(v) for v in option("CCD_SIZE").split(",")]
         x_pix, y_pix = pixel_xy(header, cat["XWIN_WORLD"], cat["YWIN_WORLD"])
-        r_psf = psf_filter.coadd_r_psfs(
+        return psf_filter.coadd_r_psfs(
             WCS(header, naxis=2),
             image.shape,
             None if "r" in weightless else weight,
@@ -167,16 +160,43 @@ def tile_photometry_runner(
             y_pix,
             ccd_size=ccd_size,
         )
-        if r_psf is not None:
-            w_log.info(
-                "r coadd PSF: %d CCDs, %d groups (%dx%d), wing scale %.5f, weight resid %.3f",
-                r_psf["n_used_ccds"],
-                r_psf["n_groups"],
-                r_psf["n_cell"],
-                r_psf["n_cell"],
-                float(np.median(r_psf["wing_scale"][r_psf["index"]])),
-                float(r_psf["solve_info"]["rel_resid"]),
+
+    r_psf = None
+    if want_r_psf and hsc_tasks and threads.claimed() > 1:
+        # Overlap exposure-summed r-PSF construction with sequential HSC prep
+        # (kept sequential on the main thread so HDF5 Gaia queries never race).
+        with ThreadPoolExecutor(max_workers=1) as pool:
+            r_psf_fut = pool.submit(_compute_r_psf)
+            for band, folder in hsc_tasks:
+                prepare_hsc(
+                    cat, file_number_string, band, folder, prepared_dir,
+                    headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
+                    visit_psfs=visit_psfs,
+                )
+            r_psf = r_psf_fut.result()
+    else:
+        for band, folder in hsc_tasks:
+            prepare_hsc(
+                cat, file_number_string, band, folder, prepared_dir,
+                headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
+                visit_psfs=visit_psfs,
             )
+        if want_r_psf:
+            r_psf = _compute_r_psf()
+
+    if not bands:
+        return None, None
+
+    if r_psf is not None:
+        w_log.info(
+            "r coadd PSF: %d CCDs, %d groups (%dx%d), wing scale %.5f, weight resid %.3f",
+            r_psf["n_used_ccds"],
+            r_psf["n_groups"],
+            r_psf["n_cell"],
+            r_psf["n_cell"],
+            float(np.median(r_psf["wing_scale"][r_psf["index"]])),
+            float(r_psf["solve_info"]["rel_resid"]),
+        )
     frostz_bundle = _opt("FROSTZ_BUNDLE_PATH") or None
     sky_refit_raw = _opt("SKY_REFIT_SIGMA")
     tr_kwargs = {
@@ -207,25 +227,10 @@ def tile_photometry_runner(
         "gaia_zp_cat": os.environ.get("SP_GAIA_BINARY_CAT", "").strip() or None,
     }
 
-    jax_srv = os.environ.get("SP_JAX_SERVER", "").strip()
-    if jax_srv and tr_kwargs["backend"].lower().strip() in ("auto", "gpu", "jax"):
-        from shapepipe.modules.jax_psf_package.gpu_server import (
-            _choose_socket, submit_to_server,
-        )
-        r_psf_path = None
-        if r_psf is not None:
-            r_psf_path = save_r_psf(out_dir / f"r_coadd_psf-{tile_dash}.npz", r_psf)
-            tr_kwargs["r_psf_path"] = str(r_psf_path)
-        try:
-            meta = submit_to_server(_choose_socket(jax_srv), {"op": "tractor", **tr_kwargs})
-        finally:
-            if r_psf_path is not None:
-                r_psf_path.unlink(missing_ok=True)
-    else:
-        preloaded = {"r": (image, None if "r" in weightless else weight, header)}
-        meta = TractorPhotometry(
-            **tr_kwargs, cat=cat, preloaded=preloaded, r_psf=r_psf, w_log=w_log
-        ).process()
+    preloaded = {"r": (image, None if "r" in weightless else weight, header)}
+    meta = TractorPhotometry(
+        **tr_kwargs, cat=cat, preloaded=preloaded, r_psf=r_psf, w_log=w_log
+    ).process()
 
     if not meta["n_psf_stars_sel"]:
         w_log.warning(

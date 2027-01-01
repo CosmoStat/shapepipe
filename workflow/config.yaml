@@ -76,6 +76,17 @@ shards:
   begin:
   # Also keep the products of each exposure, its PSF models and validation catalogues (persist_exp.py).
   publish_exp:
+  # Two-phase scheduling (scripts/shards.py):
+  # - phase: all (default, exposures then tiles in one job), prep (CPU exposure chain
+  #   into <run_dir>/prepared_exp and queue_ready/), tile (tiles from queue_ready/,
+  #   for GPU nodes), or auto (opportunistic CPU node: preps raw shards while
+  #   queue_ready is below max_ready, else runs full shards or drains queue_ready).
+  # - min_ready: minimum prepared shards in queue_ready/ before submitting a `tile` job
+  #   (relaxes to 1 once no unprepped shards remain).
+  # - max_ready: target prepared-shard buffer for `prep` / `auto` nodes.
+  phase: all
+  min_ready: 1
+  max_ready:
 
 # The kinds of node that jobs of `sp stream` may run on, each with the keys of this file that
 # are different there. Jobs for all of them wait in the queue, and whichever starts takes the
