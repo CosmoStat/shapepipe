@@ -7,6 +7,7 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
+from shapepipe.utilities import hsc_visit
 from shapepipe.utilities.hsc_visit import _pixels_of, single_stars, visit_stars
 
 SIGMA = 2.4
@@ -148,3 +149,20 @@ def test_pixels_of_handles_noconvergence_without_crashing():
 
     xy1 = _pixels_of(_SingleFailWcs(), np.array([180.0]), np.array([40.0]), (500, 400))
     assert xy1.shape == (1, 2) and np.isnan(xy1).all()
+
+
+def test_a_visit_is_fitted_again_from_its_stars(visit, monkeypatch):
+    """--stars gives the fit the same stars, band and visit that the chips gave it."""
+    folder, _ = visit
+    fitted = []
+    monkeypatch.setattr(hsc_visit, "fit", lambda v, b, s: fitted.append((v, b, s)) or {})
+    monkeypatch.setattr("tael.visit_file.write_visit_psf", lambda path, v, b, chips, **about: None)
+    hsc_visit.main(["--band", "g", "--visit", "42", "--chips-dir", str(folder),
+                    "--gaia", str(folder / "gaia.h5"), "--out-stars", str(folder / "42_stars.npz"),
+                    "--out-psf", str(folder / "42.npz")])
+    hsc_visit.main(["--stars", str(folder / "42_stars.npz"), "--out-psf", str(folder / "42.npz")])
+    (v1, b1, s1), (v2, b2, s2) = fitted
+    assert (v2, b2) == (v1, b1) == (42, "g")
+    assert sorted(s2) == sorted(s1)
+    for k in s1:
+        np.testing.assert_array_equal(s2[k], s1[k])

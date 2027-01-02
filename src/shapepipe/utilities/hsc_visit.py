@@ -12,6 +12,10 @@ single stars of Gaia DR4, and fits tael's model of the whole camera to them::
 its PSF, without the images: every array has one row per star, in pixels and axes of
 the star's own chip. Each file is written under another name and renamed, the PSF
 last, so a PSF on disk means that the visit is done. Nothing is fetched.
+
+A visit is fitted again from its stars alone, taking its band and number from them::
+
+    python -m shapepipe.utilities.hsc_visit --stars 261150_stars.npz --out-psf 261150.npz
 """
 
 import argparse
@@ -250,27 +254,37 @@ def fit(visit, band, stars):
 
 def main(argv=None):
     parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
-    parser.add_argument("--band", required=True, choices=("g", "z"))
-    parser.add_argument("--visit", required=True, type=int)
-    parser.add_argument("--chips-dir", required=True, type=Path)
-    parser.add_argument("--gaia", required=True, help="Gaia DR4 over the survey (.h5)")
+    parser.add_argument("--band", choices=("g", "z"))
+    parser.add_argument("--visit", type=int)
+    parser.add_argument("--chips-dir", type=Path)
+    parser.add_argument("--gaia", help="Gaia DR4 over the survey (.h5)")
+    parser.add_argument("--out-stars", type=Path)
+    parser.add_argument("--stars", type=Path,
+                        help="fit the stars of an earlier --out-stars again, instead of the chips")
     parser.add_argument("--out-psf", required=True, type=Path)
-    parser.add_argument("--out-stars", required=True, type=Path)
     parser.add_argument("--threads", type=int, default=1)
     a = parser.parse_args(argv)
     os.environ["SP_THREADS"] = str(a.threads)  # the cores tael gives to JAX
 
-    stars, header, n_chips = visit_stars(a.visit, a.chips_dir, a.gaia, a.threads)
-    partial_file = a.out_stars.with_name(f".{a.out_stars.name}.part.npz")
-    np.savez_compressed(
-        partial_file, visit=a.visit, band=a.band, header=json.dumps(header), **stars
-    )
-    os.replace(partial_file, a.out_stars)
-    print(f"{a.visit}: {len(stars['ccd'])} stars on {n_chips} chips", flush=True)
+    if a.stars:
+        with np.load(a.stars) as f:
+            visit, band = int(f["visit"]), str(f["band"])
+            stars = {k: f[k] for k in f.files if k not in ("visit", "band", "header")}
+    else:
+        if None in (a.band, a.visit, a.chips_dir, a.gaia, a.out_stars):
+            parser.error("give --band, --visit, --chips-dir, --gaia and --out-stars, or --stars")
+        visit, band = a.visit, a.band
+        stars, header, n_chips = visit_stars(visit, a.chips_dir, a.gaia, a.threads)
+        partial_file = a.out_stars.with_name(f".{a.out_stars.name}.part.npz")
+        np.savez_compressed(
+            partial_file, visit=visit, band=band, header=json.dumps(header), **stars
+        )
+        os.replace(partial_file, a.out_stars)
+        print(f"{visit}: {len(stars['ccd'])} stars on {n_chips} chips", flush=True)
 
     from tael.visit_file import write_visit_psf
 
-    write_visit_psf(a.out_psf, a.visit, a.band, fit(a.visit, a.band, stars),
+    write_visit_psf(a.out_psf, visit, band, fit(visit, band, stars),
                     stars="Gaia DR4", n_stars=len(stars["ccd"]))
 
 
