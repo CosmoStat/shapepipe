@@ -185,12 +185,31 @@ def test_list_visits_and_units_filter_to_unions_footprint(tmp_path, mock_vault, 
     assert list(units) == ["visit_0300462", "visit_0310000"]
 
 
+def _mini_subaru_chip(chip_id, named=True):
+    """Minimal valid 5-HDU FITS chip (Primary + IMAGE + MASK + VARIANCE + BINTABLE)."""
+    import io
+    import numpy as np
+    from astropy.io import fits
+
+    buf = io.BytesIO()
+    fits.HDUList([
+        fits.PrimaryHDU(header=fits.Header({"AR_HDU": 5, "CHIP": chip_id})),
+        fits.ImageHDU(np.full((4, 4), chip_id, dtype=np.float32), name="IMAGE" if named else None),
+        fits.ImageHDU(np.zeros((4, 4), dtype=np.int32), name="MASK" if named else None),
+        fits.ImageHDU(np.full((64, 64), 9.0, dtype=np.float32), name="VARIANCE" if named else None),
+        fits.BinTableHDU(np.array([(chip_id,)], dtype=[("id", "i4")])),
+    ]).writeto(buf)
+    return buf.getvalue()
+
+
 def test_stage_unit_tolerates_absent_chips_and_refuses_corrupt_or_missing_visit(
         tmp_path, mock_vault, monkeypatch):
+    from astropy.io import fits
+
     monkeypatch.setattr(exposure_kinds, "SUBARU_N_CHIPS", 5)
     # Visit 261150 has chips 0, 1, 2, 4; chip 3 is absent (404, like chip 9 in archive).
     for c in (0, 1, 2, 4):
-        mock_vault.files[f"/whigs/indiv_images/CORR-0261150-{c:03d}.fits"] = f"chip{c}".encode()
+        mock_vault.files[f"/whigs/indiv_images/CORR-0261150-{c:03d}.fits"] = _mini_subaru_chip(c)
     cfg_path = _visit_cfg(tmp_path, visits=("261150", "999999"))
     c = shards.Campaign(cfg_path, streaming=True)
     c.kind.stage_unit("visit_0261150", c.shards["visit_0261150"], c.images, c.cfg, connections=4)
@@ -199,6 +218,10 @@ def test_stage_unit_tolerates_absent_chips_and_refuses_corrupt_or_missing_visit(
         "CORR-0261150-000.fits", "CORR-0261150-001.fits",
         "CORR-0261150-002.fits", "CORR-0261150-004.fits",
     ]
+    with fits.open(chips_dir / "CORR-0261150-002.fits") as hdul:
+        assert len(hdul) == 5
+        assert hdul[3].data is None and hdul[3].header["NAXIS"] == 0
+        assert int(hdul[4].data["id"][0]) == 2
     # Completely absent visit fails with REFUSED.
     with pytest.raises(SystemExit) as exc:
         c.kind.stage_unit("visit_0999999", c.shards["visit_0999999"], c.images, c.cfg, connections=4)
@@ -206,10 +229,12 @@ def test_stage_unit_tolerates_absent_chips_and_refuses_corrupt_or_missing_visit(
 
 
 def test_stage_unit_probes_z_folders(tmp_path, mock_vault, monkeypatch):
+    from astropy.io import fits
+
     monkeypatch.setattr(exposure_kinds, "SUBARU_N_CHIPS", 3)
     monkeypatch.setattr(exposure_kinds, "SUBARU_PROBE_CHIPS", (1,))
     for c in (0, 1, 2):
-        mock_vault.files[f"/wishes_1/SEF_202505/CORR-0330000-{c:03d}.fits"] = b"zchip"
+        mock_vault.files[f"/wishes_1/SEF_202505/CORR-0330000-{c:03d}.fits"] = _mini_subaru_chip(c, named=False)
     cfg_path = _visit_cfg(
         tmp_path, visits=("330000",), band="z",
         stream={"folders": ["wishes_1/SEF/NEP", "wishes_1/SEF_202505"]},
@@ -217,7 +242,10 @@ def test_stage_unit_probes_z_folders(tmp_path, mock_vault, monkeypatch):
     c = shards.Campaign(cfg_path, streaming=True)
     assert c.shards["visit_0330000"]["folder"] is None
     c.kind.stage_unit("visit_0330000", c.shards["visit_0330000"], c.images, c.cfg, connections=2)
-    assert len(list(c.kind.chips_dir(c.images, "visit_0330000").glob("*.fits"))) == 3
+    staged = sorted(c.kind.chips_dir(c.images, "visit_0330000").glob("*.fits"))
+    assert len(staged) == 3
+    with fits.open(staged[0]) as hdul:
+        assert len(hdul) == 5 and hdul[3].data is None and int(hdul[4].data["id"][0]) == 0
 
 
 def test_subaru_stream_watermark_immediate_chip_cleanup_and_fetch_hosts(tmp_path, monkeypatch):

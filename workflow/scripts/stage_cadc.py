@@ -540,18 +540,88 @@ async def _open(url, context, start, end):
     raise OSError("too many redirects")
 
 
+def _has_end_card(block):
+    """Whether a 2880-byte FITS header block holds the END keyword card."""
+    return any(block[i : i + 8] == b"END     " for i in range(0, len(block), 80))
+
+
+def _fits_header_info(header_bytes):
+    """Return ``(data_span, extname)`` for one complete FITS header (multiple of 2880 B)."""
+    kv = {}
+    for i in range(0, len(header_bytes), 80):
+        card = header_bytes[i : i + 80].decode("ascii", errors="ignore")
+        if card[:8] == "END     ":
+            break
+        if card[8:10] == "= ":
+            key = card[:8].strip()
+            raw = card[10:].strip()
+            if raw.startswith("'"):
+                end = raw.find("'", 1)
+                val = raw[1:end].strip() if end != -1 else raw[1:].strip()
+            else:
+                val = raw.split("/", 1)[0].strip()
+            kv[key] = val
+    try:
+        bitpix = abs(int(kv["BITPIX"])) // 8
+        naxis = int(kv["NAXIS"])
+        prod = 0
+        if naxis > 0:
+            prod = 1
+            for ax in range(1, naxis + 1):
+                prod *= int(kv[f"NAXIS{ax}"])
+        pcount = int(kv.get("PCOUNT", "0"))
+        gcount = int(kv.get("GCOUNT", "1"))
+    except (KeyError, ValueError) as exc:
+        raise Refused(f"invalid FITS header: {exc}") from exc
+    if bitpix <= 0 or naxis < 0 or prod < 0 or pcount < 0 or gcount < 0:
+        raise Refused("invalid FITS header dimensions")
+    dbytes = bitpix * gcount * (pcount + prod)
+    return ((dbytes + 2879) // 2880) * 2880, kv.get("EXTNAME")
+
+
+def _empty_image_hdu_header(extname=None):
+    """One valid 2880-byte FITS header block for an empty IMAGE extension."""
+    cards = [
+        "XTENSION= 'IMAGE   '           / IMAGE extension",
+        "BITPIX  =                    8 / array data type",
+        "NAXIS   =                    0 / number of array dimensions",
+        "PCOUNT  =                    0 / number of parameters",
+        "GCOUNT  =                    1 / number of groups",
+    ]
+    if extname:
+        cards.append(f"EXTNAME = '{extname[:68]:<8s}'")
+    cards.append("END")
+    return "".join(c.ljust(80) for c in cards).ljust(2880).encode("ascii")
+
+
 class _Download:
     """One file on its way: a locked file under a temporary name, and the next
-    byte wanted of each piece."""
+    byte wanted of each piece.
 
-    def __init__(self, dest, url, md5):
-        self.dest, self.url, self.md5 = dest, url, md5
+    When ``skip_hdu`` is set (0-based FITS extension index, e.g. 3 for a Subaru
+    chip's variance plane), the file is read sequentially from byte 0 until that
+    extension's header ends, replaced on disk by a 2880-byte empty IMAGE extension
+    (preserving subsequent HDU numbers such as ``AR_HDU``), and the remaining HDUs
+    are fetched directly from the archive without downloading the skipped payload.
+    """
+
+    def __init__(self, dest, url, md5, skip_hdu=None):
+        self.dest, self.url, self.md5, self.skip_hdu = dest, url, md5, skip_hdu
         self.part = dest.with_name(f".part.{dest.name}")
         self.fd, self.differed, self.answer = None, False, None
         self.restart()
 
     def restart(self):
         self.link, self.size, self.at, self.left = self.url, None, [0], 1
+        self.prefix_done = self.skip_hdu is None
+        self.hdu_idx = 0
+        self.next_hdu_at = 0
+        self.hdr_buf = bytearray()
+        self.skip_start = None
+        self.skip_end = None
+        self.tail_shift = 0
+        self.out_size = None
+        self.tail_ends = []
 
     def claim(self):
         """Whether the file is this process's to fetch: not on disk, and locked by
@@ -572,8 +642,82 @@ class _Download:
         return False
 
     def end(self, piece):
+        if self.skip_hdu is not None:
+            if piece == 0:
+                start = self.at[0]
+                if self.skip_start is not None:
+                    end = min(start + PIECE, max(self.skip_start, start) + 32768)
+                else:
+                    end = start + PIECE
+                return end if self.size is None else min(end, self.size)
+            return self.tail_ends[piece - 1]
         end = (piece + 1) * PIECE
         return end if self.size is None else min(end, self.size)
+
+    def feed_prefix(self, block):
+        """Consume bytes of the prefix stream, writing everything before ``skip_hdu``
+        and parsing FITS headers until ``skip_hdu``'s extent is known."""
+        pos = self.at[0]
+        cursor = 0
+        while cursor < len(block) and not self.prefix_done:
+            if pos < self.next_hdu_at:
+                take = min(len(block) - cursor, self.next_hdu_at - pos)
+                os.pwrite(self.fd, block[cursor : cursor + take], pos)
+                pos += take
+                cursor += take
+                self.at[0] = pos
+                continue
+            need = 2880 - (len(self.hdr_buf) % 2880)
+            take = min(len(block) - cursor, need)
+            piece = block[cursor : cursor + take]
+            if self.hdu_idx < self.skip_hdu:
+                os.pwrite(self.fd, piece, pos)
+            if (len(self.hdr_buf) + take) % 2880 == 0:
+                candidate = bytes(self.hdr_buf) + piece
+                if _has_end_card(candidate[-2880:]):
+                    dspan, extname = _fits_header_info(candidate)
+                    hdu_end = pos + take + dspan
+                    if hdu_end > self.size:
+                        raise Refused("truncated FITS extension")
+                    if self.hdu_idx == self.skip_hdu:
+                        empty = _empty_image_hdu_header(extname)
+                        out_size = self.skip_start + len(empty) + (self.size - hdu_end)
+                        os.pwrite(self.fd, empty, self.skip_start)
+                        os.ftruncate(self.fd, out_size)
+                        self.skip_end = hdu_end
+                        self.tail_shift = hdu_end - (self.skip_start + len(empty))
+                        self.out_size = out_size
+                        self.hdr_buf.clear()
+                        pos += take
+                        self.at[0] = pos
+                        self.prefix_done = True
+                        return True
+                    self.hdr_buf.clear()
+                    self.hdu_idx += 1
+                    self.next_hdu_at = hdu_end
+                    if self.hdu_idx == self.skip_hdu:
+                        self.skip_start = hdu_end
+                    pos += take
+                    cursor += take
+                    self.at[0] = pos
+                    continue
+            self.hdr_buf.extend(piece)
+            pos += take
+            cursor += take
+            self.at[0] = pos
+        return self.prefix_done
+
+    def queue_tail(self):
+        """Prepare tail pieces after ``skip_hdu`` and return their piece indices."""
+        if self.skip_end >= self.size:
+            self.left = 0
+            self.tail_ends = []
+            return []
+        starts = list(range(self.skip_end, self.size, PIECE))
+        self.tail_ends = [min(s + PIECE, self.size) for s in starts]
+        self.at = [self.at[0], *starts]
+        self.left = len(starts)
+        return list(range(1, len(starts) + 1))
 
     def md5sum(self):
         # Through the locked descriptor: closing another one would end the lock.
@@ -584,9 +728,16 @@ class _Download:
         return h.hexdigest()
 
     def finish(self):
-        """Whether the file has its md5. Then it is written out and gets its name."""
-        if self.md5sum() != self.md5:
-            return False
+        """Whether the file is intact. Then it is written out and gets its name."""
+        if self.skip_hdu is None:
+            if self.md5sum() != self.md5:
+                return False
+        else:
+            if os.fstat(self.fd).st_size != self.out_size:
+                return False
+            if self.skip_end < self.size:
+                if os.pread(self.fd, 9, self.skip_start + 2880) != b"XTENSION=":
+                    return False
         os.fsync(self.fd)
         os.replace(self.part, self.dest)
         self.close()
@@ -601,7 +752,7 @@ class _Download:
         self.fd = None
 
 
-async def _fetch_round(files, cert, connections, md5s, refused):
+async def _fetch_round(files, cert, connections, md5s, refused, skip_hdu=None):
     """Fetch those of {path: URL} that no other process is fetching. Returns how
     many files came, and adds {path: reason} of those the archive refuses."""
     loop = asyncio.get_running_loop()
@@ -613,7 +764,8 @@ async def _fetch_round(files, cert, connections, md5s, refused):
     vault = ssl.create_default_context()
     if any(u.startswith("https://") and u.startswith((VAULT, CADC_RAVEN)) for u in files.values()):
         vault.load_cert_chain(cert)
-    downloads = [_Download(dest, url, md5s.get(dest)) for dest, url in files.items()]
+    downloads = [_Download(dest, url, md5s.get(dest), skip_hdu=skip_hdu)
+                 for dest, url in files.items()]
     # Pieces wanted, those of the first files first.
     queue = asyncio.PriorityQueue()
     for n in range(len(downloads)):
@@ -626,38 +778,69 @@ async def _fetch_round(files, cert, connections, md5s, refused):
         d = downloads[n]
         if d.dest in refused or (d.fd is None and (d.dest.is_file() or not d.claim())):
             return
-        if d.size is None or d.at[k] < d.end(k):
-            reader, writer, link, size, md5 = await _open(
-                d.link, vault if d.url.startswith((VAULT, CADC_RAVEN)) else public, d.at[k], d.end(k))
-            d.link, d.answer = link, None
-            try:
-                if d.size is None:
-                    md5 = d.md5 or md5
-                    if not md5:
-                        raise Refused("the archive states no checksum")
-                    os.ftruncate(d.fd, size)
-                    d.size, d.md5 = size, md5
-                    d.left = max(1, -(-size // PIECE))
-                    d.at = [i * PIECE for i in range(d.left)]
-                    for i in range(1, d.left):
-                        queue.put_nowait((n, i))
-                while d.at[k] < d.end(k):
-                    block = await asyncio.wait_for(reader.readexactly(
-                        min(BLOCK, d.end(k) - d.at[k])), STALL_S)
-                    os.pwrite(d.fd, block, d.at[k])
-                    d.at[k] += len(block)
-                    nbytes += len(block)
-                    heard = time.time()
-            finally:
-                writer.close()
-            d.left -= 1
-        if d.left:
-            return
+        if d.skip_hdu is not None and k == 0:
+            if not d.prefix_done:
+                req_start, req_end = d.at[0], d.end(0)
+                reader, writer, link, size, _ = await _open(
+                    d.link, vault if d.url.startswith((VAULT, CADC_RAVEN)) else public,
+                    req_start, req_end)
+                d.link, d.answer = link, None
+                try:
+                    if d.size is None:
+                        d.size = size
+                    req_end = min(req_end, d.size)
+                    while d.at[0] < req_end and not d.prefix_done:
+                        block = await asyncio.wait_for(reader.readexactly(
+                            min(BLOCK, req_end - d.at[0])), STALL_S)
+                        d.feed_prefix(block)
+                        nbytes += len(block)
+                        heard = time.time()
+                finally:
+                    writer.close()
+                if not d.prefix_done:
+                    if d.at[0] >= d.size:
+                        raise Refused(f"FITS file has fewer than {d.skip_hdu + 1} HDUs")
+                    queue.put_nowait((n, 0))
+                    return
+                for i in d.queue_tail():
+                    queue.put_nowait((n, i))
+            if d.left:
+                return
+        else:
+            if d.size is None or d.at[k] < d.end(k):
+                reader, writer, link, size, md5 = await _open(
+                    d.link, vault if d.url.startswith((VAULT, CADC_RAVEN)) else public,
+                    d.at[k], d.end(k))
+                d.link, d.answer = link, None
+                try:
+                    if d.size is None:
+                        md5 = d.md5 or md5
+                        if not md5:
+                            raise Refused("the archive states no checksum")
+                        os.ftruncate(d.fd, size)
+                        d.size, d.md5 = size, md5
+                        d.left = max(1, -(-size // PIECE))
+                        d.at = [i * PIECE for i in range(d.left)]
+                        for i in range(1, d.left):
+                            queue.put_nowait((n, i))
+                    while d.at[k] < d.end(k):
+                        block = await asyncio.wait_for(reader.readexactly(
+                            min(BLOCK, d.end(k) - d.at[k])), STALL_S)
+                        os.pwrite(d.fd, block, d.at[k] - d.tail_shift)
+                        d.at[k] += len(block)
+                        nbytes += len(block)
+                        heard = time.time()
+                finally:
+                    writer.close()
+                d.left -= 1
+            if d.left:
+                return
         if await loop.run_in_executor(finishing, d.finish):
             came += 1
             heard = time.time()
         elif d.differed:
-            raise Refused(f"its md5 is not {d.md5}")
+            raise Refused(f"its md5 is not {d.md5}" if d.skip_hdu is None
+                          else "truncated or misaligned FITS after skipped HDU")
         else:
             d.differed = True
             d.restart()
@@ -718,17 +901,19 @@ async def _fetch_round(files, cert, connections, md5s, refused):
     return came
 
 
-def fetch(files, cert, connections=CONNECTIONS, md5s=None):
+def fetch(files, cert, connections=CONNECTIONS, md5s=None, skip_hdu=None):
     """Fetch {path: URL}, the first files first; files on disk are kept.
 
-    Each must have its md5 in `md5s`, or the one the vault states. A file that
+    Each must have its md5 in `md5s`, or the one the vault states (unless `skip_hdu`
+    omits a FITS extension, replacing it with an empty IMAGE extension). A file that
     another process is fetching is waited for. Returns {path: reason} of the files
     the archive does not have as they should be; they stop no other.
     """
     refused = {}
     while missing := {p: u for p, u in files.items()
                       if p not in refused and not p.is_file()}:
-        if not asyncio.run(_fetch_round(missing, cert, connections, md5s or {}, refused)):
+        if not asyncio.run(_fetch_round(missing, cert, connections, md5s or {}, refused,
+                                        skip_hdu=skip_hdu)):
             time.sleep(5)
     return refused
 

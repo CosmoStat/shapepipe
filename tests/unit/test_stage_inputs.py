@@ -39,7 +39,7 @@ def archive(monkeypatch):
     place of a file's, `asked` the paths of the downloads, and `cut` the bytes
     after which it drops a connection; `errors` holds statuses to answer with, and
     past byte `gone_after` a file is not found; `listed` holds the directories listed."""
-    files, sent, asked, listed = {}, {}, [], []
+    files, sent, asked, listed, ranges = {}, {}, [], [], []
 
     class Handler(http.server.BaseHTTPRequestHandler):
         def _reply(self, body):
@@ -64,6 +64,8 @@ def archive(monkeypatch):
             self.end_headers()
             if body:
                 asked.append(self.path)
+                if self.headers.get("Range"):
+                    ranges.append((self.path, int(a), int(b)))
                 self.wfile.write(out[:server.cut])
 
         def do_HEAD(self):
@@ -101,7 +103,7 @@ def archive(monkeypatch):
     monkeypatch.setattr(stage_cadc.asyncio, "sleep", _soon)
     stage_cadc.archive_names.cache_clear()
     server.files, server.sent, server.asked, server.cut = files, sent, asked, None
-    server.listed, server.errors, server.gone_after = listed, {}, None
+    server.listed, server.errors, server.gone_after, server.ranges = listed, {}, None, ranges
     yield server
     server.shutdown()
     server.server_close()
@@ -816,3 +818,110 @@ def test_cmd_stage_omits_flats_when_exposure_masking_is_survey(tmp_path, monkeyp
 
     assert "flats" not in seen_inputs[0]
     assert "flats" in seen_inputs[1]
+
+
+def _make_subaru_chip_bytes(variance_bytes=28800, named=True):
+    """Build a valid 5-HDU FITS file (Primary + IMAGE + MASK + VARIANCE + BINTABLE)
+    and return ``(raw_bytes, h3_start, h4_start)``."""
+    from astropy.io import fits
+    import numpy as np
+
+    buf = stage_cadc.io.BytesIO()
+    n_var = variance_bytes // 4
+    hdul = fits.HDUList([
+        fits.PrimaryHDU(header=fits.Header({"AR_HDU": 5, "PSF_ID": 7})),
+        fits.ImageHDU(np.arange(16, dtype=np.float32).reshape(4, 4),
+                      name="IMAGE" if named else None),
+        fits.ImageHDU(np.ones((4, 4), dtype=np.int32),
+                      name="MASK" if named else None),
+        fits.ImageHDU(np.full(n_var, 42.0, dtype=np.float32),
+                      name="VARIANCE" if named else None),
+        fits.BinTableHDU(np.array([(7, 99)], dtype=[("id", "i4"), ("val", "i4")]),
+                         name="ARCHIVE_INDEX" if named else None),
+    ])
+    hdul.writeto(buf)
+    raw = buf.getvalue()
+    with fits.open(stage_cadc.io.BytesIO(raw)) as check:
+        h3_start = check[3].fileinfo()["hdrLoc"]
+        h4_start = check[4].fileinfo()["hdrLoc"]
+    return raw, h3_start, h4_start
+
+
+@pytest.mark.parametrize("named", [True, False], ids=["g_named", "z_unnamed"])
+@pytest.mark.parametrize("cut", [None, 1000], ids=["clean", "cut_connections"])
+def test_fetch_skip_hdu_omits_variance_and_writes_valid_fits(tmp_path, archive, named, cut):
+    """Fetching with skip_hdu=3 stops where HDU 3 starts, never downloads its payload,
+    replaces HDU 3 with an empty IMAGE extension, and keeps AR_HDU and HDU 4+ intact."""
+    from astropy.io import fits
+    import numpy as np
+
+    raw, h3_start, h4_start = _make_subaru_chip_bytes(variance_bytes=57600, named=named)
+    archive.files["/whigs/indiv_images/CORR-0000042-016.fits"] = raw
+    archive.cut = cut
+    dest = tmp_path / "CORR-0000042-016.fits"
+
+    refused = stage_cadc.fetch(
+        {dest: f"{stage_cadc.VAULT}/whigs/indiv_images/CORR-0000042-016.fits"},
+        "cert", connections=3, skip_hdu=3,
+    )
+    assert not refused
+    assert dest.is_file()
+    assert dest.stat().st_size == h3_start + 2880 + (len(raw) - h4_start)
+
+    # Confirm the bulk of HDU 3's data was never requested over HTTP.
+    h3_data_mid = (h3_start + 2880 + h4_start) // 2
+    assert not any(a <= h3_data_mid <= b for _, a, b in archive.ranges)
+
+    # Valid FITS with empty HDU 3 and preserved HDU 0, 1, 2, 4 (AR_HDU=5).
+    with fits.open(dest) as hdul:
+        assert len(hdul) == 5
+        assert hdul[0].header["AR_HDU"] == 5
+        np.testing.assert_array_equal(hdul[1].data, np.arange(16, dtype=np.float32).reshape(4, 4))
+        np.testing.assert_array_equal(hdul[2].data, np.ones((4, 4), dtype=np.int32))
+        assert hdul[3].data is None
+        assert hdul[3].header["NAXIS"] == 0
+        if named:
+            assert hdul[3].name == "VARIANCE"
+        assert int(hdul[4].data["val"][0]) == 99
+
+
+def test_fetch_skip_hdu_refuses_non_fits_or_short_fits(tmp_path, archive):
+    """Non-FITS or fewer-than-4-HDU files are refused cleanly rather than written."""
+    archive.files["/bad"] = b"not a fits file at all" * 200
+    dest = tmp_path / "bad.fits"
+    refused = stage_cadc.fetch({dest: f"{stage_cadc.VAULT}/bad"}, "cert", skip_hdu=3)
+    assert dest in refused
+    assert not dest.exists()
+
+
+def test_fetch_skip_hdu_last_hdu_recovers_from_transient_finish_error(
+        tmp_path, archive, monkeypatch):
+    """When skip_hdu is the final HDU, a transient OSError in finish() retries cleanly
+    without re-entering the tail/normal download path."""
+    from astropy.io import fits
+    import numpy as np
+
+    buf = stage_cadc.io.BytesIO()
+    fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.ImageHDU(np.arange(16, dtype=np.float32).reshape(4, 4), name="IMAGE"),
+        fits.ImageHDU(np.ones((4, 4), dtype=np.int32), name="MASK"),
+        fits.ImageHDU(np.full(4096, 1.0, dtype=np.float32), name="VARIANCE"),
+    ]).writeto(buf)
+    archive.files["/last.fits"] = buf.getvalue()
+
+    orig_finish = stage_cadc._Download.finish
+    calls = [0]
+
+    def flaky_finish(self):
+        calls[0] += 1
+        if calls[0] == 1:
+            raise OSError(5, "transient I/O error")
+        return orig_finish(self)
+
+    monkeypatch.setattr(stage_cadc._Download, "finish", flaky_finish)
+    dest = tmp_path / "last.fits"
+    assert stage_cadc.fetch({dest: f"{stage_cadc.VAULT}/last.fits"}, "cert", skip_hdu=3) == {}
+    assert calls[0] == 2
+    with fits.open(dest) as hdul:
+        assert len(hdul) == 4 and hdul[3].data is None and hdul[3].header["NAXIS"] == 0

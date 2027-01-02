@@ -50,6 +50,47 @@ _R = np.hypot(_X, _Y)
 # A chip's extensions, by place: those of z have no names.
 IMAGE, MASK, VARIANCE = 1, 2, 3
 
+# Ratio of HSC's variance plane to the image's own 3-column pixel-difference variance
+# (median 0.878 across g and z visits, rms ratio 1 / 1.067).
+SKY_VAR_SCALE = 0.878
+# Local sky-noise cell size [pixels]: divides each 512-column amplifier in two.
+SKY_CELL = 256
+
+# Effective gain [e-/ADU] per science chip (0..103; chip 9 is dead) after flat-fielding:
+# medians over 61 g visits in the vault and 74 z visits, stable to <2% across years.
+CHIP_GAIN = {
+    "g": (
+        3.283, 3.488, 3.422, 3.313, 3.178, 3.637, 3.879, 3.926,
+        3.511, None,  3.421, 3.990, 4.199, 4.214, 3.806, 3.341,
+        3.803, 4.243, 4.575, 4.501, 4.155, 3.653, 3.265, 3.904,
+        4.551, 4.779, 4.813, 4.376, 3.725, 3.100, 3.353, 4.094,
+        4.734, 4.996, 5.089, 4.525, 3.819, 3.158, 3.385, 4.146,
+        4.772, 5.308, 5.284, 4.640, 3.917, 3.271, 3.408, 4.290,
+        4.906, 5.341, 5.200, 4.508, 3.939, 3.112, 3.372, 4.162,
+        4.871, 5.182, 5.132, 4.534, 3.800, 3.129, 3.337, 4.062,
+        4.709, 5.042, 5.088, 4.354, 3.843, 3.080, 3.373, 3.990,
+        4.372, 4.725, 4.777, 4.314, 3.655, 3.028, 3.696, 4.110,
+        4.514, 4.329, 4.118, 3.423, 3.466, 3.821, 4.060, 3.969,
+        3.690, 3.116, 3.154, 3.543, 3.802, 3.693, 3.375, 2.932,
+        3.125, 3.348, 3.376, 3.139, 3.166, 3.023, 3.110, 2.912,
+    ),
+    "z": (
+        3.436, 3.604, 3.624, 3.313, 3.252, 3.641, 3.836, 3.796,
+        3.703, None,  3.548, 3.838, 4.201, 4.081, 3.919, 3.352,
+        3.706, 4.210, 4.405, 4.442, 4.062, 3.554, 3.392, 4.004,
+        4.437, 4.868, 4.720, 4.365, 3.766, 3.158, 3.512, 4.062,
+        4.636, 5.054, 4.931, 4.639, 3.904, 3.258, 3.544, 4.214,
+        4.930, 5.295, 5.158, 4.583, 3.878, 3.201, 3.536, 4.099,
+        4.807, 5.359, 5.357, 4.769, 3.814, 3.310, 3.515, 4.061,
+        4.772, 5.318, 5.293, 4.624, 3.873, 3.260, 3.480, 3.969,
+        4.504, 4.957, 4.936, 4.596, 3.805, 3.221, 3.250, 3.829,
+        4.438, 4.757, 4.653, 4.128, 3.717, 3.131, 3.649, 4.157,
+        4.268, 4.428, 3.963, 3.572, 3.443, 3.865, 4.067, 4.080,
+        3.780, 3.339, 3.097, 3.601, 3.692, 3.682, 3.546, 2.999,
+        3.337, 3.521, 3.475, 3.169, 3.160, 2.963, 3.086, 2.880,
+    ),
+}
+
 # A pixel in one of these planes of a chip's mask is not used.
 BAD_PLANES = ("BAD", "SAT", "EDGE", "CR", "NO_DATA", "SUSPECT", "INTRP", "UNMASKEDNAN")
 
@@ -221,18 +262,81 @@ def _is_like(star, psf, snr):
     )
 
 
+def _chip_gain(ccd, primary):
+    """Effective gain [e-/ADU] of science chip ``ccd`` when the variance plane is absent."""
+    filt = str(primary.get("FILTER") or primary.get("FILTER01") or "").strip().lower()
+    band = "g" if filt.endswith("g") else ("z" if filt.endswith("z") else None)
+    if band is not None and 0 <= ccd < len(CHIP_GAIN[band]):
+        gain = CHIP_GAIN[band][ccd]
+        if gain is not None:
+            return float(gain)
+    gains = [float(primary[f"T_GAIN{i}"]) for i in (1, 2, 3, 4) if f"T_GAIN{i}" in primary]
+    return float(np.mean(gains)) if gains else 3.85
+
+
+def _sky_variance_cell(box, ok):
+    """Sky variance from differences of pixels three columns apart inside one cell."""
+    d = (box[:, 3:] - box[:, :-3])[ok[:, 3:] & ok[:, :-3]]
+    if d.size < 100:
+        return np.nan
+    lo, hi = np.percentile(d, [15.865, 84.135])
+    return SKY_VAR_SCALE * ((hi - lo) / 2.0) ** 2 / 2.0
+
+
+def _synthetic_variance(image, good, gain):
+    """Variance plane reconstructed from the image's own local sky noise and ``gain``."""
+    ny, nx = image.shape
+    cy = max(1, round(ny / SKY_CELL))
+    cx = nx // SKY_CELL if nx % 512 == 0 else max(1, round(nx / SKY_CELL))
+    ys = np.linspace(0, ny, cy + 1, dtype=int)
+    xs = np.linspace(0, nx, cx + 1, dtype=int)
+    grid = np.full((cy, cx), np.nan, dtype=np.float64)
+    for iy in range(cy):
+        for ix in range(cx):
+            sl = np.s_[ys[iy]:ys[iy + 1], xs[ix]:xs[ix + 1]]
+            grid[iy, ix] = _sky_variance_cell(image[sl], good[sl])
+    finite = np.isfinite(grid) & (grid > 0)
+    if not finite.any():
+        return np.zeros_like(image, dtype=np.float64)
+    fallback = float(np.median(grid[finite]))
+    if nx % 512 == 0:
+        for amp in range(0, cx, 2):
+            sub = grid[:, amp:amp + 2]
+            ok = np.isfinite(sub) & (sub > 0)
+            if ok.any() and not ok.all():
+                sub[~ok] = float(np.median(sub[ok]))
+    grid = np.where(np.isfinite(grid) & (grid > 0), grid, fallback)
+    sky = np.empty_like(image, dtype=np.float64)
+    for iy in range(cy):
+        for ix in range(cx):
+            sky[ys[iy]:ys[iy + 1], xs[ix]:xs[ix + 1]] = grid[iy, ix]
+    return np.maximum(sky + image / gain, 0.25 * sky)
+
+
 def cut_stars(path, gaia):
     """The usable stars of one chip: one dict of arrays with a row per star, or ``None``.
     ``single`` marks those of ``gaia``; the others have no ``mag`` and ``bp_rp``."""
+    ccd = int(re.search(r"-(\d+)\.fits$", str(path))[1])
     with fits.open(path) as hdul:
         image = hdul[IMAGE].data.astype(np.float64)
-        variance = hdul[VARIANCE].data.astype(np.float64)
+        raw_var = hdul[VARIANCE].data
         head = hdul[MASK].header
         planes = sum(1 << head[f"MP_{p}"] for p in BAD_PLANES if f"MP_{p}" in head)
         good = (hdul[MASK].data.astype(np.int64) & planes) == 0
         wcs = WCS(hdul[IMAGE].header)
         stored = _stored_psf(hdul)
-    good &= np.isfinite(image) & (variance > 0)
+        primary = hdul[0].header
+    has_variance = raw_var is not None
+    if has_variance:
+        variance = raw_var.astype(np.float64)
+        good &= np.isfinite(image) & (variance > 0)
+    else:
+        good &= np.isfinite(image)
+        table_gain = _chip_gain(ccd, primary)
+        variance = _synthetic_variance(image, good, table_gain)
+        good &= variance > 0
+        if not good.any():
+            return None
 
     expected = _pixels_of(wcs, gaia["ra"], gaia["dec"], image.shape)
     places = [(i, expected[i]) for i in np.flatnonzero(np.isfinite(expected).all(1))]
@@ -264,9 +368,13 @@ def cut_stars(path, gaia):
     if not rows:
         return None
     chip = {k: np.array([r[k] for r in rows]) for k in rows[0]}
-    light, variance_of_light = chip.pop("light").sum(0)
-    chip["gain"] = np.full(len(rows), light / variance_of_light if variance_of_light > 0 else np.nan)
-    chip["ccd"] = np.full(len(rows), int(re.search(r"-(\d+)\.fits$", str(path))[1]))
+    if has_variance:
+        light, variance_of_light = chip.pop("light").sum(0)
+        chip["gain"] = np.full(len(rows), light / variance_of_light if variance_of_light > 0 else np.nan)
+    else:
+        chip.pop("light")
+        chip["gain"] = np.full(len(rows), table_gain)
+    chip["ccd"] = np.full(len(rows), ccd)
     chip["axes_on_sky"] = _axes_on_sky(wcs, chip["pos"])
     which = chip.pop("gaia")
     chip["single"] = which >= 0

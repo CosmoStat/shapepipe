@@ -209,3 +209,50 @@ def test_a_visit_is_fitted_again_from_its_stars(visit, monkeypatch):
     assert sorted(s2) == sorted(s1)
     for k in s1:
         np.testing.assert_array_equal(s2[k], s1[k])
+
+
+def test_empty_variance_extension_cuts_the_same_stars(visit):
+    """A chip with an empty third extension reconstructs its variance from local sky noise
+    and the chip gain table, keeping the star list and moments intact."""
+    folder, xy = visit
+    chip_path = folder / "CORR-0000042-016.fits"
+    stars_full, *_ = visit_stars(42, folder, folder / "gaia.h5", 1)
+
+    with fits.open(chip_path) as hdul:
+        hdul[0].header["FILTER"] = "HSC-g"
+        hdul[3] = fits.ImageHDU(data=None, name=hdul[3].name or None)
+        hdul.writeto(chip_path, overwrite=True)
+
+    stars_novar, header, n_chips = visit_stars(42, folder, folder / "gaia.h5", 1)
+    assert n_chips == 1 and header["PSF_ID"] == "7"
+    assert stars_novar["single"].tolist() == stars_full["single"].tolist()
+    np.testing.assert_allclose(stars_novar["pos"], stars_full["pos"], atol=1e-9)
+    np.testing.assert_allclose(stars_novar["moments"], stars_full["moments"], atol=1e-9)
+    np.testing.assert_allclose(stars_novar["gain"], hsc_visit.CHIP_GAIN["g"][16], rtol=1e-9)
+    np.testing.assert_allclose(
+        stars_novar["sky_std"],
+        (hsc_visit.SKY_VAR_SCALE * SKY_VARIANCE) ** 0.5,
+        rtol=0.1,
+    )
+
+
+def test_damaged_byte_in_gzip_compressed_chip_stops_reading(tmp_path):
+    """Every row of a GZIP_2 Subaru chip carries its own CRC32, so a damaged byte
+    raises an error instead of returning silently corrupted pixels."""
+    rng = np.random.default_rng(7)
+    img = rng.normal(0.0, 5.0, (64, 128)).astype(np.float32)
+    path = tmp_path / "CORR-0000042-016.fits"
+    fits.HDUList([
+        fits.PrimaryHDU(),
+        fits.CompImageHDU(img, compression_type="GZIP_2", tile_shape=(1, 128), name="IMAGE"),
+    ]).writeto(path)
+    with fits.open(path) as hdul:
+        fi = hdul[1].fileinfo()
+        # Corrupt a byte in the compressed heap (after the 64 * 8 byte pointer table).
+        target = fi["datLoc"] + 64 * 8 + (fi["datSpan"] - 64 * 8) // 2
+    raw = bytearray(path.read_bytes())
+    raw[target] ^= 0xFF
+    path.write_bytes(raw)
+    with pytest.raises(Exception):
+        with fits.open(path) as hdul:
+            _ = hdul[1].data

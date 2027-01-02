@@ -52,7 +52,7 @@ SUBARU_BAND_FOLDERS = {
 }
 SUBARU_N_CHIPS = 104
 SUBARU_PROBE_CHIPS = (50, 51, 49, 42, 60)
-SUBARU_VISIT_GB = 6.5
+SUBARU_VISIT_GB = 4.0
 _CORR_RE = re.compile(r"^CORR-(\d{7})-(\d{3})\.fits$")
 _ABSENT_REASON = "the archive does not have it"
 
@@ -460,7 +460,7 @@ class SubaruVisitKind(ExposureKind):
                     dest.parent.mkdir(parents=True, exist_ok=True)
                     with contextlib.suppress(FileExistsError):
                         dest.symlink_to(source)
-        refused = stage_cadc.fetch(files, cert, connections)
+        refused = stage_cadc.fetch(files, cert, connections, skip_hdu=3)
         fatal = {p: r for p, r in refused.items() if r != _ABSENT_REASON}
         present = [p for p in files if p.is_file()]
         if fatal or not present:
