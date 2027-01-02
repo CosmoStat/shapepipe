@@ -1256,7 +1256,7 @@ def _lone_patch_mask(
     """One-sided cell-level mask of excess light absent from all seen references.
 
     Connects cells where ``light > 3.0`` and every seen reference is either
-    quiet (``< 1.5``) or dominated (``light > LONE_GROW_RATIO * max(ref, 0)``),
+    quiet (``|ref| < 1.5``) or dominated (``light > LONE_GROW_RATIO * |ref|``),
     requiring the primary reference to be finite. A connected component is
     masked when its quiet-reference seed cells number at least ``LONE_AREA``
     and make up at least ``LONE_MIN_SEED_FRAC`` of the component, then small
@@ -1266,8 +1266,9 @@ def _lone_patch_mask(
     grow_ok = seed_ok.copy()
     for k, ref in enumerate(refs):
         fin = np.isfinite(ref)
-        low = ref < 1.5
-        dom = light > LONE_GROW_RATIO * np.maximum(ref, 0.0)
+        abs_ref = np.abs(ref)
+        low = abs_ref < 1.5
+        dom = light > LONE_GROW_RATIO * abs_ref
         if k == 0:
             seed_ok &= low
             grow_ok &= fin & (low | dom)

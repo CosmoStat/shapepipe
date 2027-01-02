@@ -705,6 +705,34 @@ def test_lone_light_masks_bridges_sliced_trail_dark_strip_and_narrow_ridge():
     assert not mz[5:35, 5:60].any()
 
 
+def test_lone_light_mask_requires_symmetric_quiet_reference():
+    """Quiet-reference test is symmetric in sign: a dark moat over a bright
+    reference star/bleed is not seeded, nor is a bright patch over a deep
+    negative reference hole, while a dark strip on flat reference sky still is."""
+    rng = np.random.default_rng(41)
+    side = 800
+    ones = np.ones((side, side), dtype=np.float32)
+    r = rng.normal(0.0, 1.0, (side, side)).astype(np.float32)
+    i = rng.normal(0.0, 1.0, (side, side)).astype(np.float32)
+
+    # 1. Dark oversubtraction moat in i directly overlapping a bright star/bleed in r.
+    r[100:220, 100:220] += 4.0
+    i[100:220, 100:220] -= 1.5
+
+    # 2. Bright patch in i directly overlapping a deep negative hole in r.
+    r[100:220, 450:570] -= 4.0
+    i[100:220, 450:570] += 1.5
+
+    # 3. Genuine dark sky-subtraction strip in i where r is flat sky.
+    i[450:500, 150:550] -= 1.5
+
+    masks = tile.lone_light_masks({"r": (r, ones), "i": (i, ones)})
+    mi = masks["i"]
+    assert not mi[10:22, 10:22].any()
+    assert not mi[10:22, 45:57].any()
+    assert mi[46:49, 17:53].mean() > 0.95
+
+
 def test_lone_light_masks_edge_cases():
     """Public lone_light_masks handles r-only input, non-divisible shapes,
     small images, all-zero weights, constant bands, and NaN pixels at ivar==0."""
