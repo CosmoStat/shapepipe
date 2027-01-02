@@ -3096,3 +3096,131 @@ def test_plan_scenes_caps_crowded_clumps_without_touching_uncrowded_targets():
         np.testing.assert_array_equal(bk_c.x0[r_c], bk_u.x0[r_u])
         np.testing.assert_array_equal(bk_c.y0[r_c], bk_u.y0[r_u])
         assert bk_c.dropped[r_c] == bk_u.dropped[r_u]
+
+
+def test_drop_band_with_wcs_mismatch(tmp_path, caplog):
+    """A secondary band whose WCS grid differs from band 0 (e.g. a shifted
+    archive coadd) is dropped with a warning rather than aborting the tile,
+    leaving the remaining bands' photometry unchanged and invalidating any
+    prepared HSC pickle for that band."""
+    from shapepipe.utilities.hsc import HscCoadd, TooFewMatches
+
+    rng = np.random.default_rng(3185)
+    size = 256
+    tile_dir = tmp_path / "tiles"
+    tile_dir.mkdir()
+
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crpix = [size / 2.0, size / 2.0]
+    wcs.wcs.crval = [150.14290277, 2.5]
+    wcs.wcs.cd = np.array([[-PIX_SCALE / 3600.0, 0.0], [0.0, PIX_SCALE / 3600.0]])
+    hdr = wcs.to_header()
+
+    n_star, n_gal = 16, 4
+    n_tot = n_star + n_gal
+    xs = rng.uniform(45.0, size - 45.0, size=n_tot)
+    ys = rng.uniform(45.0, size - 45.0, size=n_tot)
+    ra, dec = wcs.all_pix2world(xs, ys, 0)
+    is_star = np.arange(n_tot) < n_star
+    mag_auto = np.where(is_star, rng.uniform(18.5, 20.2, size=n_tot), 21.0)
+    flux_rad = np.where(is_star, 2.0, 3.2)
+
+    for b, fname, sig in (
+        ("r", "CFIS.300.185.r.fits", 1.8),
+        ("u", "CFIS.300.185.u.fits", 2.2),
+    ):
+        img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+        psf = _gaussian_psf(21, sig)
+        for idx in range(n_tot):
+            amp = 10.0 ** (-0.4 * (mag_auto[idx] - BAND_ZP[b]))
+            ix, iy = int(round(xs[idx])), int(round(ys[idx]))
+            stamp = (
+                psf * amp
+                if is_star[idx]
+                else _gaussian_psf(21, sig * 1.3) * amp
+            )
+            img[iy - 10 : iy + 11, ix - 10 : ix + 11] += stamp
+        fits.PrimaryHDU(data=img, header=hdr).writeto(tile_dir / fname)
+        fits.PrimaryHDU(data=np.ones_like(img), header=hdr).writeto(
+            tile_dir / fname.replace(".fits", ".weight.fits")
+        )
+
+    # Shifted WHIGS g coadd: CRVAL1 offset by -1 tile (-0.5005 deg) like Dec row 185.
+    bad_hdr = hdr.copy()
+    bad_hdr["CRVAL1"] = 149.64242643
+    g_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
+    g_mask = np.zeros((size, size), dtype=np.int32)
+    g_var = np.ones((size, size), dtype=np.float32)
+    mhdr = bad_hdr.copy()
+    mhdr["MP_NO_DATA"] = 0
+    g_path = tile_dir / "calexp-CFIS_300_185.fits"
+    fits.HDUList(
+        [
+            fits.PrimaryHDU(),
+            fits.ImageHDU(data=g_img, header=bad_hdr),
+            fits.ImageHDU(data=g_mask, header=mhdr),
+            fits.ImageHDU(data=g_var, header=bad_hdr),
+        ]
+    ).writeto(g_path)
+
+    # Also write a prepared hsc_g.pkl to verify it is invalidated on WCS drop.
+    prep_dir = tmp_path / "prepared"
+    prep_dir.mkdir()
+    HscCoadd(g_path).save_prepared(prep_dir / "hsc_g.pkl", offset=None)
+
+    det_path = tmp_path / "det.npz"
+    np.savez(
+        det_path,
+        NUMBER=np.arange(1, n_tot + 1, dtype=np.int64),
+        XWIN_WORLD=ra,
+        YWIN_WORLD=dec,
+        MAG_AUTO=mag_auto,
+        FLUX_RADIUS=flux_rad,
+        FLAGS=np.zeros(n_tot, dtype=np.int32),
+        STAR_FLAG=is_star,
+    )
+
+    out_with_g = tmp_path / "with_g.parquet"
+    with caplog.at_level(logging.WARNING):
+        meta_with = TractorPhotometry(
+            det_path,
+            "300.185",
+            [tile_dir],
+            out_with_g,
+            bands=("r", "u", "g"),
+            backend="cpu",
+            prepared_dir=prep_dir,
+        ).process()
+
+    out_no_g = tmp_path / "no_g.parquet"
+    TractorPhotometry(
+        det_path,
+        "300.185",
+        [tile_dir],
+        out_no_g,
+        bands=("r", "u"),
+        backend="cpu",
+    ).process()
+
+    assert meta_with["bands_present"] == ["r", "u"]
+    assert meta_with["band_info"]["g"] == {"dropped": "wcs_mismatch"}
+    assert any(
+        "300.185" in rec.message
+        and "band g WCS grid differs from r" in rec.message
+        and "dropping g" in rec.message
+        for rec in caplog.records
+    )
+
+    with pytest.raises(TooFewMatches, match="WCS grid differs"):
+        HscCoadd.load_prepared(prep_dir / "hsc_g.pkl")
+
+    cols_with, _ = calibration.read_tractor_parquet(out_with_g)
+    cols_no, _ = calibration.read_tractor_parquet(out_no_g)
+    assert not cols_with["OK_g"].any()
+    assert np.all(np.isnan(cols_with["FLUX_g"]))
+    assert np.all(np.isnan(cols_with["FLUX_SW_g"]))
+    assert cols_with["OK_r"].all() and cols_with["OK_u"].all()
+    for col in ("FLUX_r", "FLUX_u", "FLUX_SW_r", "FLUX_SW_u", "TRACTOR_RE"):
+        np.testing.assert_allclose(cols_with[col], cols_no[col], rtol=1e-6)
+

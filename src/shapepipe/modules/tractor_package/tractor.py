@@ -994,6 +994,50 @@ class TractorPhotometry:
                 self.tile_id, b0, self.band_dirs, sp_run=self.sp_run,
                 weightless=self.weightless_bands,
             )
+
+        # Drop any secondary band whose WCS grid differs from band 0 (such as
+        # a shifted archive coadd) with a loud warning rather than aborting the
+        # tile.
+        valid_bands = [b0]
+        for bn in bands_loaded[1:]:
+            if bn in self.preloaded:
+                hdr_b = self.preloaded[bn][2]
+            elif bn in coadds:
+                hdr_b = coadds[bn].wcs_header
+            else:
+                hdr_b, _ = tile.read_band_header(
+                    self.tile_id, bn, self.band_dirs, sp_run=self.sp_run,
+                    weightless=self.weightless_bands,
+                )
+            if not tile.same_grid(hdr0, hdr_b):
+                self.w_log.warning(
+                    "tractor: tile %s band %s WCS grid differs from %s "
+                    "(CRVAL=%s,%s vs %s,%s; NAXIS=%s,%s vs %s,%s); dropping %s",
+                    tile.tile_name_dot(self.tile_id),
+                    bn,
+                    b0,
+                    hdr_b.get("CRVAL1"),
+                    hdr_b.get("CRVAL2"),
+                    hdr0.get("CRVAL1"),
+                    hdr0.get("CRVAL2"),
+                    hdr_b.get("NAXIS1"),
+                    hdr_b.get("NAXIS2"),
+                    hdr0.get("NAXIS1"),
+                    hdr0.get("NAXIS2"),
+                    bn,
+                )
+                band_info[bn] = {"dropped": "wcs_mismatch"}
+                if bn in coadds:
+                    coadds.pop(bn)
+                    if self.prepared_dir:
+                        (self.prepared_dir / f"hsc_{bn}.pkl").write_bytes(
+                            pickle.dumps(
+                                f"band {bn} WCS grid differs from {b0}"
+                            )
+                        )
+                continue
+            valid_bands.append(bn)
+        bands_loaded = valid_bands
         pix_scale = tile.pixel_scale_arcsec(hdr0)
         x_pix, y_pix = tile.pixel_xy(hdr0, ra, dec)
         clear = tile.clear_of_objects(
@@ -1120,10 +1164,6 @@ class TractorPhotometry:
                 img_b, iv_b, hdr_b, good_b = tile.load_band_image(
                     self.tile_id, bn, self.band_dirs, sp_run=self.sp_run,
                     weightless=self.weightless_bands,
-                )
-            if slot > 0 and not tile.same_grid(hdr0, hdr_b):
-                raise ValueError(
-                    f"Band {bn} WCS grid differs from {bands_loaded[0]}"
                 )
             if bn in tile.SATURATED:
                 lost = tile.mask_saturated(img_b, iv_b, good_b, bn, x_pix, y_pix)
