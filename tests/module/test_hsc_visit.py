@@ -7,7 +7,7 @@ import pytest
 from astropy.io import fits
 from astropy.wcs import WCS
 
-from shapepipe.utilities.hsc_visit import single_stars, visit_stars
+from shapepipe.utilities.hsc_visit import _pixels_of, single_stars, visit_stars
 
 SIGMA = 2.4
 GAIN = 3.5
@@ -104,3 +104,47 @@ def test_gaias_doubtful_sources_are_left_out(visit):
         h["sep2_arcsec"][2] = 3.0
         h["pmra"][3] = 1.0
     assert len(single_stars(folder / "gaia.h5", np.array([180.0]), np.array([40.0]), 2020.0)["ra"]) == 1
+
+
+def test_pixels_of_handles_noconvergence_without_crashing():
+    """A diverging or slow-converging off-chip star gets NaN instead of killing the visit."""
+    from astropy.wcs import NoConvergence
+
+    class _PartialFailWcs:
+        def wcs_world2pix(self, ra, dec, origin):
+            # Star 0 on chip, star 1 near edge (diverges), star 2 slow_conv, star 3 far off chip
+            return np.array([100.0, 200.0, 250.0, 5000.0]), np.array([150.0, 250.0, 300.0, 5000.0])
+
+        def all_world2pix(self, ra, dec, origin):
+            best = np.array([[100.5, 150.5], [-1e6, -1e6], [250.2, 300.2]])
+            raise NoConvergence(
+                "failed",
+                best_solution=best,
+                divergent=np.array([1]),
+                slow_conv=np.array([2]),
+            )
+
+    ra = np.array([180.0, 180.1, 180.2, 185.0])
+    dec = np.array([40.0, 40.1, 40.2, 45.0])
+    xy = _pixels_of(_PartialFailWcs(), ra, dec, (500, 400))
+    assert xy.shape == (4, 2)
+    np.testing.assert_allclose(xy[0], [100.5, 150.5])
+    assert np.isnan(xy[1]).all()
+    assert np.isnan(xy[2]).all()
+    assert np.isnan(xy[3]).all()
+
+    # Single-star near array triggering NoConvergence
+    class _SingleFailWcs:
+        def wcs_world2pix(self, ra, dec, origin):
+            return np.array([50.0]), np.array([50.0])
+
+        def all_world2pix(self, ra, dec, origin):
+            raise NoConvergence(
+                "failed",
+                best_solution=np.array([[1e6, 1e6]]),
+                divergent=np.array([0]),
+                slow_conv=None,
+            )
+
+    xy1 = _pixels_of(_SingleFailWcs(), np.array([180.0]), np.array([40.0]), (500, 400))
+    assert xy1.shape == (1, 2) and np.isnan(xy1).all()

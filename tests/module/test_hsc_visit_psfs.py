@@ -101,3 +101,48 @@ def test_visit_without_a_file_keeps_its_chips_models(tmp_path):
     psf.entries = [entry]
     psf._take_visit_psfs(tmp_path)
     assert entry.field is None and entry.pixstep == 0.5
+
+
+def test_visit_psf_outer_chip_is_not_clamped_by_held_monomials():
+    """A whole-visit tael model (field is not None) evaluates its Stage-1 basis
+    unclamped even where outer-chip optical variation exceeds PSFEx's runoff limit,
+    while a raw PSFEx entry (field is None) still clamps."""
+    from shapepipe.utilities.hsc import _psfex_monomials
+
+    n = 35
+    yy, xx = np.mgrid[:n, :n] - n // 2
+    base = np.exp(-(xx**2 + yy**2) / (2.0 * 2.5**2))
+    base /= base.sum()
+    wide = np.exp(-(xx**2 + yy**2) / (2.0 * 3.8**2))
+    wide /= wide.sum()
+
+    # Large linear + quadratic optical variation across [-1, 1] exceeding PSF_CHANGE=0.25
+    B_loc = np.zeros((6, n, n), dtype=np.float64)
+    B_loc[0] = base
+    B_loc[1] = 0.7 * (wide - base)  # u term: ||delta||/||base|| > 0.25 at u=1
+    B_loc[2] = 0.4 * (wide - base)  # u^2 term
+
+    # Stage-2 residual map cancelling half of Stage-1's outer-chip change
+    maps = np.zeros((1, 19, 9), dtype=np.float64)
+    maps[0, :, -1] = -0.5
+    stamps = np.array([wide - base], dtype=np.float64)
+
+    common = dict(
+        ccd_id=95, weight=1.0, bbox=(0.0, 0.0, 2047.0, 4175.0), polygon=None, wcs=None,
+        basis=B_loc, pixstep=0.7, degree=2,
+        ctx_offset=np.array([1023.5, 2087.5]), ctx_scale=np.array([1024.0, 2088.0]),
+        coadd_bbox=(0.0, 2047.0, 0.0, 4175.0), visit=365326,
+    )
+    tael_entry = _CcdPsfEntry(**common, field=(maps, stamps))
+    psfex_entry = _CcdPsfEntry(**common, field=None)
+
+    # Outer corner (u = 1.0, v = 1.0)
+    x_corner = common["ctx_offset"][0] + common["ctx_scale"][0]
+    y_corner = common["ctx_offset"][1] + common["ctx_scale"][1]
+
+    expected = np.tensordot(_psfex_monomials(1.0, 1.0, 2), B_loc, axes=(0, 0)) + (-0.5) * (wide - base)
+    np.testing.assert_allclose(tael_entry.model(x_corner, y_corner), expected, atol=1e-12)
+
+    # Raw PSFEx entry without field must still be clamped relative to unclamped Stage-1
+    unclamped_stage1 = np.tensordot(_psfex_monomials(1.0, 1.0, 2), B_loc, axes=(0, 0))
+    assert not np.allclose(psfex_entry.model(x_corner, y_corner), unclamped_stage1, atol=1e-3)
