@@ -104,7 +104,7 @@ decisions:
       are never flagged). Delivered survey static bad pixels are preserved via
       PRESERVE_SURVEY_MASK while compact (<=50 px) delivered value-8 cosmic-ray islands
       are dropped and replaced by weightmask's L.A.Cosmic (packaged defaults:
-      objlim=5, objlim_resolved=0.5 on resolved exposures, dynamic_objlim=True),
+      objlim=5, halved where the exposure's stars are well sampled, dynamic_objlim=True),
       and satellite-trail masking is enabled by default. When inputs.flats is set (default on
       real data, fetched automatically from CADC via stage_cadc), exp_weightmask also flags
       pixels inside DATASEC whose amplifier-leveled master-flat ratio to their clean 15x15
@@ -134,7 +134,7 @@ decisions:
           bad pixels outside (0.80, 1.25) inside DATASEC when inputs.flats is set while
           keeping unit-flat weights, dropping compact (<=50 px) value-8 CR islands in
           favour of weightmask's L.A.Cosmic (packaged defaults: objlim=5,
-          objlim_resolved=0.5 on resolved exposures, dynamic_objlim=True), masking
+          halved where the exposure's stars are well sampled, dynamic_objlim=True), masking
           satellite trails by default, and stripping DETECTED. Resolves unflagged clipped
           saturated cores and bleed trails (#943) and sharp-seeing faint-star CR starvation
           (#1030), feeding both exp_psf and tile_ngmix.
