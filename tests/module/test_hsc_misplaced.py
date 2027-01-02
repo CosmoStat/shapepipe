@@ -205,7 +205,7 @@ def test_ngmix_drops_masked_g_and_keeps_galaxy_in_r(tmp_path):
 
 
 def test_points_in_sky_polygons_roundtrip_and_ra_wrap(tmp_path):
-    """CSV write/read and sky-polygon lookup match across RA=0."""
+    """CSV write/read and sky-polygon lookup match across RA=0 and variable vertices."""
     csv_path = tmp_path / "chips.csv"
     rows = [
         {
@@ -215,20 +215,17 @@ def test_points_in_sky_polygons_roundtrip_and_ra_wrap(tmp_path):
             "offset_mas": 1200.0,
             "mean_east_mas": 300.0,
             "mean_north_mas": 1100.0,
-            "ra0": 359.95,
-            "dec0": 30.0,
-            "ra1": 0.05,
-            "dec1": 30.0,
-            "ra2": 0.05,
-            "dec2": 30.1,
-            "ra3": 359.95,
-            "dec3": 30.1,
+            "vertices": hsc_misplaced.format_vertices(
+                [359.95, 0.05, 0.05, 0.00, 359.95],
+                [30.0, 30.0, 30.08, 30.10, 30.10],
+            ),
             "coadds": "280_251",
         }
     ]
     hsc_misplaced.write_misplaced_chips(csv_path, rows, header_comment="test")
     loaded = hsc_misplaced.read_misplaced_chips(csv_path, band="g")
     assert len(loaded) == 1
+    assert len(loaded[0].ra) == 5
     assert loaded[0].visit == 322230 and loaded[0].ccd == 28
     assert hsc_misplaced.read_misplaced_chips(csv_path, band="z") == ()
     hit = hsc_misplaced.points_in_sky_polygons(
@@ -237,11 +234,65 @@ def test_points_in_sky_polygons_roundtrip_and_ra_wrap(tmp_path):
     np.testing.assert_array_equal(hit, [True, True, False])
 
 
+def test_cfis_footprint_clipping_whole_coadd_failure_and_coadd_matching(tmp_path):
+    """Failed CFIS coadds emit one tile polygon and spare clean neighbouring coadds."""
+    # Verify gnomonic tile pixel roundtrip at NEP high declination (Dec ~ 78 deg).
+    ra0, dec0 = hsc_misplaced._cfis_tile_center("116_335")
+    xs = np.array([0.0, 5000.0, 10000.0, 1234.5])
+    ys = np.array([0.0, 5000.0, 10000.0, 8765.4])
+    ra_rt, dec_rt = hsc_misplaced._pix_to_tan(xs, ys, ra0, dec0)
+    x_rt, y_rt = hsc_misplaced._tan_to_pix(ra_rt, dec_rt, ra0, dec0)
+    np.testing.assert_allclose(x_rt, xs, atol=1e-6)
+    np.testing.assert_allclose(y_rt, ys, atol=1e-6)
+
+    # Clipping a runaway polygon extending well past the tile stays strictly inside [0, 10000]^2.
+    huge = np.array([[-5000.0, 2000.0], [15000.0, 2000.0], [15000.0, 12000.0], [-5000.0, 12000.0]])
+    clipped = hsc_misplaced._clip_poly_to_rect(hsc_misplaced._convex_hull_2d(huge))
+    assert len(clipped) == 4
+    assert np.all((clipped >= -1e-6) & (clipped <= hsc_misplaced.CFIS_TILE_PIX + 1e-6))
+
+    # Per-coadd filtering: a chip flagged on 116_335 must not mask 112_336, while a
+    # whole-coadd failure (visit=0, coadds=('116_335',)) masks WISHES.116.335.z.fits.
+    path_bad, w = _make_synthetic_coadd(tmp_path, ra0=ra0, dec0=dec0)
+    bad_named = tmp_path / "WISHES.116.335.z.fits"
+    good_named = tmp_path / "WISHES.112.336.z.fits"
+    path_bad.rename(bad_named)
+    good_named.write_bytes(bad_named.read_bytes())
+
+    corners_ra, corners_dec = w.all_pix2world(
+        [0.0, 63.0, 63.0, 0.0], [0.0, 0.0, 127.0, 127.0], 0
+    )
+    per_chip = hsc_misplaced.MisplacedChip(
+        band="z", visit=309052, ccd=10, offset_mas=182408.0,
+        ra=corners_ra, dec=corners_dec, coadds=("116_335",),
+    )
+    whole_tile = hsc_misplaced.MisplacedChip(
+        band="z", visit=0, ccd=-1, offset_mas=4935.0,
+        ra=corners_ra, dec=corners_dec, coadds=("116_335",),
+    )
+    c_good = hsc.HscCoadd(good_named)
+    c_good._h0["AR_HDU"] = 5
+    c_good._h0["PSF_ID"] = 1
+    c_good._psf = SimpleNamespace(entries=[SimpleNamespace(visit=309052, ccd_id=10)])
+    assert c_good.mask_misplaced_chips([per_chip, whole_tile], band="z") == 0
+
+    c_bad = hsc.HscCoadd(bad_named)
+    assert c_bad.mask_misplaced_chips([whole_tile], band="z") == 1
+    assert hsc_misplaced.MISPLACED_MASK_PLANE in c_bad.mask_bits
+
+
 def test_packaged_misplaced_chips_csv_loads():
-    """Packaged survey-wide CSV loads cleanly for both g and z bands."""
+    """Packaged survey-wide CSV loads cleanly for both g and z with bounded polygons."""
     g_chips = hsc_misplaced.read_misplaced_chips(band="g")
     z_chips = hsc_misplaced.read_misplaced_chips(band="z")
     assert len(g_chips) > 0 and len(z_chips) > 0
     assert all(c.offset_mas >= 200.0 for c in g_chips)
     assert all(c.offset_mas >= 200.0 for c in z_chips)
     assert any(c.visit == 322230 and c.ccd == 28 for c in g_chips)
+    # No polygon may span more than one CFIS tile diagonal (~0.75 deg).
+    for c in g_chips + z_chips:
+        xyz = hsc_misplaced._unit_xyz(c.ra, c.dec)
+        ctr = xyz.mean(axis=0)
+        ctr /= np.linalg.norm(ctr)
+        max_deg = np.degrees(2.0 * np.arcsin(np.clip(np.linalg.norm(xyz - ctr, axis=1).max() / 2.0, 0.0, 1.0)))
+        assert max_deg < 0.45, f"Runaway polygon {c.band} {c.visit} {c.ccd} {c.coadds}: radius={max_deg:.3f} deg"

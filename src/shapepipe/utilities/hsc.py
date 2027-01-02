@@ -1455,12 +1455,15 @@ class HscCoadd:
 
         ``chips`` is a sequence of :class:`MisplacedChip` records, a CSV path,
         or ``None`` to load the packaged survey-wide list for ``band``. When
-        the coadd holds visit/CCD entries, only listed ``(visit, ccd)`` pairs
-        present in the coadd are masked; otherwise sky polygons overlapping the
-        coadd are masked directly.
+        the coadd filename names a CFIS tile, records listing ``coadds`` only
+        apply to that tile, preventing per-tile astrometric failures from
+        masking neighbouring coadds where the same ``(visit, ccd)`` is clean.
+        Whole-coadd failure rows (``visit == 0`` with matching ``coadds``) mask
+        the full tile; per-chip rows require ``(visit, ccd)`` in the coadd PSF.
         """
         from shapepipe.utilities.hsc_misplaced import (
             MISPLACED_MASK_PLANE,
+            parse_cfis_tile,
             read_misplaced_chips,
         )
 
@@ -1474,22 +1477,30 @@ class HscCoadd:
         if not records:
             return 0
 
-        if self.has_psf:
-            present = {
+        tile_name = parse_cfis_tile(self.path)
+        present = (
+            {
                 (e.visit, e.ccd_id)
                 for e in self.psf.entries
                 if e.visit > 0
             }
-            matched = [
-                r
-                for r in records
-                if (r.visit > 0 and (r.visit, r.ccd) in present)
-                or (chips is not None and r.visit == 0)
-            ]
-        elif chips is not None:
-            matched = list(records)
-        else:
-            return 0
+            if self.has_psf
+            else set()
+        )
+        matched = []
+        for r in records:
+            if tile_name is not None and r.coadds and tile_name not in r.coadds:
+                continue
+            if r.visit > 0:
+                if self.has_psf and (r.visit, r.ccd) in present:
+                    matched.append(r)
+            elif r.coadds:
+                if tile_name is not None and tile_name in r.coadds:
+                    matched.append(r)
+                elif chips is not None and tile_name is None:
+                    matched.append(r)
+            elif chips is not None:
+                matched.append(r)
         if not matched:
             return 0
 
