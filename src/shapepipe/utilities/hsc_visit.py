@@ -429,9 +429,12 @@ def fit(visit, band, stars):
         gain=stars["gain"], snr=stars["snr"], mag=stars["mag"], ra=stars["ra"], dec=stars["dec"],
         single=stars["single"],
     )
+    # Two-pass vetting runs on every chip using the whole-camera pass-1 PSF,
+    # even where a short or vignetted chip has fewer than 5 bright Gaia stars.
     config = replace(
         hsc_nonaffine_config(band, chromatic_mode="none"),
         mag_min=MAG_MIN, mag_max=MAG_MAX, added_snr_min=MIN_SNR,
+        min_golden_per_ccd=0,
     )
     return jax_nonaffine_star_fields(exposure, config)
 

@@ -256,3 +256,29 @@ def test_damaged_byte_in_gzip_compressed_chip_stops_reading(tmp_path):
     with pytest.raises(Exception):
         with fits.open(path) as hdul:
             _ = hdul[1].data
+
+
+def test_fit_disables_per_ccd_golden_fallback(monkeypatch):
+    """Whole-camera two-pass vetting stays on even for chips with fewer than 5 bright Gaia stars."""
+    seen = {}
+    monkeypatch.setattr("tael.data.build_camera_exposure", lambda *a, **kw: "EXP")
+    monkeypatch.setattr(
+        "tael.jax_nonaffine_star_fields",
+        lambda exp, cfg: seen.update(cfg=cfg) or {},
+    )
+    n = 4
+    stars = {
+        "ccd": np.zeros(n, dtype=int),
+        "vignet": np.ones((n, 51, 51), dtype=np.float32),
+        "good": np.ones((n, 51, 51), dtype=bool),
+        "pos": np.full((n, 2), 100.0),
+        "offset": np.zeros((n, 2)),
+        "sky_std": np.ones(n),
+        "gain": np.full(n, 3.5),
+        "snr": np.full(n, 100.0),
+        "ra": np.full(n, 180.0),
+        "dec": np.full(n, 40.0),
+        "single": np.ones(n, dtype=bool),
+    }
+    hsc_visit.fit(42, "g", stars)
+    assert seen["cfg"].min_golden_per_ccd == 0

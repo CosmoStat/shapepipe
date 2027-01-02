@@ -146,3 +146,39 @@ def test_visit_psf_outer_chip_is_not_clamped_by_held_monomials():
     # Raw PSFEx entry without field must still be clamped relative to unclamped Stage-1
     unclamped_stage1 = np.tensordot(_psfex_monomials(1.0, 1.0, 2), B_loc, axes=(0, 0))
     assert not np.allclose(psfex_entry.model(x_corner, y_corner), unclamped_stage1, atol=1e-3)
+
+
+def test_visit_psf_exclusions_and_missing_chip_fall_back_to_psfex(tmp_path):
+    """Excluded visits, excluded (visit, chip) pairs, and missing chips keep PSFEx."""
+    n = 11
+    B_loc = np.zeros((6, n, n), dtype=np.float64)
+    B_loc[0, n // 2, n // 2] = 1.0
+    chip_data = dict(
+        B_loc=B_loc, grid=np.zeros((4, 3, 19, 9)), stamps=np.zeros((3, n, n)),
+        n_train=40, chi2=1.0, sampling=0.7, lanczos_a=5, fwhm_pix=4.0, camera="hsc",
+        polzero1=1023.5, polscal1=1024.0, polzero2=2087.5, polscal2=2088.0,
+    )
+    write_visit_psf(tmp_path / "10.npz", 10, "g", {1: chip_data, 2: chip_data})
+    write_visit_psf(tmp_path / "20.npz", 20, "g", {1: chip_data})
+    (tmp_path / "exclude_visits.txt").write_text("# bad visit\n20\n")
+    (tmp_path / "exclude_chips.txt").write_text("# bad chip\n10 2\n")
+
+    def _entry(visit, cid):
+        return _CcdPsfEntry(
+            ccd_id=cid, weight=1.0, bbox=(0, 0, 1, 1), polygon=None, wcs=None,
+            basis=np.ones((6, 5, 5)), pixstep=0.5, degree=2, ctx_offset=np.zeros(2),
+            ctx_scale=np.ones(2), coadd_bbox=(0, 1, 0, 1), visit=visit,
+        )
+
+    psf = object.__new__(HscCoaddPsf)
+    e_ok = _entry(10, 1)
+    e_skip_chip = _entry(10, 2)
+    e_missing_chip = _entry(10, 99)
+    e_skip_visit = _entry(20, 1)
+    psf.entries = [e_ok, e_skip_chip, e_missing_chip, e_skip_visit]
+    psf._take_visit_psfs(tmp_path)
+
+    assert e_ok.field is not None and e_ok.pixstep == 0.7
+    assert e_skip_chip.field is None and e_skip_chip.pixstep == 0.5
+    assert e_missing_chip.field is None and e_missing_chip.pixstep == 0.5
+    assert e_skip_visit.field is None and e_skip_visit.pixstep == 0.5

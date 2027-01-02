@@ -852,6 +852,27 @@ def _read_fits_table_and_headers(path):
         return h0, h1, ar_hdu, idx, tables
 
 
+def _read_visit_exclusions(folder):
+    """Read optional ``exclude_visits.txt`` and ``exclude_chips.txt`` from ``folder``."""
+    skip_visits, skip_chips = set(), set()
+    vpath = os.path.join(folder, "exclude_visits.txt")
+    if os.path.exists(vpath):
+        with open(vpath) as f:
+            for line in f:
+                tok = line.split("#", 1)[0].strip()
+                if tok:
+                    skip_visits.add(int(tok.split()[0]))
+    cpath = os.path.join(folder, "exclude_chips.txt")
+    if os.path.exists(cpath):
+        with open(cpath) as f:
+            for line in f:
+                tok = line.split("#", 1)[0].strip()
+                if tok:
+                    parts = tok.split()
+                    skip_chips.add((int(parts[0]), int(parts[1])))
+    return skip_visits, skip_chips
+
+
 class HscCoaddPsf:
     """Pure-Python evaluator for LSST's embedded ``CoaddPsf`` archive.
 
@@ -1043,18 +1064,27 @@ class HscCoaddPsf:
             self._take_visit_psfs(visit_psfs)
 
     def _take_visit_psfs(self, folder):
-        """Give the chips of each visit that has a file in ``folder`` its model."""
+        """Give the chips of each visit that has a file in ``folder`` its model.
+
+        Visits listed in ``exclude_visits.txt`` and ``(visit, chip)`` pairs listed in
+        ``exclude_chips.txt`` inside ``folder`` keep the coadd's own PSFEx model.
+        """
         from tael.visit_file import read_visit_psf
 
+        skip_visits, skip_chips = _read_visit_exclusions(folder)
         for visit in {entry.visit for entry in self.entries}:
+            if visit in skip_visits:
+                continue
             path = os.path.join(folder, f"{visit}.npz")
             if not os.path.exists(path):
                 continue
             chips = read_visit_psf(path)
             for entry in self.entries:
-                if entry.visit != visit:
+                if entry.visit != visit or (visit, entry.ccd_id) in skip_chips:
                     continue
-                chip = chips[entry.ccd_id]
+                chip = chips.get(entry.ccd_id)
+                if chip is None:
+                    continue
                 entry.basis = chip["B_loc"].astype(np.float64)
                 entry.pixstep, entry.degree = chip["sampling"], 2
                 entry.ctx_offset = np.array([chip["polzero1"], chip["polzero2"]])
