@@ -683,6 +683,40 @@ def test_a_neighbour_mask_follows_its_row():
     assert np.allclose(origins, 25)
 
 
+def test_neighbour_mask_weights_move_smoothly_and_spare_isolated():
+    """Shifting a neighbour mask edge by sub-pixel steps changes the summed
+    weight smoothly rather than in whole-pixel jumps, and a stamp with no
+    neighbours keeps its exact weights."""
+    from shapepipe.modules.ngmix_package.numba_metacal import _masked_weights_nb
+
+    side = 2 * pid.MASK_HALF + 1
+    stamp = pid.Epoch(np.eye(2) * SCALE, (25, 25))
+
+    # Straight vertical mask edge moved by sub-pixel steps in the detection grid.
+    edge_mask = np.zeros((side, side), dtype=bool)
+    edge_mask[:, pid.MASK_HALF + 5:] = True
+    steps = np.linspace(0.0, 1.0, 21)
+    sums = []
+    for shift in steps:
+        row = pid.place(pid.Row(unshear=np.eye(2), mask=edge_mask, scale=SCALE,
+                                frac=np.array([0.0, shift]), epochs={"a"}), 0.0, 0.0)
+        masks, _ = pid.row_on_stamp(row, [stamp], ["a"], (51, 51))
+        sums.append(float((1.0 - masks[0]).sum()))
+    diffs = np.diff(sums)
+    assert np.all(diffs < 0.0)
+    assert np.allclose(diffs, -51.0 / 20.0, atol=1e-12)
+
+    # No neighbours: mask is identically zero and weights are bitwise unchanged.
+    empty = np.zeros((side, side), dtype=bool)
+    row = pid.place(pid.Row(unshear=np.eye(2), mask=empty, scale=SCALE,
+                            frac=np.array([0.37, -0.41]), epochs={"a"}), 0.13, -0.29)
+    masks, _ = pid.row_on_stamp(row, [stamp], ["a"], (51, 51))
+    assert np.array_equal(masks[0], np.zeros((51, 51), dtype=np.float64))
+    wts = np.full((1, 51, 51), 3.141592653589793, dtype=np.float64)
+    out = _masked_weights_nb(wts, np.array([0], dtype=np.int64), masks)
+    assert np.array_equal(out, wts)
+
+
 def test_exposure_wcs_log_names_are_sorted(tmp_path):
     """Logs written in different exposure completion orders return the same
     sorted exposure names."""

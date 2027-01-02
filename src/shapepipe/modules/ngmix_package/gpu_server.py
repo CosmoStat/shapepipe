@@ -164,21 +164,14 @@ def _take_shm(path, spec, total):
 
 
 def _get_apply_mask_fn(n):
-    """Cached JIT kernel unpacking bit-packed masks and zeroing masked weights."""
+    """Cached JIT kernel scaling weights by ``1 - mask``."""
     fn = _UNPACK_CACHE.get(n)
     if fn is None:
         import jax
-        import jax.numpy as jnp
-
-        shifts = jnp.arange(7, -1, -1, dtype=jnp.uint8)
-        npix = n * n
 
         @jax.jit
-        def _apply(weights, mask_bits):
-            b, e = mask_bits.shape[:2]
-            bits = ((mask_bits[..., None] >> shifts) & jnp.uint8(1)).reshape(b, e, -1)
-            masked = bits[..., :npix].reshape(b, e, n, n) != 0
-            return jnp.where(masked, 0.0, weights)
+        def _apply(weights, mask):
+            return weights * (1.0 - mask)
 
         _UNPACK_CACHE[n] = fn = _apply
     return fn
@@ -219,21 +212,14 @@ def _get_gather_single_fn(n):
     fn = _UNPACK_CACHE.get(key)
     if fn is None:
         import jax
-        import jax.numpy as jnp
-
-        shifts = jnp.arange(7, -1, -1, dtype=jnp.uint8)
-        npix = n * n
 
         @jax.jit
-        def _gather(mims, mwts, obj_idx, shear_type, epoch_idx, mask_bits):
-            b, e = epoch_idx.shape
+        def _gather(mims, mwts, obj_idx, shear_type, epoch_idx, mask):
             oi = obj_idx[:, None]
             st = shear_type[:, None]
             images = mims[oi, st, epoch_idx]
             weights = mwts[oi, epoch_idx]
-            bits = ((mask_bits[..., None] >> shifts) & jnp.uint8(1)).reshape(b, e, -1)
-            masked = bits[..., :npix].reshape(b, e, n, n) != 0
-            return images, jnp.where(masked, 0.0, weights)
+            return images, weights * (1.0 - mask)
 
         _UNPACK_CACHE[key] = fn = _gather
     return fn
@@ -422,9 +408,9 @@ class Server:
             for k in first_arrays:
                 parts = [req.open_in()[k][s:s + c] for req, s, c in pieces]
                 if filled < batch:
-                    if k == "mask_bits":
-                        pad = np.full(
-                            (batch - filled,) + parts[0].shape[1:], 0xFF, dtype=np.uint8
+                    if k == "mask":
+                        pad = np.ones(
+                            (batch - filled,) + parts[0].shape[1:], dtype=np.float32
                         )
                     else:
                         pad = np.repeat(parts[0][:1], batch - filled, axis=0)
@@ -490,7 +476,7 @@ class Server:
         obj_idx = packed["obj_idx"]
         shear_type = packed["shear_type"]
         epoch_idx = packed["epoch_idx"]
-        mask_bits = packed["mask_bits"]
+        mask = packed["mask"]
         uniq = list(res_refs.keys())
         live = [h for h in uniq if res_refs[h] is not None]
         if not live:
@@ -502,11 +488,11 @@ class Server:
                 return _get_gather_single_fn(n)(
                     mims, mwts,
                     jnp.asarray(obj_idx), jnp.asarray(shear_type),
-                    jnp.asarray(epoch_idx), jnp.asarray(mask_bits),
+                    jnp.asarray(epoch_idx), jnp.asarray(mask),
                 )
             images = jnp.asarray(mims[obj_idx[:, None], shear_type[:, None], epoch_idx])
             weights = jnp.asarray(mwts[obj_idx[:, None], epoch_idx])
-            return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask_bits))
+            return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask))
 
         # Multi-handle batch (pooling across tiles/chunks/buckets): gather each
         # live handle using canonical padded slice lengths into fixed-shape batch
@@ -534,7 +520,7 @@ class Server:
                     images, weights, mims, mwts,
                     jnp.asarray(dst), jnp.asarray(oi), jnp.asarray(st), jnp.asarray(ei),
                 )
-            return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask_bits))
+            return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask))
 
         im_host = np.zeros((batch, n_e, n, n), dtype=first[0].dtype)
         wt_host = np.zeros((batch, n_e, n, n), dtype=first[1].dtype)
@@ -551,7 +537,7 @@ class Server:
                 im_host[sel] = mims[oi, st, ei]
                 wt_host[sel] = mwts[oi, ei]
         return jnp.asarray(im_host), _get_apply_mask_fn(n)(
-            jnp.asarray(wt_host), jnp.asarray(mask_bits)
+            jnp.asarray(wt_host), jnp.asarray(mask)
         )
 
     def device_loop(self):

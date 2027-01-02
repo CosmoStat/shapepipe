@@ -207,7 +207,8 @@ def _aperture_fluxes_single(image, weight, vs, us, areas, psf_irr, band, pars, c
         -0.5 * jnp.clip(quad, -100.0, 200.0)
     )
 
-    seen = weight > 0.0
+    w_max = jnp.max(weight, axis=(1, 2), keepdims=True)
+    seen = (w_max > 0.0) & (weight >= 0.5 * w_max)
     flux_e = jnp.sum(ap_w * jnp.where(seen, image, model), axis=(1, 2))
     var_e = jnp.sum(
         jnp.where(seen, (ap_w * ap_w) / jnp.where(seen, weight, 1.0), 0.0),

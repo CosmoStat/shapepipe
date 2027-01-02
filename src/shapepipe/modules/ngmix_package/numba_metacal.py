@@ -1800,7 +1800,7 @@ def _sky_grids_nb(ny, nx, origins, jacs, use):
 
 @njit(cache=True)
 def _masked_weights_nb(wts, use, masks):
-    """Copy ``wts[use]`` with ``masks`` zeroed, in one allocation."""
+    """Copy ``wts[use]`` scaled by ``1 - masks``, in one allocation."""
     E = use.shape[0]
     ny, nx = masks.shape[1], masks.shape[2]
     out = np.empty((E, ny, nx), dtype=np.float64)
@@ -1808,7 +1808,13 @@ def _masked_weights_nb(wts, use, masks):
         idx = use[e]
         for r in range(ny):
             for c in range(nx):
-                out[e, r, c] = 0.0 if masks[e, r, c] else wts[idx, r, c]
+                m = masks[e, r, c]
+                if m == 0.0:
+                    out[e, r, c] = wts[idx, r, c]
+                elif m >= 1.0:
+                    out[e, r, c] = 0.0
+                else:
+                    out[e, r, c] = wts[idx, r, c] * (1.0 - m)
     return out
 
 

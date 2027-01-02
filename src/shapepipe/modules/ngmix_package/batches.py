@@ -320,18 +320,17 @@ def row_ref_arrays(hid, obj_idx, shear_type, epoch_idx, mask, jac, offset, psf_i
     """One row of per-image detection referencing GPU-resident metacal arrays.
 
     Avoids copying ``(E, N, N)`` images and float64 weights back across
-    ``/dev/shm``; only compact epoch indices and bit-packed neighbour masks
+    ``/dev/shm``; only compact epoch indices and float32 neighbour masks
     leave the feeder.
     """
-    mask_b = np.asarray(mask, dtype=np.bool_)
-    n_e, ny, nx = mask_b.shape
-    mask_bits = np.packbits(mask_b.reshape(n_e, ny * nx), axis=1)
+    mask_f = np.asarray(mask, dtype=np.float32)
+    n_e, ny, _ = mask_f.shape
     return {
         "hid": np.int64(hid),
         "obj_idx": np.int32(obj_idx),
         "shear_type": np.int32(shear_type),
         "epoch_idx": np.asarray(epoch_idx, dtype=np.int32),
-        "mask_bits": mask_bits,
+        "mask": mask_f,
         "jac": np.asarray(jac, dtype=np.float64),
         "offset": np.asarray(offset, dtype=np.float64),
         "psf_irr": np.asarray(psf_irr, dtype=np.float64),
@@ -343,13 +342,13 @@ def row_ref_arrays(hid, obj_idx, shear_type, epoch_idx, mask, jac, offset, psf_i
 def pack_row_refs(rows, n_e, batch):
     """Pack :func:`row_ref_arrays` items into contiguous batch arrays."""
     first = rows[0]
-    mask_cols = first["mask_bits"].shape[1]
+    ny, nx = first["mask"].shape[1:]
     out = {
         "hid": np.empty(batch, dtype=np.int64),
         "obj_idx": np.empty(batch, dtype=np.int32),
         "shear_type": np.empty(batch, dtype=np.int32),
         "epoch_idx": np.empty((batch, n_e), dtype=np.int32),
-        "mask_bits": np.full((batch, n_e, mask_cols), 0xFF, dtype=np.uint8),
+        "mask": np.ones((batch, n_e, ny, nx), dtype=np.float32),
         "jac": np.empty((batch, n_e, 2, 2), dtype=np.float64),
         "offset": np.empty((batch, n_e, 2), dtype=np.float64),
         "psf_irr": np.empty((batch, n_e), dtype=np.float64),
@@ -364,7 +363,7 @@ def pack_row_refs(rows, n_e, batch):
         out["epoch_idx"][b, :e] = r["epoch_idx"]
         out["epoch_idx"][b, e:] = r["epoch_idx"][0]
         if b < len(rows):
-            out["mask_bits"][b, :e] = r["mask_bits"]
+            out["mask"][b, :e] = r["mask"]
         for k in ("jac", "offset", "psf_irr", "band"):
             out[k][b, :e] = r[k]
             out[k][b, e:] = r[k][0]
