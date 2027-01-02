@@ -149,7 +149,12 @@ def _dollar_keys(value, prefix):
 def unresolved(config):
     """The REQUIRED keys that are unset, then every key that holds a $variable nothing
     sets, such as `$run` without `run:`, or a misspelt name."""
-    missing = [k for k in REQUIRED
+    kind = get(config, "stream.kind") or "tiles"
+    required = REQUIRED if kind == "tiles" else (
+        "run", "machine", "stream.band", "stream.visit_list",
+        "outputs.run_dir", "outputs.products_dir",
+    )
+    missing = [k for k in required
                if not get(config, k) or "$" in str(get(config, k))]
     dollar = [k for key in config for k in _dollar_keys(config[key], key)]
     return missing + [k for k in dollar if k not in missing]

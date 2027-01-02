@@ -60,6 +60,27 @@ container:
 apptainer_args:
 pythonpath:
 
+# What work units `sp stream` streams (scripts/exposure_kinds.py).
+# - kind: `tiles` (default: HEALPix shards of tiles, coadds, and shared MegaCam
+#   exposures), or `subaru_visit` (individual Subaru HSC visits fitted with tael
+#   into `<visit>.npz` and `<visit>_stars.npz`, deleting raw chips once written).
+# - band: `g` or `z`, for `subaru_visit`.
+# - visit_list: path to a visit list (`<visit> [<vault_folder>]` per line), or
+#   `archive` to discover visits from `folders` once and cache them under products_dir.
+# - folders: vault folders searched for raw visit chips (defaults by band).
+# - threads: threads per visit passed to `hsc_visit` (unset: `cpus // each_job`).
+# - fetches: concurrent `sp stage` processes on the stream host (default 2).
+# - fetch_hosts: optional list of transfer hosts reached via `ssh -o BatchMode=yes`
+#   so one `sp stream` drives multiple data movers at once.
+stream:
+  kind: tiles
+  band:
+  visit_list:
+  folders:
+  threads:
+  fetches: 2
+  fetch_hosts:
+
 # How `sp stream` cuts a campaign into jobs. scripts/shards.py documents each key; the
 # machine's entry has the shape of its jobs.
 shards:
