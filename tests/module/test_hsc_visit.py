@@ -14,6 +14,7 @@ SIGMA = 2.4
 GAIN = 3.5
 SKY_VARIANCE = 25.0
 YEARS = 8.0  # from Gaia DR4's epoch to the visit
+OWN = (300.4, 200.2)  # a star that Gaia lacks
 
 
 def _gaussian(shape, x, y, sigma):
@@ -24,8 +25,9 @@ def _gaussian(shape, x, y, sigma):
 @pytest.fixture(params=[("IMAGE", "MASK", "VARIANCE"), (None,) * 3], ids=["g", "z"])
 def visit(tmp_path, request):
     """One chip with a fast star, a star with a faint neighbor, a saturated star, a
-    star at the edge, and one that Gaia places three pixels from its image. The
-    extensions of g's chips have names, those of z's have none."""
+    star at the edge, and one that Gaia places three pixels from its image; and two
+    sources that Gaia lacks, a star and a galaxy. The extensions of g's chips have
+    names, those of z's have none."""
     names = request.param
     wcs = WCS(naxis=2)
     wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
@@ -37,6 +39,7 @@ def visit(tmp_path, request):
 
     image = sum(3e5 * _gaussian(shape, x, y, SIGMA) for x, y in xy)
     image += 3e4 * _gaussian(shape, 250.0, 131.0, SIGMA)
+    image += 2e5 * _gaussian(shape, *OWN, SIGMA) + 2e5 * _gaussian(shape, 320.0, 300.0, 1.2 * SIGMA)
     variance = SKY_VARIANCE + image / GAIN
     image += np.random.default_rng(3).normal(0.0, variance**0.5)
     mask = np.zeros(shape, np.int32)
@@ -79,10 +82,11 @@ def visit(tmp_path, request):
     return tmp_path, xy
 
 
-def test_only_the_clean_star_is_cut_out(visit):
+def test_gaias_clean_star_is_cut_out(visit):
     """It is found where its motion took it, and measured in the chip's pixels."""
     folder, xy = visit
     stars, header, n_chips = visit_stars(42, folder, folder / "gaia.h5", 1)
+    stars = {k: v[stars["single"]] for k, v in stars.items()}
     assert n_chips == 1 and header["PSF_ID"] == "7"
     assert stars["ccd"].tolist() == [16]
     np.testing.assert_allclose(stars["pos"], xy[:1], atol=0.03)
@@ -95,6 +99,33 @@ def test_only_the_clean_star_is_cut_out(visit):
     np.testing.assert_allclose(stars["sky_std"], SKY_VARIANCE**0.5, rtol=0.02)
     np.testing.assert_allclose(
         stars["axes_on_sky"][0], [[-0.168, 0], [0, 0.168]], atol=1e-4)
+
+
+def test_the_visits_own_star_is_cut_out_and_its_galaxy_is_not(visit):
+    folder, _ = visit
+    stars, *_ = visit_stars(42, folder, folder / "gaia.h5", 1)
+    assert stars["single"].tolist() == [True, False]
+    np.testing.assert_allclose(stars["pos"][1], OWN, atol=0.03)
+    np.testing.assert_allclose(stars["moments"][1], [0, 0, 2 * SIGMA**2], atol=0.15)
+    np.testing.assert_allclose(stars["ra"], 180.0, atol=0.02)
+    assert np.isnan(stars["mag"][1]) and stars["mag"][0] == 19.0
+
+
+def test_the_fit_gets_electrons_and_who_is_who(visit, monkeypatch):
+    """A star of 4e6 electrons has magnitude 18 for tael, and faint stars of the visit's
+    own stay out."""
+    folder, _ = visit
+    stars, *_ = visit_stars(42, folder, folder / "gaia.h5", 1)
+    given = {}
+    monkeypatch.setattr("tael.data.build_camera_exposure", lambda v, **k: given.update(k))
+    monkeypatch.setattr("tael.jax_nonaffine_star_fields", lambda exposure, config: config)
+    config = hsc_visit.fit(42, "g", stars)
+    assert config.mag_min == 17.5 and config.added_snr_min == hsc_visit.OWN_MIN_SNR
+    assert given["single"].tolist() == [True, False]
+    np.testing.assert_allclose(
+        given["mag"], 18 - 2.5 * np.log10(np.array([3e5, 2e5]) * GAIN / 4e6), atol=0.1)
+    hsc_visit.fit(42, "g", {**stars, "snr": np.array([25.0, 25.0])})
+    assert given["single"].tolist() == [True]
 
 
 def test_gaias_doubtful_sources_are_left_out(visit):

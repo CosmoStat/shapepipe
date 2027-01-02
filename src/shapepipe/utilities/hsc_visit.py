@@ -1,7 +1,7 @@
 """THE PSF OF ONE SUBARU VISIT, FITTED TO ITS STARS ON ALL CHIPS TOGETHER.
 
-Reads the calibrated chips of a visit, ``CORR-<visit>-<chip>.fits``, cuts out the
-single stars of Gaia DR4, and fits tael's model of the whole camera to them::
+Reads the calibrated chips of a visit, ``CORR-<visit>-<chip>.fits``, cuts out its
+stars, and fits tael's model of the whole camera to them::
 
     python -m shapepipe.utilities.hsc_visit --band g --visit 261150 \\
         --chips-dir CHIPS --gaia gaia_dr4_unions.h5 \\
@@ -13,6 +13,11 @@ its PSF, without the images: every array has one row per star, in pixels and axe
 the star's own chip. Each file is written under another name and renamed, the PSF
 last, so a PSF on disk means that the visit is done. Nothing is fetched.
 
+The stars are Gaia DR4's single ones and, beside them, every other unsaturated peak
+of the visit that looks like Subaru's own PSF at its place. Gaia's alone are half of
+what a visit holds: the rest is brighter than they go, too faint for Gaia, or fails
+its checks. tael tests each of the rest against a first fit to Gaia's.
+
 A visit is fitted again from its stars alone, taking its band and number from them::
 
     python -m shapepipe.utilities.hsc_visit --stars 261150_stars.npz --out-psf 261150.npz
@@ -23,6 +28,7 @@ import json
 import os
 import re
 from concurrent.futures import ProcessPoolExecutor
+from dataclasses import replace
 from functools import partial
 from pathlib import Path
 
@@ -31,6 +37,7 @@ from astropy.io import fits
 from astropy.time import Time
 from astropy.wcs import NoConvergence, WCS
 from scipy.ndimage import gaussian_filter, maximum_filter
+from scipy.spatial import cKDTree
 
 from shapepipe.pipeline.str_handler import GAIA_DR4_EPOCH, NSS_GALAXY_CANDIDATE
 from shapepipe.utilities.gaia import stars_near
@@ -55,6 +62,16 @@ MIN_SEPARATION = 4.0
 BP_RP = (0.6, 2.9)
 
 MIN_SNR = 20.0
+# The visit's own stars enter the fit above this S/N. Their moments agree with Subaru's
+# PSF at their place, in the logarithm of the area and in ellipticity, to this or to
+# 3 and 4 sigma.
+OWN_MIN_SNR = 30.0
+OWN_LN_AREA, OWN_SHAPE = 0.1, 0.05
+# An own star's box is placed anew on its center if that lies further out [pixels].
+MAX_OFF_CENTER = 0.7
+# tael's term in flux, and its checks of stars, are made for magnitudes from 18, where a
+# star saturates, to 23. This many electrons are 18 on that scale; S/N 50 is about 22.5.
+ELECTRONS_AT_18 = 4e6
 # The image may be this far [pixels] from Gaia's place: a chip's own astrometry is off
 # by 0.1 arcsec, and more means that something else was measured.
 MAX_SHIFT = 2.0
@@ -160,8 +177,53 @@ def _axes_on_sky(wcs, xy):
     return 3600.0 * np.stack([east, dec[1:] - dec[0]]).transpose(2, 0, 1)
 
 
+def _peaks(image, good, noise, taken):
+    """Pixels ``(x, y)`` where the smoothed image peaks as a star above ``MIN_SNR`` does,
+    further than 4 pixels from the places ``taken``."""
+    smooth = gaussian_filter(np.where(good, image, 0.0), 1.5)
+    # A star of S/N 20 within 10 pixels peaks at 6 to 12 times the noise, by its seeing.
+    y, x = np.nonzero((smooth == maximum_filter(smooth, 7)) & good & (smooth > 0.3 * MIN_SNR * noise))
+    xy = np.column_stack([x, y]).astype(float)
+    if len(taken) and len(xy):
+        xy = xy[cKDTree(taken).query(xy)[0] > 4.0]
+    return xy
+
+
+def _cut(image, variance, good, place):
+    """The box around ``place`` if a star there can be used: its stamp without the sky
+    around it, good pixels, noise, S/N, moments, and the pixel in the middle."""
+    column, row = np.floor(place + 0.5).astype(int)
+    if min(column, row) < HALF or column + HALF >= image.shape[1] or row + HALF >= image.shape[0]:
+        return None
+    box = np.s_[row - HALF : row + HALF + 1, column - HALF : column + HALF + 1]
+    ok, var = good[box], variance[box]
+    ring = ok & (_R > 19.0) & (_R < 25.5)
+    if not ok[_R <= 8.0].all() or ring.sum() <= 100:
+        return None
+    stamp = np.where(ok, image[box] - np.median(image[box][ring]), 0.0)
+    sky = np.median(var[ok])
+    disk = _R <= 10.0
+    snr = stamp[disk].sum() / var[disk & ok].sum() ** 0.5
+    if not snr > MIN_SNR or _has_neighbor(stamp, sky**0.5):
+        return None
+    star = _moments(stamp)
+    if not (np.abs(star[3:]) < MAX_SHIFT).all():
+        return None
+    return stamp, ok, var, sky, snr, star, np.array([column, row])
+
+
+def _is_like(star, psf, snr):
+    """Whether moments ``(g1, g2, area)`` are the PSF's, within the noise of a star."""
+    sigma = 0.985 / snr
+    return (
+        abs(np.log(star[2] / psf[2])) < max(OWN_LN_AREA, 3.0 * 2**0.5 * sigma)
+        and np.hypot(star[0] - psf[0], star[1] - psf[1]) < max(OWN_SHAPE, 4.0 * sigma)
+    )
+
+
 def cut_stars(path, gaia):
-    """The usable stars of one chip: one dict of arrays with a row per star, or ``None``."""
+    """The usable stars of one chip: one dict of arrays with a row per star, or ``None``.
+    ``single`` marks those of ``gaia``; the others have no ``mag`` and ``bp_rp``."""
     with fits.open(path) as hdul:
         image = hdul[IMAGE].data.astype(np.float64)
         variance = hdul[VARIANCE].data.astype(np.float64)
@@ -173,32 +235,25 @@ def cut_stars(path, gaia):
     good &= np.isfinite(image) & (variance > 0)
 
     expected = _pixels_of(wcs, gaia["ra"], gaia["dec"], image.shape)
+    on_chip = np.flatnonzero(np.isfinite(expected).all(1))
+    own = _peaks(image, good, np.sqrt(np.median(variance[good])), expected[on_chip])
+    places = [(i, expected[i]) for i in on_chip] + [(-1, xy) for xy in own]
     rows = []
-    for i in np.flatnonzero(np.isfinite(expected).all(1)):
-        column, row = np.floor(expected[i] + 0.5).astype(int)
-        if min(column, row) < HALF or column + HALF >= image.shape[1] or row + HALF >= image.shape[0]:
+    for i, place in places:
+        cut = _cut(image, variance, good, place)
+        if i < 0 and cut and np.hypot(*cut[5][3:]) > MAX_OFF_CENTER:
+            cut = _cut(image, variance, good, cut[6] + cut[5][3:])
+        if not cut:
             continue
-        box = np.s_[row - HALF : row + HALF + 1, column - HALF : column + HALF + 1]
-        ok, var = good[box], variance[box]
-        ring = ok & (_R > 19.0) & (_R < 25.5)
-        if not ok[_R <= 8.0].all() or ring.sum() <= 100:
+        stamp, ok, var, sky, snr, star, middle = cut
+        xy = middle + star[3:]
+        psf = stored(xy)
+        if i < 0 and not _is_like(star, psf, snr):
             continue
-        stamp = np.where(ok, image[box] - np.median(image[box][ring]), 0.0)
-        sky = np.median(var[ok])
-        if _has_neighbor(stamp, sky**0.5):
-            continue
-        disk = _R <= 10.0
-        snr = stamp[disk].sum() / var[disk & ok].sum() ** 0.5
-        if not snr > MIN_SNR:
-            continue
-        star = _moments(stamp)
-        if not (np.abs(star[3:]) < MAX_SHIFT).all():
-            continue
-        xy = np.array([column, row]) + star[3:]
         rows.append({
             "gaia": i, "vignet": stamp.astype(np.float32), "good": ok, "pos": xy,
-            "offset": star[3:], "expected": expected[i], "sky_std": sky**0.5, "snr": snr,
-            "moments": star[:3], "subaru_psf": stored(xy),
+            "offset": star[3:], "expected": place if i >= 0 else xy, "sky_std": sky**0.5,
+            "snr": snr, "moments": star[:3], "subaru_psf": psf,
             # The variance above the sky's is the star's light over the gain.
             "light": np.array([
                 (stamp[c] ** 2).sum(), (stamp[c] * (var[c] - sky)).sum()
@@ -212,7 +267,11 @@ def cut_stars(path, gaia):
     chip["ccd"] = np.full(len(rows), int(re.search(r"-(\d+)\.fits$", str(path))[1]))
     chip["axes_on_sky"] = _axes_on_sky(wcs, chip["pos"])
     which = chip.pop("gaia")
-    return {**chip, **{k: v[which] for k, v in gaia.items()}}
+    chip["single"] = which >= 0
+    unknown = dict(zip(("ra", "dec"), wcs.all_pix2world(chip["pos"], 0).T))
+    for k, v in gaia.items():
+        chip[k] = np.where(chip["single"], v[which], unknown.get(k, np.nan))
+    return chip
 
 
 def visit_stars(visit, chips_dir, gaia, threads):
@@ -240,16 +299,24 @@ def visit_stars(visit, chips_dir, gaia, threads):
 
 def fit(visit, band, stars):
     """tael's model of all chips, without its color term: the PSF's dependence on color
-    is applied to the coadd's PSF."""
+    is applied to the coadd's PSF. Its term in flux takes each star's electrons."""
     from tael import hsc_nonaffine_config, jax_nonaffine_star_fields
     from tael.data import build_camera_exposure
 
+    light = (stars["vignet"] * (stars["good"] & (_R <= 10.0))).sum((1, 2)) * stars["gain"]
+    stars = {**stars, "mag": 18.0 - 2.5 * np.log10(np.maximum(light, 1.0) / ELECTRONS_AT_18)}
+    used = stars["single"] | (stars["snr"] > OWN_MIN_SNR)
+    stars = {k: v[used] for k, v in stars.items()}
     exposure = build_camera_exposure(
         visit, ccd=stars["ccd"], vignets_local=stars["vignet"], masks_local=stars["good"],
         pos_ccd=stars["pos"], offsets_local=stars["offset"], sky_std=stars["sky_std"],
         gain=stars["gain"], snr=stars["snr"], mag=stars["mag"], ra=stars["ra"], dec=stars["dec"],
+        single=stars["single"],
     )
-    return jax_nonaffine_star_fields(exposure, hsc_nonaffine_config(band, chromatic_mode="none"))
+    config = replace(
+        hsc_nonaffine_config(band, chromatic_mode="none"), mag_min=17.5, added_snr_min=OWN_MIN_SNR
+    )
+    return jax_nonaffine_star_fields(exposure, config)
 
 
 def main(argv=None):
@@ -280,12 +347,13 @@ def main(argv=None):
             partial_file, visit=visit, band=band, header=json.dumps(header), **stars
         )
         os.replace(partial_file, a.out_stars)
-        print(f"{visit}: {len(stars['ccd'])} stars on {n_chips} chips", flush=True)
+        print(f"{visit}: {stars['single'].sum()} stars of Gaia and {(~stars['single']).sum()} "
+              f"others on {n_chips} chips", flush=True)
 
     from tael.visit_file import write_visit_psf
 
     write_visit_psf(a.out_psf, visit, band, fit(visit, band, stars),
-                    stars="Gaia DR4", n_stars=len(stars["ccd"]))
+                    stars="Gaia DR4 and the visit's own", n_stars=len(stars["ccd"]))
 
 
 if __name__ == "__main__":
