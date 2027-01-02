@@ -37,7 +37,6 @@ from astropy.io import fits
 from astropy.time import Time
 from astropy.wcs import NoConvergence, WCS
 from scipy.ndimage import gaussian_filter, maximum_filter
-from scipy.spatial import cKDTree
 
 from shapepipe.pipeline.str_handler import GAIA_DR4_EPOCH, NSS_GALAXY_CANDIDATE
 from shapepipe.utilities.gaia import stars_near
@@ -69,9 +68,14 @@ OWN_MIN_SNR = 30.0
 OWN_LN_AREA, OWN_SHAPE = 0.1, 0.05
 # An own star's box is placed anew on its center if that lies further out [pixels].
 MAX_OFF_CENTER = 0.7
-# tael's term in flux, and its checks of stars, are made for magnitudes from 18, where a
-# star saturates, to 23. This many electrons are 18 on that scale; S/N 50 is about 22.5.
+# tael's term in flux is made for magnitudes from 18, where a star saturates. This many
+# electrons are 18 on that scale. tael takes single stars down to 22.5 and would leave out
+# fainter ones; here it tests those as it does the visit's own.
 ELECTRONS_AT_18 = 4e6
+MAG_SINGLE, MAG_MIN, MAG_MAX = 22.5, 17.5, 26.0
+# The stars of a chip that enter the fit, those of highest S/N: the memory grows with the
+# square of their number, to 17 GB for 12,000 on the camera.
+MAX_PER_CHIP = 120
 # The image may be this far [pixels] from Gaia's place: a chip's own astrometry is off
 # by 0.1 arcsec, and more means that something else was measured.
 MAX_SHIFT = 2.0
@@ -177,16 +181,12 @@ def _axes_on_sky(wcs, xy):
     return 3600.0 * np.stack([east, dec[1:] - dec[0]]).transpose(2, 0, 1)
 
 
-def _peaks(image, good, noise, taken):
-    """Pixels ``(x, y)`` where the smoothed image peaks as a star above ``MIN_SNR`` does,
-    further than 4 pixels from the places ``taken``."""
+def _peaks(image, good, noise):
+    """Pixels ``(x, y)`` where the smoothed image peaks as a star above ``MIN_SNR`` does."""
     smooth = gaussian_filter(np.where(good, image, 0.0), 1.5)
-    # A star of S/N 20 within 10 pixels peaks at 6 to 12 times the noise, by its seeing.
-    y, x = np.nonzero((smooth == maximum_filter(smooth, 7)) & good & (smooth > 0.3 * MIN_SNR * noise))
-    xy = np.column_stack([x, y]).astype(float)
-    if len(taken) and len(xy):
-        xy = xy[cKDTree(taken).query(xy)[0] > 4.0]
-    return xy
+    # A star of S/N 20 within 10 pixels peaks at 4 to 12 times the noise, by its seeing.
+    y, x = np.nonzero((smooth == maximum_filter(smooth, 7)) & good & (smooth > 0.2 * MIN_SNR * noise))
+    return np.column_stack([x, y]).astype(float)
 
 
 def _cut(image, variance, good, place):
@@ -235,11 +235,12 @@ def cut_stars(path, gaia):
     good &= np.isfinite(image) & (variance > 0)
 
     expected = _pixels_of(wcs, gaia["ra"], gaia["dec"], image.shape)
-    on_chip = np.flatnonzero(np.isfinite(expected).all(1))
-    own = _peaks(image, good, np.sqrt(np.median(variance[good])), expected[on_chip])
-    places = [(i, expected[i]) for i in on_chip] + [(-1, xy) for xy in own]
-    rows = []
+    places = [(i, expected[i]) for i in np.flatnonzero(np.isfinite(expected).all(1))]
+    places += [(-1, xy) for xy in _peaks(image, good, np.sqrt(np.median(variance[good])))]
+    rows, found = [], np.empty((0, 2))
     for i, place in places:
+        if i < 0 and (np.hypot(*(found - place).T) < 4.0).any():
+            continue
         cut = _cut(image, variance, good, place)
         if i < 0 and cut and np.hypot(*cut[5][3:]) > MAX_OFF_CENTER:
             cut = _cut(image, variance, good, cut[6] + cut[5][3:])
@@ -250,6 +251,7 @@ def cut_stars(path, gaia):
         psf = stored(xy)
         if i < 0 and not _is_like(star, psf, snr):
             continue
+        found = np.vstack([found, xy])
         rows.append({
             "gaia": i, "vignet": stamp.astype(np.float32), "good": ok, "pos": xy,
             "offset": star[3:], "expected": place if i >= 0 else xy, "sky_std": sky**0.5,
@@ -303,9 +305,15 @@ def fit(visit, band, stars):
     from tael import hsc_nonaffine_config, jax_nonaffine_star_fields
     from tael.data import build_camera_exposure
 
+    n, ccd, snr = len(stars["ccd"]), stars["ccd"], stars["snr"]
     light = (stars["vignet"] * (stars["good"] & (_R <= 10.0))).sum((1, 2)) * stars["gain"]
-    stars = {**stars, "mag": 18.0 - 2.5 * np.log10(np.maximum(light, 1.0) / ELECTRONS_AT_18)}
-    used = stars["single"] | (stars["snr"] > OWN_MIN_SNR)
+    mag = 18.0 - 2.5 * np.log10(np.maximum(light, 1.0) / ELECTRONS_AT_18)
+    of_gaia = stars.get("single", np.ones(n, bool))  # a file without it holds Gaia's alone
+    order = np.lexsort((-snr, ccd))
+    rank = np.empty(n, int)
+    rank[order] = np.arange(n) - np.searchsorted(ccd[order], ccd[order])
+    used = (of_gaia | (snr > OWN_MIN_SNR)) & (rank < MAX_PER_CHIP)
+    stars = {**stars, "mag": mag, "single": of_gaia & (mag < MAG_SINGLE)}
     stars = {k: v[used] for k, v in stars.items()}
     exposure = build_camera_exposure(
         visit, ccd=stars["ccd"], vignets_local=stars["vignet"], masks_local=stars["good"],
@@ -314,7 +322,8 @@ def fit(visit, band, stars):
         single=stars["single"],
     )
     config = replace(
-        hsc_nonaffine_config(band, chromatic_mode="none"), mag_min=17.5, added_snr_min=OWN_MIN_SNR
+        hsc_nonaffine_config(band, chromatic_mode="none"),
+        mag_min=MAG_MIN, mag_max=MAG_MAX, added_snr_min=MIN_SNR,
     )
     return jax_nonaffine_star_fields(exposure, config)
 

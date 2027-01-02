@@ -25,7 +25,7 @@ def _gaussian(shape, x, y, sigma):
 @pytest.fixture(params=[("IMAGE", "MASK", "VARIANCE"), (None,) * 3], ids=["g", "z"])
 def visit(tmp_path, request):
     """One chip with a fast star, a star with a faint neighbor, a saturated star, a
-    star at the edge, and one that Gaia places three pixels from its image; and two
+    star at the edge, and one that Gaia places five pixels from its image; and two
     sources that Gaia lacks, a star and a galaxy. The extensions of g's chips have
     names, those of z's have none."""
     names = request.param
@@ -64,7 +64,7 @@ def visit(tmp_path, request):
         *(fits.BinTableHDU(t) for t in (index, meta, basis)),
     ]).writeto(tmp_path / "CORR-0000042-016.fits")
 
-    ra, dec = wcs.all_pix2world(xy + np.array([[0, 0]] * 4 + [[3, 0]]), 0).T
+    ra, dec = wcs.all_pix2world(xy + np.array([[0, 0]] * 4 + [[5, 0]]), 0).T
     ra = ra - motion[:, 0] * YEARS / 3.6e6 / np.cos(np.radians(dec))
     dec = dec - motion[:, 1] * YEARS / 3.6e6
     columns = dict(ra=ra, dec=dec, pmra=motion[:, 0], pmdec=motion[:, 1],
@@ -83,7 +83,8 @@ def visit(tmp_path, request):
 
 
 def test_gaias_clean_star_is_cut_out(visit):
-    """It is found where its motion took it, and measured in the chip's pixels."""
+    """It is found where its motion took it, and measured in the chip's pixels. The one
+    that Gaia misplaces is not Gaia's."""
     folder, xy = visit
     stars, header, n_chips = visit_stars(42, folder, folder / "gaia.h5", 1)
     stars = {k: v[stars["single"]] for k, v in stars.items()}
@@ -104,28 +105,39 @@ def test_gaias_clean_star_is_cut_out(visit):
 def test_the_visits_own_star_is_cut_out_and_its_galaxy_is_not(visit):
     folder, _ = visit
     stars, *_ = visit_stars(42, folder, folder / "gaia.h5", 1)
-    assert stars["single"].tolist() == [True, False]
-    np.testing.assert_allclose(stars["pos"][1], OWN, atol=0.03)
-    np.testing.assert_allclose(stars["moments"][1], [0, 0, 2 * SIGMA**2], atol=0.15)
+    assert stars["single"].tolist() == [True, False, False]
+    np.testing.assert_allclose(stars["pos"][1:], [OWN, [300.0, 400.0]], atol=0.03)
+    np.testing.assert_allclose(stars["moments"][1:], [[0, 0, 2 * SIGMA**2]] * 2, atol=0.15)
     np.testing.assert_allclose(stars["ra"], 180.0, atol=0.02)
-    assert np.isnan(stars["mag"][1]) and stars["mag"][0] == 19.0
+    assert np.isnan(stars["mag"][1:]).all() and stars["mag"][0] == 19.0
 
 
-def test_the_fit_gets_electrons_and_who_is_who(visit, monkeypatch):
-    """A star of 4e6 electrons has magnitude 18 for tael, and faint stars of the visit's
-    own stay out."""
-    folder, _ = visit
-    stars, *_ = visit_stars(42, folder, folder / "gaia.h5", 1)
+def test_what_the_fit_is_given(monkeypatch):
+    """A star of 4e6 electrons has magnitude 18 for tael. Gaia's faint stars count as the
+    visit's own, whose faintest stay out, and a chip gives its best stars only."""
     given = {}
     monkeypatch.setattr("tael.data.build_camera_exposure", lambda v, **k: given.update(k))
     monkeypatch.setattr("tael.jax_nonaffine_star_fields", lambda exposure, config: config)
+    vignet = np.zeros((5, 51, 51))
+    vignet[:, 25, 25] = np.array([4e6, 4e4, 4e4, 4e4, 4e5]) / GAIN
+    stars = {"vignet": vignet, "good": vignet >= 0, "gain": np.full(5, GAIN),
+             "snr": np.array([900.0, 25.0, 25.0, 35.0, 300.0]), "ccd": np.array([7, 7, 7, 8, 8]),
+             "single": np.array([True, True, False, False, True]),
+             **{k: np.arange(5) for k in ("pos", "offset", "sky_std", "ra", "dec", "mag")}}
     config = hsc_visit.fit(42, "g", stars)
-    assert config.mag_min == 17.5 and config.added_snr_min == hsc_visit.OWN_MIN_SNR
-    assert given["single"].tolist() == [True, False]
-    np.testing.assert_allclose(
-        given["mag"], 18 - 2.5 * np.log10(np.array([3e5, 2e5]) * GAIN / 4e6), atol=0.1)
-    hsc_visit.fit(42, "g", {**stars, "snr": np.array([25.0, 25.0])})
-    assert given["single"].tolist() == [True]
+    assert (config.mag_min, config.mag_max, config.added_snr_min) == (17.5, 26.0, 20.0)
+    assert given["ra"].tolist() == [0, 1, 3, 4]
+    assert given["single"].tolist() == [True, False, False, True]
+    np.testing.assert_allclose(given["mag"], [18.0, 23.0, 23.0, 20.5], atol=1e-6)
+
+    monkeypatch.setattr(hsc_visit, "MAX_PER_CHIP", 1)
+    hsc_visit.fit(42, "g", stars)
+    assert given["ra"].tolist() == [0, 4]
+
+    del stars["single"]
+    monkeypatch.setattr(hsc_visit, "MAX_PER_CHIP", 9)
+    hsc_visit.fit(42, "g", stars)
+    assert given["ra"].tolist() == [0, 1, 2, 3, 4]
 
 
 def test_gaias_doubtful_sources_are_left_out(visit):
