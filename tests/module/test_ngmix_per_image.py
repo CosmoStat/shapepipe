@@ -717,6 +717,168 @@ def test_neighbour_mask_weights_move_smoothly_and_spare_isolated():
     assert np.array_equal(out, wts)
 
 
+def _step_weight_stamp(weight_left, weight_right):
+    """Build a 2-epoch 51x51 stamp whose weight steps across the middle."""
+    import galsim
+    import ngmix
+
+    n = 51
+    cen = (n - 1) / 2.0
+    jmat = np.eye(2) * SCALE
+    wcs = galsim.JacobianWCS(*jmat.ravel())
+    gal = galsim.Exponential(half_light_radius=0.4, flux=500.0).shear(g1=0.15, g2=-0.08)
+    psf = galsim.Moffat(beta=3.0, fwhm=0.68)
+    img = galsim.Convolve(gal, psf).drawImage(nx=n, ny=n, wcs=wcs, dtype=np.float64).array
+    psf_im = psf.drawImage(nx=n, ny=n, wcs=wcs, dtype=np.float64).array
+    psf_im /= psf_im.sum()
+    rng = np.random.default_rng(19)
+    obs_list = ngmix.ObsList()
+    for _ in range(2):
+        w = np.empty((n, n), dtype=np.float64)
+        w[:, : n // 2] = weight_left
+        w[:, n // 2 :] = weight_right
+        jac = ngmix.Jacobian(row=cen, col=cen, dudcol=SCALE, dudrow=0.0, dvdcol=0.0, dvdrow=SCALE)
+        psf_obs = ngmix.Observation(image=psf_im.copy(), weight=np.ones((n, n)), jacobian=jac)
+        obs_list.append(ngmix.Observation(
+            image=img + rng.normal(0.0, 0.2, size=(n, n)),
+            weight=w,
+            noise=rng.normal(0.0, 0.2, size=(n, n)),
+            jacobian=jac,
+            psf=psf_obs,
+            meta={"psf_sigma": 0.68 / 2.3548200450309493},
+        ))
+    return obs_list
+
+
+def test_isolated_weight_step_keeps_exact_fit_and_aperture():
+    """An isolated stamp with a 4x weight step gives bitwise the same fit and
+    aperture flux as unmasked weights in both numba and JAX."""
+    import jax.numpy as jnp
+    from shapepipe.modules.ngmix_package import aperture
+    from shapepipe.modules.ngmix_package.batches import epoch_bands, obs_arrays, row_arrays
+    from shapepipe.modules.ngmix_package.jax_backend import (
+        JaxEngine, _aperture_fluxes_single, _fit_cold,
+    )
+    from shapepipe.modules.ngmix_package.jax_fitter import make_sky_coords
+    from shapepipe.modules.ngmix_package.ngmix import get_prior
+
+    obs_list = _step_weight_stamp(4.0, 1.0)
+    names = ["0", "1"]
+    side = 2 * pid.MASK_HALF + 1
+    row = pid.place(pid.Row(
+        type=0, unshear=np.eye(2), mask=np.zeros((side, side), dtype=bool),
+        scale=0.17862, frac=np.array([0.23, -0.31]), epochs=set(names),
+        status=1, nu=20.0, area=30,
+    ), 0.0, 0.0)
+
+    # Numba: metacal_fit_per_image vs direct fit + aperture on unmasked weights.
+    prior = get_prior(SCALE, np.random.RandomState(5))
+    slots, _, _ = nm.metacal_fit_per_image(obs_list, names, prior, [row])
+    got_nb = slots[0]["noshear"]
+
+    arrays = obs_arrays(obs_list)
+    ims, sigma, nvf = nm._metacal_epochs(
+        arrays, noise_table=False, psf_sigmas=[o.meta.get("psf_sigma") for o in obs_list],
+    )
+    wts = arrays["weight"] / nvf[:, None, None]
+    psf_T = 2.0 * sigma * sigma
+    epochs = pid.stamp_epochs(arrays["jac"], arrays["offset"], (51, 51))
+    bands, use, masks, origins = pid.prepare_row_for_stamp(row, epochs, names, (51, 51))
+    vs, us = nm._sky_grids_nb(51, 51, np.ascontiguousarray(origins, dtype=np.float64),
+                              np.ascontiguousarray(arrays["jac"], dtype=np.float64), use)
+    areas = np.array([o.jacobian.area for o in obs_list])
+    ref_nb = nm.fit_bands(ims[0, use], wts[use], vs, us, areas[use], psf_T[use], prior, bands)
+    ref_nb.update(aperture.columns(
+        ims[0, use], wts[use], arrays["jac"][use], origins - 25.0,
+        psf_T[use] / 2.0, epoch_bands(len(use), len(bands)), ref_nb, bands,
+    ))
+    for k in ("g", "T", "flux", "flux_ap", "flux_ap_err"):
+        assert np.array_equal(got_nb[k], ref_nb[k]), k
+
+    # JAX: fit_rows with empty mask vs direct _fit_cold + _aperture_fluxes_single on unmasked weights.
+    engine = JaxEngine(batch_size=1)
+    r_arr = row_arrays(ims[0, use], wts[use], masks, arrays["jac"][use],
+                       origins - 25.0, sigma[use] ** 2, n_hsc=0)
+    got_jx = engine.run([r_arr], [SCALE], "fit_rows")[0]
+
+    vs_j, us_j, areas_j = make_sky_coords(51, jnp.asarray(arrays["jac"][use][None]),
+                                          jnp.asarray((origins - 25.0)[None]))
+    irr_j = jnp.asarray((sigma[use] ** 2)[None])
+    bid_j = jnp.zeros((1, len(use)), dtype=jnp.int32)
+    ref_res = _fit_cold(
+        jnp.asarray(ims[0, use][None]), jnp.asarray(wts[use][None]),
+        vs_j, us_j, areas_j, irr_j, bid_j, 1, jnp.asarray([SCALE]),
+    )
+    ref_ap, ref_ap_err = _aperture_fluxes_single(
+        jnp.asarray(ims[0, use]), jnp.asarray(wts[use]),
+        vs_j[0], us_j[0], areas_j[0], irr_j[0], bid_j[0],
+        ref_res["pars"][0], ref_res["pars_cov"][0], ref_res["flags"][0], 1,
+    )
+    assert np.array_equal(got_jx["pars"], np.asarray(ref_res["pars"][0]))
+    assert np.array_equal(got_jx["flux_ap"][0], np.asarray(ref_ap[0]))
+    assert np.array_equal(got_jx["flux_ap_err"][0], np.asarray(ref_ap_err[0]))
+    assert np.allclose(got_nb["g"], got_jx["g"], atol=1e-4)
+    assert got_nb["flux_ap"] == pytest.approx(float(got_jx["flux_ap"][0]), rel=1e-4)
+    assert got_nb["flux_ap_err"] == pytest.approx(float(got_jx["flux_ap_err"][0]), rel=1e-4)
+
+
+def test_neighbour_aperture_uses_half_mask_threshold_and_backends_agree():
+    """With a sub-pixel neighbour mask, aperture photometry takes full weight
+    where mask < 0.5 and zero elsewhere, and numba and JAX agree."""
+    from shapepipe.modules.ngmix_package import aperture
+    from shapepipe.modules.ngmix_package.batches import epoch_bands, obs_arrays, row_arrays
+    from shapepipe.modules.ngmix_package.jax_backend import JaxEngine
+    from shapepipe.modules.ngmix_package.ngmix import get_prior
+
+    obs_list = _step_weight_stamp(1.0, 1.0)
+    names = ["0", "1"]
+    side = 2 * pid.MASK_HALF + 1
+    nb_mask = np.zeros((side, side), dtype=bool)
+    rr, cc = np.indices((side, side))
+    nb_mask[rr + cc >= 2 * pid.MASK_HALF + 4] = True
+    row = pid.place(pid.Row(
+        type=0, unshear=np.eye(2), mask=nb_mask,
+        scale=0.17862, frac=np.array([0.0, 0.35]), epochs=set(names),
+        status=1, nu=20.0, area=30,
+    ), 0.0, 0.0)
+
+    arrays = obs_arrays(obs_list)
+    ims, sigma, nvf = nm._metacal_epochs(
+        arrays, noise_table=False, psf_sigmas=[o.meta.get("psf_sigma") for o in obs_list],
+    )
+    wts = arrays["weight"] / nvf[:, None, None]
+    epochs = pid.stamp_epochs(arrays["jac"], arrays["offset"], (51, 51))
+    _, use, masks, origins = pid.prepare_row_for_stamp(row, epochs, names, (51, 51))
+    assert np.any((masks > 0.0) & (masks < 0.5))
+    assert np.any((masks > 0.5) & (masks < 1.0))
+
+    prior = get_prior(SCALE, np.random.RandomState(5))
+    got_nb = nm.metacal_fit_per_image(obs_list, names, prior, [row])[0][0]["noshear"]
+    got_jx = JaxEngine(batch_size=1).run([row_arrays(
+        ims[0, use], wts[use], masks, arrays["jac"][use],
+        origins - 25.0, sigma[use] ** 2, n_hsc=0,
+    )], [SCALE], "fit_rows")[0]
+
+    # Aperture matches hard mask < 0.5 on full weights, not soft weights.
+    hard_w = np.where(masks < 0.5, wts[use], 0.0)
+    soft_w = wts[use] * (1.0 - masks)
+    exp_f, exp_e = aperture.fluxes(
+        ims[0, use], hard_w, arrays["jac"][use], origins - 25.0,
+        sigma[use] ** 2, epoch_bands(len(use), 0), got_nb["pars"], got_nb["pars_cov"],
+    )
+    soft_f, soft_e = aperture.fluxes(
+        ims[0, use], soft_w, arrays["jac"][use], origins - 25.0,
+        sigma[use] ** 2, epoch_bands(len(use), 0), got_nb["pars"], got_nb["pars_cov"],
+    )
+    assert got_nb["flux_ap"] == pytest.approx(float(exp_f[0]), rel=1e-12)
+    assert got_nb["flux_ap_err"] == pytest.approx(float(exp_e[0]), rel=1e-12)
+    assert got_nb["flux_ap_err"] != pytest.approx(float(soft_e[0]), rel=1e-2)
+
+    assert np.allclose(got_nb["g"], got_jx["g"], atol=1e-4)
+    assert got_nb["flux_ap"] == pytest.approx(float(got_jx["flux_ap"][0]), rel=1e-4)
+    assert got_nb["flux_ap_err"] == pytest.approx(float(got_jx["flux_ap_err"][0]), rel=1e-4)
+
+
 def test_exposure_wcs_log_names_are_sorted(tmp_path):
     """Logs written in different exposure completion orders return the same
     sorted exposure names."""

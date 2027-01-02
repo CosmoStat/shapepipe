@@ -2022,12 +2022,14 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
             shape[0], shape[1],
             np.ascontiguousarray(origins, dtype=np.float64), jacs, use,
         )
-        images, weights = ims[row["type"], use], _masked_weights_nb(wts, use, masks)
+        images = ims[row["type"], use]
+        weights = _masked_weights_nb(wts, use, masks)
+        ap_weights = np.where(masks < 0.5, wts[use], 0.0)
         res = fit_bands(
             images, weights, vs, us, areas[use], psf_T[use], prior, bands,
         )
         res.update(aperture.columns(
-            images, weights, jacs[use], origins - centre, psf_T[use] / 2.0,
+            images, ap_weights, jacs[use], origins - centre, psf_T[use] / 2.0,
             epoch_bands(len(use), len(bands)), res, bands,
         ))
         res.update(detection_columns(row))

@@ -370,18 +370,20 @@ def pack_row_refs(rows, n_e, batch):
     return out
 
 
-def row_arrays(image, weight, jac, offset, psf_irr, n_hsc=0):
+def row_arrays(image, weight, mask, jac, offset, psf_irr, n_hsc=0):
     """One row of per-image detection as arrays, for the ``fit_rows`` program.
 
     ``image`` and ``weight`` (E, N, N) are one metacalibrated image of an
-    object and its weight with the row's neighbour mask at zero; ``jac``
-    (E, 2, 2) as :func:`obs_arrays`; ``offset`` (E, 2) the row's centre on
-    each epoch's stamp, ``[row, col]`` from the stamp centre; ``psf_irr``
-    (E,) the reconvolution PSF's sigma squared [arcsec^2]; the last ``n_hsc``
-    epochs are Subaru's.
+    object and its unmasked epoch weights; ``mask`` (E, N, N) is the
+    bilinearly resampled neighbour mask in ``[0, 1]``; ``jac`` (E, 2, 2) as
+    :func:`obs_arrays`; ``offset`` (E, 2) the row's centre on each epoch's
+    stamp, ``[row, col]`` from the stamp centre; ``psf_irr`` (E,) the
+    reconvolution PSF's sigma squared [arcsec^2]; the last ``n_hsc`` epochs
+    are Subaru's.
     """
-    return {"image": image, "weight": weight, "jac": jac, "offset": offset,
-            "psf_irr": psf_irr, "band": epoch_bands(len(image), n_hsc)}
+    return {"image": image, "weight": weight, "mask": mask, "jac": jac,
+            "offset": offset, "psf_irr": psf_irr,
+            "band": epoch_bands(len(image), n_hsc)}
 
 
 def pack(objs, n_e, batch):

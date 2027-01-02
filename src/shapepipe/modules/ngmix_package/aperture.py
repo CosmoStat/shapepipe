@@ -111,8 +111,7 @@ def fluxes(image, weight, jac, offset, psf_irr, band, pars, cov):
         -0.5 * (c_uu * dv**2 - 2.0 * c_vu * dv * du + c_vv * du**2) / det
     )
 
-    w_max = np.max(weight, axis=(1, 2), keepdims=True)
-    seen = (w_max > 0) & (weight >= 0.5 * w_max)
+    seen = weight > 0
     flux = np.sum(aperture * np.where(seen, image, model), axis=(1, 2))
     var = np.sum(aperture**2 / np.where(seen, weight, np.inf), axis=(1, 2))
     # each epoch's share of the aperture that the mask and the stamp's edge
