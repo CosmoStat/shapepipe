@@ -164,6 +164,20 @@ def test_the_g_psf_is_stretched_to_the_colour():
         assert np.allclose(after[1:], before[1:], atol=1e-4)
         assert np.isclose(out.sum(), psf.sum(), rtol=2e-3)
 
+    # Single-visit tael PSFs use the zero-offset single-visit law
+    for b_ln in (-0.06, ct.HSC_G_BLN_REF, 0.01):
+        out = sp_ngmix.hsc_g_psf(psf, offset, scale, b_ln, visit_psf=True)
+        after = moments(out)
+        slope = ct.HSC_G_VISIT_P_SEE + ct.HSC_G_VISIT_DT_OPT_ARCSEC2 / before[0]
+        dlnT = slope * (b_ln - ct.HSC_G_BLN_REF)
+        assert np.isclose(np.log(after[0] / before[0]), dlnT, atol=2e-5)
+    for b_ln in (-0.004, ct.HSC_Z_BLN_REF, 0.002):
+        out = sp_ngmix.hsc_psf(psf, offset, scale, b_ln, band="z", visit_psf=True)
+        after = moments(out)
+        slope = ct.HSC_Z_VISIT_P_SEE + ct.HSC_Z_VISIT_DT_OPT_ARCSEC2 / before[0]
+        dlnT = slope * (b_ln - ct.HSC_Z_BLN_REF)
+        assert np.isclose(np.log(after[0] / before[0]), dlnT, atol=2e-5)
+
 
 @pytest.mark.parametrize("backend", ["numba", "jax"])
 @pytest.mark.usefixtures("small_jax_batches")

@@ -573,11 +573,12 @@ class Postage_stamp:
         }
 
 
-def hsc_psf(psf, offset, scale, b_ln, band="g"):
+def hsc_psf(psf, offset, scale, b_ln, band="g", visit_psf=False):
     """A Subaru ``band`` ('g' or 'z') coadd's PSF stamp, stretched to the size
     of an object's of colour ``b_ln`` about its centre, ``offset`` ``(row, col)``
     from the middle pixel; ``None`` where the stamp has no size to stretch.
-    ``scale`` is that of its pixels [arcsec]."""
+    ``scale`` is that of its pixels [arcsec]. Set ``visit_psf=True`` where the
+    coadd stacks single-visit ``tael`` PSF models (zero offset)."""
     from tael.colour_term import hsc_dlnT
 
     shape = galsim.hsm.FindAdaptiveMom(galsim.ImageD(psf), strict=False)
@@ -585,16 +586,16 @@ def hsc_psf(psf, offset, scale, b_ln, band="g"):
         return None
     e = shape.observed_shape.e
     T = 2 * (shape.moments_sigma * scale) ** 2 / np.sqrt(1 - e**2)
-    stretch = np.exp(hsc_dlnT(band, b_ln, T) / 2)
+    stretch = np.exp(hsc_dlnT(band, b_ln, T, visit_psf=visit_psf) / 2)
     centre = np.add(offset, (np.array(psf.shape) - 1) / 2)
     return affine_transform(
         psf, np.full(2, 1 / stretch), centre * (1 - 1 / stretch), order=5,
     ) / stretch**2
 
 
-def hsc_g_psf(psf, offset, scale, b_ln):
+def hsc_g_psf(psf, offset, scale, b_ln, visit_psf=False):
     """A Subaru g coadd's PSF stamp, stretched for colour ``b_ln_hsc_g``."""
-    return hsc_psf(psf, offset, scale, b_ln, band="g")
+    return hsc_psf(psf, offset, scale, b_ln, band="g", visit_psf=visit_psf)
 
 
 class HscBand:
@@ -654,7 +655,8 @@ class HscBand:
             psf = b.psf[k]
             if b_ln is not None:
                 psf = hsc_psf(
-                    psf, b.offsets[k], self._pixel_scale, b_ln[k], band=self.band,
+                    psf, b.offsets[k], self._pixel_scale, b_ln[k],
+                    band=self.band, visit_psf=bool(self._coadd.visit_psfs),
                 )
                 if psf is None:
                     yield None

@@ -123,11 +123,17 @@ def test_what_the_fit_is_given(monkeypatch):
     stars = {"vignet": vignet, "good": vignet >= 0, "gain": np.full(5, GAIN),
              "snr": np.array([900.0, 25.0, 25.0, 35.0, 300.0]), "ccd": np.array([7, 7, 7, 8, 8]),
              "single": np.array([True, True, False, False, True]),
+             "bp_rp": np.array([1.0, 2.2, np.nan, 1.5, 2.5]),
              **{k: np.arange(5) for k in ("pos", "offset", "sky_std", "ra", "dec", "mag")}}
     config = hsc_visit.fit(42, "g", stars)
     assert (config.mag_min, config.mag_max, config.added_snr_min) == (17.5, 26.0, 20.0)
+    assert config.chromatic.mode == "phys_prior"
+    assert config.chromatic.phys.c_dcr_size == 0.0 and config.chromatic.phys.c_dcr_ellip == 0.0
     assert given["ra"].tolist() == [0, 1, 3, 4]
     assert given["single"].tolist() == [True, False, False, True]
+    assert given["chrom_valid"].tolist() == [True, True, False, True]
+    assert np.all(given["v_dcr_45"] == 0.0)
+    assert given["b_ln"][0] > given["b_ln"][1] > given["b_ln"][3]
     np.testing.assert_allclose(given["mag"], [18.0, 23.0, 23.0, 20.5], atol=1e-6)
 
     monkeypatch.setattr(hsc_visit, "MAX_PER_CHIP", 1)

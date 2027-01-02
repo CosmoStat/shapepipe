@@ -408,31 +408,39 @@ def visit_stars(visit, chips_dir, gaia, threads):
 
 
 def fit(visit, band, stars):
-    """tael's model of all chips, without its color term: the PSF's dependence on color
-    is applied to the coadd's PSF. Its term in flux takes each star's electrons."""
+    """tael's model of all chips, with the band's chromatic size law applied to
+    Gaia's stars and no refraction term. Its term in flux takes each star's electrons."""
     from tael import hsc_nonaffine_config, jax_nonaffine_star_fields
+    from tael.colour_term import hsc_gaia_star_b_ln
     from tael.data import build_camera_exposure
 
     n, ccd, snr = len(stars["ccd"]), stars["ccd"], stars["snr"]
     light = (stars["vignet"] * (stars["good"] & (_R <= 10.0))).sum((1, 2)) * stars["gain"]
     mag = 18.0 - 2.5 * np.log10(np.maximum(light, 1.0) / ELECTRONS_AT_18)
     of_gaia = stars.get("single", np.ones(n, bool))  # a file without it holds Gaia's alone
+    bp_rp = stars.get("bp_rp", np.full(n, np.nan))
     order = np.lexsort((-snr, ccd))
     rank = np.empty(n, int)
     rank[order] = np.arange(n) - np.searchsorted(ccd[order], ccd[order])
     used = (of_gaia | (snr > OWN_MIN_SNR)) & (rank < MAX_PER_CHIP)
+    of_gaia_used = of_gaia[used]
+    b_ln, chrom_valid = hsc_gaia_star_b_ln(bp_rp[used], band)
+    chrom_valid = chrom_valid & of_gaia_used
     stars = {**stars, "mag": mag, "single": of_gaia & (mag < MAG_SINGLE)}
     stars = {k: v[used] for k, v in stars.items()}
     exposure = build_camera_exposure(
         visit, ccd=stars["ccd"], vignets_local=stars["vignet"], masks_local=stars["good"],
         pos_ccd=stars["pos"], offsets_local=stars["offset"], sky_std=stars["sky_std"],
         gain=stars["gain"], snr=stars["snr"], mag=stars["mag"], ra=stars["ra"], dec=stars["dec"],
-        single=stars["single"],
+        single=stars["single"], b_ln=b_ln, v_dcr_45=np.zeros_like(b_ln),
+        chrom_valid=chrom_valid,
     )
     # Two-pass vetting runs on every chip using the whole-camera pass-1 PSF,
     # even where a short or vignetted chip has fewer than 5 bright Gaia stars.
     config = replace(
-        hsc_nonaffine_config(band, chromatic_mode="none"),
+        hsc_nonaffine_config(
+            band, chromatic_mode="phys_prior", dcr_size_scale=0.0, dcr_ellip_scale=0.0,
+        ),
         mag_min=MAG_MIN, mag_max=MAG_MAX, added_snr_min=MIN_SNR,
         min_golden_per_ccd=0,
     )
