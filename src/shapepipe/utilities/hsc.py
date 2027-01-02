@@ -696,9 +696,12 @@ class _CcdPsfEntry:
     def model(self, x, y):
         """The model stamp at pixel ``(x, y)`` of the chip."""
         u, v = (np.array([x, y]) - self.ctx_offset) / self.ctx_scale
-        stamp = np.tensordot(
-            held_monomials(u, v, self.degree, self.basis), self.basis, axes=(0, 0)
+        monomials = (
+            _psfex_monomials(u, v, self.degree)
+            if self.field is not None
+            else held_monomials(u, v, self.degree, self.basis)
         )
+        stamp = np.tensordot(monomials, self.basis, axes=(0, 0))
         if self.field is not None:
             maps, stamps = self.field
             rows, cols = maps.shape[1:]

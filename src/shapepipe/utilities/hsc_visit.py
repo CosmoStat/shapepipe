@@ -25,7 +25,7 @@ from pathlib import Path
 import numpy as np
 from astropy.io import fits
 from astropy.time import Time
-from astropy.wcs import WCS
+from astropy.wcs import NoConvergence, WCS
 from scipy.ndimage import gaussian_filter, maximum_filter
 
 from shapepipe.pipeline.str_handler import GAIA_DR4_EPOCH, NSS_GALAXY_CANDIDATE
@@ -135,7 +135,14 @@ def _pixels_of(wcs, ra, dec, shape):
     near = (x > -400) & (x < shape[1] + 400) & (y > -400) & (y < shape[0] + 400)
     xy = np.full((len(ra), 2), np.nan)
     if near.any():
-        xy[near] = np.column_stack(wcs.all_world2pix(ra[near], dec[near], 0))
+        try:
+            sol = np.column_stack(wcs.all_world2pix(ra[near], dec[near], 0))
+        except NoConvergence as exc:
+            sol = np.atleast_2d(np.array(exc.best_solution, dtype=np.float64, copy=True))
+            for bad in (exc.divergent, exc.slow_conv):
+                if bad is not None and len(bad):
+                    sol[bad] = np.nan
+        xy[near] = sol
     return xy
 
 
