@@ -254,12 +254,13 @@ def test_subaru_run_unit_writes_products_links_and_complete(tmp_path, monkeypatc
     chips = c.kind.chips_dir(c.images, "visit_0261150")
     chips.mkdir(parents=True)
     unit_cfg = c.write_shard("visit_0261150")
-    seen_cmd = []
+    seen_cmd, seen_kwargs = [], {}
 
     def fake_run(cmd, **kwargs):
         if cmd[0] == "git":
             return SimpleNamespace(returncode=0, stdout="deadbeef\n")
         seen_cmd.extend(cmd)
+        seen_kwargs.update(kwargs)
         out_psf = Path(cmd[cmd.index("--out-psf") + 1])
         out_stars = Path(cmd[cmd.index("--out-stars") + 1])
         out_stars.write_bytes(b"stars-npz")
@@ -274,12 +275,66 @@ def test_subaru_run_unit_writes_products_links_and_complete(tmp_path, monkeypatc
     assert c.kind.run_unit(unit_cfg, threads=4) == 0
     assert "--band" in seen_cmd and "g" in seen_cmd
     assert "--threads" in seen_cmd and "4" in seen_cmd
+    assert Path(seen_kwargs["cwd"]).parent == tmp_path / "tmp"
+    assert seen_kwargs["env"]["APPTAINER_CACHEDIR"] == seen_kwargs["cwd"]
+    assert seen_kwargs["env"]["XDG_CACHE_HOME"] == seen_kwargs["cwd"]
     assert (c.root / "visit_0261150" / "261150.npz").read_bytes() == b"psf-npz"
     assert (c.root / "visit_0261150" / "261150_stars.npz").read_bytes() == b"stars-npz"
     assert (c.root / "psf" / "261150.npz").read_bytes() == b"psf-npz"
     assert (c.root / "stars" / "261150_stars.npz").read_bytes() == b"stars-npz"
     comp = json.loads((c.root / "visit_0261150" / "COMPLETE.json").read_text())
     assert comp["visit"] == 261150 and comp["band"] == "g" and comp["exit_code"] == 0
+
+
+def test_cmd_take_sandbox_unpack_redirects_cache_off_home(tmp_path, monkeypatch):
+    """Job-level sandbox unpack redirects Apptainer cache/tmp and cwd into SLURM_TMPDIR
+    (required on compute nodes with read-only $HOME such as Trillium)."""
+    sif = tmp_path / "box.sif"
+    sif.write_bytes(b"sif")
+    cfg_path = _visit_cfg(tmp_path, visits=("261150",), container=str(sif), shards={"each_job": 1})
+    c = shards.Campaign(cfg_path, streaming=True)
+    c.write_jobs()
+    c.write_shard("visit_0261150")
+    (c.root / "queue" / "visit_0261150").touch()
+
+    tmpdir = tmp_path / "slurm_tmp"
+    tmpdir.mkdir()
+    build_calls = []
+
+    def fake_run(cmd, **kwargs):
+        build_calls.append((cmd, kwargs))
+        Path(cmd[cmd.index("--sandbox") + 1]).mkdir(parents=True, exist_ok=True)
+        return SimpleNamespace(returncode=0, stdout="", stderr="", check_returncode=lambda: None)
+
+    class DoneProc:
+        def __init__(self, cmd, env):
+            assert env["SP_JOB_IMAGE"] == str(tmpdir / "sp-job-77-image")
+            assert "APPTAINER_BIND" not in env
+            self.returncode = 0
+
+        def poll(self):
+            return 0
+
+    monkeypatch.setenv("SLURM_JOB_ID", "77")
+    monkeypatch.setenv("SLURM_JOB_END_TIME", "100")
+    monkeypatch.setenv("SLURM_TMPDIR", str(tmpdir))
+    monkeypatch.delenv("APPTAINER_BIND", raising=False)
+    monkeypatch.setattr(shards.subprocess, "run", fake_run)
+    monkeypatch.setattr(shards.subprocess, "Popen", DoneProc)
+    monkeypatch.setattr(shards.allocation, "allocation_mem_mb", lambda: 100000)
+    monkeypatch.setattr(shards.os, "sched_getaffinity", lambda pid: set(range(8)))
+    monkeypatch.setattr(shards.signal, "signal", lambda *a: None)
+    monkeypatch.setattr(shards.time, "sleep", lambda _: None)
+    monkeypatch.setattr(shards.gpu_servers, "gpus", lambda: [])
+
+    assert shards.cmd_take(c.root / "jobs" / "cpu.yaml") == 0
+    assert len(build_calls) == 1
+    cmd, kwargs = build_calls[0]
+    assert "--disable-cache" in cmd
+    assert Path(kwargs["cwd"]).parent == tmpdir
+    assert Path(kwargs["env"]["APPTAINER_CACHEDIR"]).parent == tmpdir
+    assert Path(kwargs["env"]["XDG_CACHE_HOME"]).parent == tmpdir
+    assert Path(kwargs["env"]["APPTAINER_TMPDIR"]).parent == tmpdir
 
 
 def test_cmd_take_subaru_isolates_single_visit_failure(tmp_path, monkeypatch):

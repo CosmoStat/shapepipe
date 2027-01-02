@@ -475,10 +475,20 @@ class SubaruVisitKind(ExposureKind):
         log_dir = out_dir / "logs"
         log_dir.mkdir(parents=True, exist_ok=True)
         log_path = log_dir / f"visit-{os.environ.get('SLURM_JOB_ID', os.getpid())}.log"
+        run_env = {
+            **os.environ,
+            "TMPDIR": str(slot_tmp),
+            "APPTAINER_TMPDIR": str(slot_tmp),
+            "APPTAINER_CACHEDIR": str(slot_tmp),
+            "XDG_CACHE_HOME": str(slot_tmp),
+        }
         t0 = time.time()
         try:
             with open(log_path, "w") as log:
-                res = subprocess.run(cmd, stdout=log, stderr=subprocess.STDOUT)
+                res = subprocess.run(
+                    cmd, cwd=str(slot_tmp), env=run_env,
+                    stdout=log, stderr=subprocess.STDOUT,
+                )
         finally:
             shutil.rmtree(slot_tmp, ignore_errors=True)
         elapsed = round(time.time() - t0, 2)

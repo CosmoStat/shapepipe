@@ -332,7 +332,7 @@ def submit(c, kind, queued):
     env = {k: v for k, v in os.environ.items() if not k.startswith("SLURM_")}
     env.setdefault("CLUSTER", c.machine)  # Trillium's sbatch fails without it
     jobid = subprocess.check_output([*cmd, str(c.root / "jobs" / f"{kind}.sh")],
-                                    text=True, env=env).strip().split(";")[0]
+                                    cwd=str(c.root), text=True, env=env).strip().split(";")[0]
     print(f"[submit] {kind} job {jobid} ({account})", flush=True)
     return jobid, account
 
@@ -462,8 +462,9 @@ def cmd_take(run_cfg):
     cores = sorted(os.sched_getaffinity(0))
     share = len(cores) // len(initial)
     # The image follows the links to these. A run's memory is the least of its limits.
-    env = dict(os.environ, SLURM_MEM_PER_NODE=str(allocation.allocation_mem_mb() // len(initial)),
-               APPTAINER_BIND=",".join(map(str, stage_cadc.held_dirs(cfg["inputs"]))))
+    env = dict(os.environ, SLURM_MEM_PER_NODE=str(allocation.allocation_mem_mb() // len(initial)))
+    if held_binds := ",".join(map(str, stage_cadc.held_dirs(cfg["inputs"]))):
+        env["APPTAINER_BIND"] = held_binds
 
     # Unpack the container sandbox once per Slurm job and share persistent GPU
     # servers across all concurrent and sequential shards in this allocation.
@@ -477,16 +478,31 @@ def cmd_take(run_cfg):
             if img_candidate.is_file():
                 job_image = Path(tmpdir) / f"sp-job-{job}-image"
                 build_tmp = Path(tmpdir) / f"sp-job-{job}-tmp"
+                build_cache = Path(tmpdir) / f"sp-job-{job}-cache"
                 shutil.rmtree(job_image, ignore_errors=True)
                 build_tmp.mkdir(parents=True, exist_ok=True)
+                build_cache.mkdir(parents=True, exist_ok=True)
                 try:
-                    subprocess.run(
-                        ["apptainer", "build", "--sandbox", str(job_image), str(img_candidate)],
-                        env={**env, "TMPDIR": str(build_tmp), "APPTAINER_TMPDIR": str(build_tmp)},
-                        check=True, stdout=subprocess.DEVNULL, stderr=subprocess.DEVNULL,
+                    res = subprocess.run(
+                        ["apptainer", "build", "--disable-cache", "--sandbox",
+                         str(job_image), str(img_candidate)],
+                        cwd=str(build_tmp),
+                        env={
+                            **env,
+                            "TMPDIR": str(build_tmp),
+                            "APPTAINER_TMPDIR": str(build_tmp),
+                            "APPTAINER_CACHEDIR": str(build_cache),
+                            "XDG_CACHE_HOME": str(build_cache),
+                        },
+                        capture_output=True, text=True,
                     )
+                    if res.returncode != 0:
+                        sys.stderr.write(res.stdout)
+                        sys.stderr.write(res.stderr)
+                        res.check_returncode()
                 finally:
                     shutil.rmtree(build_tmp, ignore_errors=True)
+                    shutil.rmtree(build_cache, ignore_errors=True)
                 env["SP_JOB_IMAGE"] = str(job_image)
 
         if kind.uses_gpu_servers and gpu_servers.gpus() and phase != "prep":
