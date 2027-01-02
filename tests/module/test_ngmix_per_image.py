@@ -652,16 +652,19 @@ def test_every_pixel_keeps_its_noise():
 
 @pytest.mark.parametrize("band", ["z", "g"])
 def test_coadd_noise_is_correlated_as_the_coadds_are(band):
-    """Unit variance, COADD_NOISE along rows and columns, nothing off them, and
-    one noise per pixel whatever the stamp."""
+    """Unit variance, COADD_NOISE along rows and columns, COADD_NOISE_DIAG at
+    the nearest diagonals, nothing further off axis, and one noise per pixel
+    whatever the stamp."""
     e = ex.Exposures.__new__(ex.Exposures)
     e._noise = np.random.default_rng(0).standard_normal((2, ex.NOISE_FIELD, ex.NOISE_FIELD))
     n = e.coadd_noise_at("000.000", band, 2000, 2000, 2001)[0]
     assert abs(n.var() - 1) < 0.003
     for lag, r in enumerate(ex.COADD_NOISE[band], 1):
+        d = ex.COADD_NOISE_DIAG[band] if lag == 1 else 0.0
         assert abs((n[lag:] * n[:-lag]).mean() - r) < 0.003
         assert abs((n[:, lag:] * n[:, :-lag]).mean() - r) < 0.003
-        assert abs((n[lag:, lag:] * n[:-lag, :-lag]).mean()) < 0.003
+        assert abs((n[lag:, lag:] * n[:-lag, :-lag]).mean() - d) < 0.003
+        assert abs((n[lag:, :-lag] * n[:-lag, lag:]).mean() - d) < 0.003
     big, small = e.coadd_noise_at("000.000", band, 300, 40, 255), e.coadd_noise_at("000.000", band, 310, 37, 51)
     for b, s in zip(big, small):
         assert np.allclose(b[112:163, 99:150], s, atol=1e-3)

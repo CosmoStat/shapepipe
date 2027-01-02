@@ -57,13 +57,18 @@ WING_SIZE = 101
 NOISE_FIELD = 4801
 
 # Correlation of the noise of a Subaru coadd with the pixel 1, 2, ... further
-# along a row or a column; there is none off the two axes. The median of 11
-# coadds in z and 10 in g, read at the high frequencies that the light of faint
-# galaxies does not reach. On the scale of the PSF this noise has 0.87 (z) and
-# 0.90 (g) times the power of white noise, +- 0.02 from coadd to coadd.
+# along a row or a column, and at the four nearest diagonals (COADD_NOISE_DIAG).
+# The median of 36 coadds in z and 80 in g, fitted at |k| >= 1.0 rad/pixel where
+# the light of faint galaxies does not reach. On the scale of the PSF this noise
+# has 0.90 (z) and 0.90 (g) times the power of white noise, +- 0.02 from coadd
+# to coadd.
 COADD_NOISE = {
-    "z": (-0.0592, 0.0449, -0.0271, 0.0107, -0.0031, 0.0010),
-    "g": (-0.0519, 0.0398, -0.0229, 0.0097, -0.0022, 0.0010),
+    "z": (-0.0499, 0.0403, -0.0226, 0.0084, -0.0024, 0.0005),
+    "g": (-0.0498, 0.0402, -0.0220, 0.0087, -0.0023, 0.0008),
+}
+COADD_NOISE_DIAG = {
+    "z": 0.0042,
+    "g": 0.0048,
 }
 # Reach of the filter that gives white noise this correlation [pixels].
 COADD_NOISE_REACH = 8
@@ -204,10 +209,15 @@ def _noise_start(name):
 @functools.lru_cache(maxsize=None)
 def coadd_noise_filter(band, size):
     """``rfft2`` of the filter that turns white noise into a Subaru coadd's
-    (:data:`COADD_NOISE`), for a ``size`` x ``size`` stamp."""
+    (:data:`COADD_NOISE`, :data:`COADD_NOISE_DIAG`), for a ``size`` x ``size`` stamp."""
+    k = 2 * np.pi * np.fft.fftfreq(size)
     lag = np.arange(1, len(COADD_NOISE[band]) + 1)
-    along = 2 * np.cos(2 * np.pi * np.fft.fftfreq(size)[:, None] * lag) @ COADD_NOISE[band]
-    return np.sqrt(1 + along[:, None] + along[None, : size // 2 + 1])
+    along = 2 * np.cos(k[:, None] * lag) @ COADD_NOISE[band]
+    diag = (
+        4 * COADD_NOISE_DIAG[band]
+        * np.cos(k)[:, None] * np.cos(k)[None, : size // 2 + 1]
+    )
+    return np.sqrt(1 + along[:, None] + along[None, : size // 2 + 1] + diag)
 
 
 def with_wing(psfs, offsets, size):
