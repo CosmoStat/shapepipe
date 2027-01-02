@@ -68,9 +68,10 @@ decisions:
       so an object in an overlap is measured once in each tile. [HARDCODED] make_cat keeps
       every row and adds TILE_ID and TILE_UNIQUE_ID (tile_id * 10**6 + NUMBER). The second
       is unique per tile row, so an overlap object gets a different ID in each tile. No config
-      key deduplicates or flags overlap rows. sp_validation removes the duplicates by keeping
-      each object only inside its own tile's nominal box (classification_galaxy_overlap_ra_dec,
-      from TILE_ID and XWIN_WORLD/YWIN_WORLD).
+      key deduplicates or flags overlap rows at per-tile assembly; run-2 HATS publication marks
+      each galaxy row with boolean PRIMARY (survey_publication.primary_overlap_flag), while
+      run-1 workflows cut each tile to its nominal box in sp_validation
+      (classification_galaxy_overlap_ra_dec).
     options:
       no_dedup_in_pipeline:
         label: Ship overlap duplicates; sp_validation cuts each tile to its nominal box
