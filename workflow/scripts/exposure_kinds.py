@@ -14,6 +14,8 @@ disk reclamation (`make_room`), Slurm job execution (`cmd_take`), and status rep
 """
 
 import argparse
+import array
+import ast
 import asyncio
 import contextlib
 import datetime
@@ -23,9 +25,11 @@ import re
 import shutil
 import socket
 import ssl
+import struct
 import subprocess
 import sys
 import time
+import zipfile
 from pathlib import Path
 
 HERE = Path(__file__).resolve().parent
@@ -101,14 +105,64 @@ def parse_visit_line(line):
     return int(tok), folder
 
 
-def discover_subaru_visits(band, folders=None, cert=stage_cadc.CERT, min_chips=1):
+def _read_npz_int_array(path, key="visit"):
+    """Read a 1-D integer array ``key`` from a ``.npz`` archive using stdlib only."""
+    with zipfile.ZipFile(path) as zf:
+        raw = zf.read(f"{key}.npy")
+    if not raw.startswith(b"\x93NUMPY"):
+        raise ValueError(f"{path}: {key}.npy is not a NumPy .npy member")
+    major = raw[6]
+    if major == 1:
+        hlen = struct.unpack_from("<H", raw, 8)[0]
+        offset = 10 + hlen
+    elif major in (2, 3):
+        hlen = struct.unpack_from("<I", raw, 8)[0]
+        offset = 12 + hlen
+    else:
+        raise ValueError(f"{path}: unsupported .npy version {major}")
+    header = ast.literal_eval(raw[10 if major == 1 else 12:offset].decode("latin1").strip())
+    descr = header["descr"]
+    byteorder, kind, size = descr[0], descr[1], int(descr[2:])
+    codes = {("i", 2): "h", ("i", 4): "i", ("i", 8): "q", ("u", 2): "H", ("u", 4): "I", ("u", 8): "Q"}
+    code = codes.get((kind, size))
+    if code is None:
+        raise ValueError(f"{path}: unsupported integer dtype {descr!r} for {key}")
+    vals = array.array(code)
+    vals.frombytes(raw[offset:])
+    if (byteorder == ">" and sys.byteorder == "little") or (
+        byteorder == "<" and sys.byteorder == "big"
+    ):
+        vals.byteswap()
+    return set(vals)
+
+
+def load_visit_allowlist(path):
+    """Load a set of allowed integer visit IDs from a text visit list or a
+    coadd chipmap ``.npz`` archive (``visit`` array)."""
+    path = Path(path)
+    if path.suffix.lower() == ".npz":
+        return _read_npz_int_array(path, "visit")
+    allowed = set()
+    for line in path.read_text().splitlines():
+        parsed = parse_visit_line(line)
+        if parsed is not None:
+            allowed.add(parsed[0])
+    return allowed
+
+
+def discover_subaru_visits(
+    band, folders=None, cert=stage_cadc.CERT, min_chips=1, allowed_visits=None
+):
     """List Subaru visits present in CADC vault folders for ``band``.
 
     Returns sorted ``[(visit_int, folder, n_chips)]``. When a visit appears in
     more than one folder (for example ``wishes_1/SEF/NEP`` and ``Others``), the
-    folder with the most science chips (< 104) wins.
+    folder with the most science chips (< 104) wins. When ``allowed_visits`` is
+    given, only visits in that set are kept (e.g. to drop non-UNIONS equatorial
+    HSC-SSP visits).
     """
     folders = tuple(folders or SUBARU_BAND_FOLDERS[band])
+    allowed = None if allowed_visits is None else set(allowed_visits)
     stage_cadc.check_certificate(cert)
     best = {}  # {visit: (n_chips, folder)}
     for folder in folders:
@@ -117,6 +171,8 @@ def discover_subaru_visits(band, folders=None, cert=stage_cadc.CERT, min_chips=1
             m = _CORR_RE.match(name)
             if m and int(m.group(2)) < SUBARU_N_CHIPS:
                 v = int(m.group(1))
+                if allowed is not None and v not in allowed:
+                    continue
                 counts[v] = counts.get(v, 0) + 1
         for v, n in counts.items():
             if n >= min_chips and (v not in best or n > best[v][0]):
@@ -301,10 +357,12 @@ class SubaruVisitKind(ExposureKind):
             return {}
         band = self.band(cfg)
         folders = self.folders(cfg)
+        footprint = stream_cfg.get("footprint")
+        allowed = load_visit_allowlist(footprint) if footprint else None
         if str(vlist) == "archive":
             cached = out_dir / f"visits_{band}.txt"
             if not cached.is_file():
-                rows = discover_subaru_visits(band, folders)
+                rows = discover_subaru_visits(band, folders, allowed_visits=allowed)
                 write_visit_list(cached, rows)
             vlist = cached
         out = {}
@@ -314,6 +372,8 @@ class SubaruVisitKind(ExposureKind):
             if parsed is None:
                 continue
             visit, folder = parsed
+            if allowed is not None and visit not in allowed:
+                continue
             uid = f"visit_{visit:07d}"
             out[uid] = {"visit": visit, "band": band, "folder": folder or default_folder}
         return dict(sorted(out.items()))
@@ -545,6 +605,10 @@ def main(argv=None):
     p_list.add_argument("--out", required=True, type=Path)
     p_list.add_argument("--folders", default=None, help="Comma-separated vault folders")
     p_list.add_argument("--min-chips", type=int, default=1)
+    p_list.add_argument(
+        "--footprint", default=None, type=Path,
+        help="UNIONS footprint visit list (.txt) or coadd chipmap (.npz) to filter archive visits",
+    )
 
     p_run = sub.add_parser("run-unit", help="Run one non-tile stream unit inside the container")
     p_run.add_argument("unit_config")
@@ -553,9 +617,22 @@ def main(argv=None):
     a = p.parse_args(argv)
     if a.verb == "list-visits":
         folders = a.folders.split(",") if a.folders else None
-        rows = discover_subaru_visits(a.band, folders, min_chips=a.min_chips)
-        write_visit_list(a.out, rows)
-        print(f"[list-visits] {a.band}: {len(rows)} visits -> {a.out}", flush=True)
+        if a.footprint is not None:
+            allowed = load_visit_allowlist(a.footprint)
+            all_rows = discover_subaru_visits(a.band, folders, min_chips=a.min_chips)
+            rows = [r for r in all_rows if r[0] in allowed]
+            dropped = len(all_rows) - len(rows)
+            missing = len(allowed - {r[0] for r in rows})
+            write_visit_list(a.out, rows)
+            print(
+                f"[list-visits] {a.band}: {len(rows)} visits -> {a.out} "
+                f"(dropped {dropped} outside footprint; {missing} footprint visits absent from archive)",
+                flush=True,
+            )
+        else:
+            rows = discover_subaru_visits(a.band, folders, min_chips=a.min_chips)
+            write_visit_list(a.out, rows)
+            print(f"[list-visits] {a.band}: {len(rows)} visits -> {a.out}", flush=True)
         return 0
     if a.verb == "run-unit":
         cfg = run_config.load(REPO / "workflow" / "config.yaml", a.unit_config)

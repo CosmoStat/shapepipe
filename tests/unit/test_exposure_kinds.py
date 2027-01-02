@@ -142,6 +142,49 @@ def test_discover_subaru_visits_picks_folder_with_most_science_chips(mock_vault,
     ]
 
 
+def test_list_visits_and_units_filter_to_unions_footprint(tmp_path, mock_vault, capsys):
+    """UNIONS footprint allowlists (.txt or coadd chipmap .npz) drop non-UNIONS archive visits."""
+    import numpy as np
+
+    for v in (1000, 300462, 310000):
+        mock_vault.files[f"/wishes_1/SEF/Others/CORR-{v:07d}-050.fits"] = b"z"
+
+    # 1. Text allowlist via CLI list-visits --footprint
+    txt_fp = tmp_path / "unions_z.txt"
+    txt_fp.write_text("# comment\n0300462\nvisit_0999999\n")
+    out_txt = tmp_path / "visits_z.txt"
+    rc = exposure_kinds.main([
+        "list-visits", "--band", "z", "--folders", "wishes_1/SEF/Others",
+        "--footprint", str(txt_fp), "--out", str(out_txt),
+    ])
+    assert rc == 0
+    assert out_txt.read_text().splitlines() == [
+        "# visit folder n_chips",
+        "0300462 wishes_1/SEF/Others 1",
+    ]
+    stdout = capsys.readouterr().out
+    assert "dropped 2 outside footprint" in stdout
+    assert "1 footprint visits absent" in stdout
+
+    # 2. Chipmap .npz allowlist via stdlib reader + stream.footprint with visit_list: archive
+    npz_fp = tmp_path / "all_z_chipmaps.npz"
+    np.savez(npz_fp, visit=np.array([300462, 310000, 300462], dtype=np.int32))
+    assert exposure_kinds.load_visit_allowlist(npz_fp) == {300462, 310000}
+
+    cfg_path = _visit_cfg(
+        tmp_path, band="z",
+        stream={
+            "visit_list": "archive",
+            "footprint": str(npz_fp),
+            "folders": ["wishes_1/SEF/Others"],
+        },
+    )
+    cfg = run_config.load(REPO_ROOT / "workflow" / "config.yaml", cfg_path)
+    assert run_config.unresolved(cfg) == []
+    units = exposure_kinds.get(cfg).units(cfg)
+    assert list(units) == ["visit_0300462", "visit_0310000"]
+
+
 def test_stage_unit_tolerates_absent_chips_and_refuses_corrupt_or_missing_visit(
         tmp_path, mock_vault, monkeypatch):
     monkeypatch.setattr(exposure_kinds, "SUBARU_N_CHIPS", 5)

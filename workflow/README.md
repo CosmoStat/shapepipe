@@ -81,7 +81,8 @@ deletes fetched images once finished so the 68 TB survey fits in 1.2 TB.
   lossily compressed copies (1/16 noise quantization; ~24 TB for the survey) for reuse.
 - **Other exposure kinds (`stream.kind`):** the same `sp stream` / `sp stage` / `sp take` /
   `sp status` loop streams individual Subaru HSC visits (`stream.kind: subaru_visit`,
-  `stream.band: g|z`, `stream.visit_list: ...` or `archive`) through
+  `stream.band: g|z`, `stream.visit_list: ...` or `archive`, optional `stream.footprint`
+  visit list or coadd chipmap `.npz` to drop non-UNIONS visits) through
   `workflow/scripts/exposure_kinds.py`. Each visit fetches its 104 science chips via
   `stage_cadc.fetch`, fits `tael`'s 104-chip PSF via `python -m shapepipe.utilities.hsc_visit`
   into `<visit>.npz` and `<visit>_stars.npz` (linked into `<products_dir>/{psf,stars}/` so

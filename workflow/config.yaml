@@ -67,6 +67,8 @@ pythonpath:
 # - band: `g` or `z`, for `subaru_visit`.
 # - visit_list: path to a visit list (`<visit> [<vault_folder>]` per line), or
 #   `archive` to discover visits from `folders` once and cache them under products_dir.
+# - footprint: optional UNIONS visit allowlist (`.txt` visit list or coadd chipmap
+#   `.npz` with a `visit` array) used to drop non-UNIONS visits from `visit_list`.
 # - folders: vault folders searched for raw visit chips (defaults by band).
 # - threads: threads per visit passed to `hsc_visit` (unset: `cpus // each_job`).
 # - fetches: concurrent `sp stage` processes on the stream host (default 2).
@@ -76,6 +78,7 @@ stream:
   kind: tiles
   band:
   visit_list:
+  footprint:
   folders:
   threads:
   fetches: 2
