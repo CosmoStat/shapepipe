@@ -578,7 +578,7 @@ def hsc_psf(psf, offset, scale, b_ln, band="g"):
     of an object's of colour ``b_ln`` about its centre, ``offset`` ``(row, col)``
     from the middle pixel; ``None`` where the stamp has no size to stretch.
     ``scale`` is that of its pixels [arcsec]."""
-    from shapepipe.modules.jax_psf_package.colour_term import hsc_dlnT
+    from tael.colour_term import hsc_dlnT
 
     shape = galsim.hsm.FindAdaptiveMom(galsim.ImageD(psf), strict=False)
     if shape.error_message:
@@ -1212,7 +1212,7 @@ class Ngmix:
             dist, nearest = objects.query(xy)
             sed = None
             if self._sed is not None:
-                from shapepipe.modules.jax_psf_package.colour_term import (
+                from tael.colour_term import (
                     galaxy_fallback_spectral_moments,
                     redden_moments,
                 )

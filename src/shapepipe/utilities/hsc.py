@@ -687,6 +687,25 @@ class _CcdPsfEntry:
     ctx_scale: np.ndarray
     coadd_bbox: tuple
     f_ap12: float = 1.0
+    visit: int = 0
+    # Correction maps over the chip and the stamp that each of them multiplies, of a
+    # model fitted to the whole visit.
+    field: Optional[tuple] = None
+
+    def model(self, x, y):
+        """The model stamp at pixel ``(x, y)`` of the chip."""
+        u, v = (np.array([x, y]) - self.ctx_offset) / self.ctx_scale
+        stamp = np.tensordot(
+            held_monomials(u, v, self.degree, self.basis), self.basis, axes=(0, 0)
+        )
+        if self.field is not None:
+            maps, stamps = self.field
+            rows, cols = maps.shape[1:]
+            # The maps' nodes span the chip from edge to edge, -1 to 1 in u and v.
+            at = [[(v + 1) / 2 * (rows - 1)], [(u + 1) / 2 * (cols - 1)]]
+            amount = [map_coordinates(m, at, order=1, mode="nearest")[0] for m in maps]
+            stamp = stamp + np.tensordot(amount, stamps, axes=(0, 0))
+        return stamp
 
 
 @dataclass
@@ -846,10 +865,14 @@ class HscCoaddPsf:
     ap12_normalize : bool, optional
         Normalize each visit's contribution to equal 12-native-pixel circular
         aperture flux, matching HSC's ``PhotoCalib`` flux scale (default True).
+    visit_psfs : str or os.PathLike, optional
+        Folder of PSF models fitted to all chips of a visit together,
+        ``<visit>.npz`` (:mod:`tael.visit_file`). A visit without a file there keeps
+        the coadd's own model of each chip.
 
     """
 
-    def __init__(self, path, warp_order=3, ap12_normalize=True):
+    def __init__(self, path, warp_order=3, ap12_normalize=True, visit_psfs=None):
         self.path = os.fspath(path)
         self.warp_order = int(warp_order)
         self.ap12_normalize = bool(ap12_normalize)
@@ -991,10 +1014,9 @@ class HscCoaddPsf:
             f_ap12 = ap12_fraction(basis, p0, ap12_cache[ap12_key])
 
             det_val = int(row["detector"])
-            if det_val == 0 and "id" in inp_tab.dtype.names:
-                raw_id = int(row["id"])
-                if raw_id >= 200:
-                    det_val = raw_id % 200
+            raw_id = int(row["id"]) if "id" in inp_tab.dtype.names else 0
+            if det_val == 0 and raw_id >= 200:
+                det_val = raw_id % 200
 
             self.entries.append(
                 _CcdPsfEntry(
@@ -1010,8 +1032,35 @@ class HscCoaddPsf:
                     ctx_scale=ctx_scale,
                     coadd_bbox=coadd_bbox,
                     f_ap12=f_ap12,
+                    visit=raw_id // 200,
                 )
             )
+        if visit_psfs:
+            self._take_visit_psfs(visit_psfs)
+
+    def _take_visit_psfs(self, folder):
+        """Give the chips of each visit that has a file in ``folder`` its model."""
+        from tael.visit_file import read_visit_psf
+
+        for visit in {entry.visit for entry in self.entries}:
+            path = os.path.join(folder, f"{visit}.npz")
+            if not os.path.exists(path):
+                continue
+            chips = read_visit_psf(path)
+            for entry in self.entries:
+                if entry.visit != visit:
+                    continue
+                chip = chips[entry.ccd_id]
+                entry.basis = chip["B_loc"].astype(np.float64)
+                entry.pixstep, entry.degree = chip["sampling"], 2
+                entry.ctx_offset = np.array([chip["polzero1"], chip["polzero2"]])
+                entry.ctx_scale = np.array([chip["polscal1"], chip["polscal2"]])
+                # The first set of maps is the PSF at zero flux, a galaxy's.
+                entry.field = chip["grid"][0].astype(np.float64), chip["stamps"].astype(np.float64)
+                entry.f_ap12 = ap12_fraction(
+                    entry.basis, np.eye(len(entry.basis))[0],
+                    ap12_mask_for(*entry.basis.shape[1:], entry.pixstep),
+                )
 
     @property
     def n_ccds(self):
@@ -1098,10 +1147,7 @@ class HscCoaddPsf:
             if exclude_entries and ei in exclude_entries:
                 continue
 
-            u = (xc - entry.ctx_offset[0]) / entry.ctx_scale[0]
-            v = (yc - entry.ctx_offset[1]) / entry.ctx_scale[1]
-            poly = held_monomials(u, v, entry.degree, entry.basis)
-            model = np.tensordot(poly, entry.basis, axes=(0, 0))
+            model = entry.model(xc, yc)
             wt = self.entry_weight(entry)
 
             ny, nx = model.shape
@@ -1270,11 +1316,16 @@ class HscCoadd:
         Path to an HSC coadd FITS file (WHIGS ``g`` or WISHES ``z``).
     warp_order : int, optional
         Spline interpolation order passed to :class:`HscCoaddPsf` (default 3).
+    visit_psfs : str or os.PathLike, optional
+        Folder of PSF models of whole visits, passed to :class:`HscCoaddPsf`.
 
     """
 
-    def __init__(self, path, warp_order=3):
+    visit_psfs = None
+
+    def __init__(self, path, warp_order=3, visit_psfs=None):
         self.path = os.fspath(path)
+        self.visit_psfs = visit_psfs and os.fspath(visit_psfs)
         self._warp_order = int(warp_order)
         self._psf = None
         self._defect_model = None
@@ -1470,7 +1521,9 @@ class HscCoadd:
     def psf(self):
         """Lazily loaded :class:`HscCoaddPsf` instance."""
         if self._psf is None:
-            self._psf = HscCoaddPsf(self.path, warp_order=self._warp_order)
+            self._psf = HscCoaddPsf(
+                self.path, warp_order=self._warp_order, visit_psfs=self.visit_psfs
+            )
         return self._psf
 
     @property

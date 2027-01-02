@@ -122,7 +122,7 @@ def test_star_fit_in_psf_merges_and_rebuilds_precision(tmp_path):
     """A tar with *.psf files (carrying STAR_FIT)
     populates psfex_stars/<exp> with sky coordinates, fit values, LOO shifts, and
     sf_* kernel attributes sufficient to rebuild (P, u) directly from the HDF5."""
-    from shapepipe.modules.psfex_reg_package import star_fit as sf_fit
+    from tael import star_fit as sf_fit
 
     db = tmp_path / "index.sqlite"
     with sqlite3.connect(db) as con:

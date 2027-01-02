@@ -133,7 +133,7 @@ def test_r_z_and_g_are_fitted_together(backend):
 
 def test_the_g_psf_is_stretched_to_the_colour():
     """T changes as the colour term says, the flux and the centre don't."""
-    from shapepipe.modules.jax_psf_package import colour_term as ct
+    from tael import colour_term as ct
 
     offset, scale = np.array([0.3, -0.4]), 0.168
     psf = galsim.Convolve(

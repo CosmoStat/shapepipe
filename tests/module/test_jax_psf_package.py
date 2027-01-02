@@ -7,8 +7,8 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package.data import _vignet_valid_mask
-from shapepipe.modules.jax_psf_package.gp_kernel import (
+from tael.data import _vignet_valid_mask
+from tael.gp_kernel import (
     BF_X_FAINT,
     STAR_FIELD_SHAPE_PARAMS,
     STAR_FIELD_SIZE_PARAMS,
@@ -19,7 +19,7 @@ from shapepipe.modules.jax_psf_package.gp_kernel import (
     pad_geometry,
     solve_coupled_fisher_gp_padded,
 )
-from shapepipe.modules.jax_psf_package.render import (
+from tael.render import (
     model_basis_derivatives,
     render_lanczos_batch,
 )
@@ -270,7 +270,7 @@ def test_coupled_fisher_gp_correlated_noise_loo_spd():
 
 def test_jacobi_cholesky_with_one_very_noisy_star():
     """Noise variances from 1e-6 to 1e4 on one diagonal, as an edge star brings."""
-    from shapepipe.modules.jax_psf_package.gp_kernel import _jacobi_cholesky
+    from tael.gp_kernel import _jacobi_cholesky
 
     rng = np.random.default_rng(99)
     xy = rng.normal(size=(20, 2))
@@ -285,7 +285,7 @@ def test_assemble_exposure_caps_reserve_stars_independently_of_training(monkeypa
     """A CCD that saturates max_stars_per_ccd training stars still keeps its
     held-out reserve stars (capped independently), without changing the chosen
     training stars."""
-    from shapepipe.modules.jax_psf_package import data as jdata
+    from tael import data as jdata
 
     def _fake_block(n, offset):
         rng = np.random.default_rng(offset)

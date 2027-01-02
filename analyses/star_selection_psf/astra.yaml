@@ -47,6 +47,8 @@ decisions:
       dip below 0.8 of its own height (else the highest peak). Only unflagged, unmasked objects place
       the locus (the veto, the third argument of hsm_t_rel). size_locus reports each CCD's locus in
       windowed size, at magnitude 19 of a line of relative slope -0.012 per magnitude, for the log.
+      The pixel-PSF fit in tael.pixel_field further enforces MIN_GOLDEN_PER_CCD = 5 and
+      UNSURE_SIZE_VAR = 100.0.
       Values: MASK:star_selection.FLAGS = "== 0"; MASK:star_selection.IMAFLAGS_ISO = "== 0";
       MASK:star_selection.MAG_AUTO = ["> 18.", "< 23.0"]; MASK:star_selection.SNR_WIN = ">= 20.";
       MASK:star_selection.hsm_t_rel(VIGNET,MAG_AUTO,FLAGS+IMAFLAGS_ISO+MASK_EXT) = "< 0.18";
@@ -55,8 +57,7 @@ decisions:
       LOCUS_DIP_FRACTION = 0.8; LOCUS_T_SLOPE = -0.012;
       LOCUS_T_MAG_PIVOT = 19.0; LOCUS_T_MAG_MIN = 18.0; LOCUS_T_MAG_MAX = 20.5;
       SINGLE_MIN_SEP_ARCSEC = 4.0; CANDIDATE_MIN_SEP_ARCSEC = 2.5; GAIA_PAIR_VETO_ARCSEC = 2.0;
-      GOLDEN_MAG_MAX = 22.5; GOLDEN_HSM_T_REL_MAX = 0.12;
-      MIN_GOLDEN_PER_CCD = 5; UNSURE_SIZE_VAR = 100.0.
+      GOLDEN_MAG_MAX = 22.5; GOLDEN_HSM_T_REL_MAX = 0.12.
     options:
       noise_aware_size_locus:
         label: Windowed size within 4 sigma of a noise-aware locus on the lowest distinct peak, mag 18-22.5
@@ -250,7 +251,7 @@ decisions:
       pixel_fisher_gp:
         label: 40-CCD pixel-Fisher empirical-Bayes + cross-CCD GP regularisation (stack-5)
         description: >-
-          Stage-2 empirical-Bayes pixel-Fisher GP regularisation in jax_psf_package
+          Stage-2 empirical-Bayes pixel-Fisher GP regularisation in tael
           (feat/jax-psf-rung2-nonaffine 24283272 / feat/stack5-unified-psf), replacing
           post-hoc PSFEx polynomial shrinkage with direct pixel-level joint 40-CCD inference
           and calibrated per-target Sigma_PSF(x).
@@ -310,7 +311,7 @@ decisions:
     rationale: >-
       The committed PSF, stack5, fits only a per-exposure brighter-fatter size slope (bf_T)
       in the flux-linear coordinate x_bf(mag) proportional to 10^(-0.4 (mag - mag_0)) and
-      holds the per-exposure ellipticity slopes (bf_g1, bf_g2) at zero (gp_kernel.py).
+      holds the per-exposure ellipticity slopes (bf_g1, bf_g2) at zero (tael.gp_kernel).
       Evaluating the electrostatic charge-deflection correction linearly in flux saturates
       smoothly as F -> 0 for faint lensing galaxies, avoiding the 2.76x overshoot of linear
       magnitude extrapolation at mag = 23. Fitting per-exposure ellipticity slopes added
@@ -350,7 +351,7 @@ decisions:
       then has the light of held-out stars within 3% out to 3.7 arcsec; with that part taken off as
       sky it lacks 13% at 3.0 to 3.4 arcsec and 23% at 3.4 to 3.7. On 107 exposures the area is
       0.17 +- 0.01% smaller than with the background map alone, and rho_1 is the same.
-      The radius is SKY_MIN_RADIUS in pixel_field.py.
+      The radius is SKY_MIN_RADIUS in tael.pixel_field.
     options:
       per_star_outskirts:
         label: Clipped mean of the star's own stamp beyond 18 pixels, PSF subtracted, less the part that grows with flux

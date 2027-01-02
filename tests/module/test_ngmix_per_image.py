@@ -708,7 +708,7 @@ def test_distant_per_image_detection_uses_faint_fallback_psf_colour(field, tmp_p
     """A detection farther than 1 arcsec from its nearest tile object does not
     inherit that neighbour's PSF colour; it receives the faint-end (r = 25)
     fallback colour moments."""
-    from shapepipe.modules.jax_psf_package.colour_term import (
+    from tael.colour_term import (
         MW_DUST_DBLN_HSC_G_PER_EBV,
         MW_DUST_DBLN_HSC_Z_PER_EBV,
         MW_DUST_DBLN_PER_EBV,

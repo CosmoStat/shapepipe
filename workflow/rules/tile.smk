@@ -81,7 +81,7 @@ def tile_hsc_bands(tile):
 
 
 def hsc_env(tile):
-    """SP_HSC_Z_DIR and SP_HSC_G_DIR for `tile`.
+    """SP_HSC_Z_DIR, SP_HSC_G_DIR and SP_HSC_VISIT_PSF_DIR for `tile`.
 
     When the campaign sets a band's folder, every tile gets a non-empty path so
     ngmix writes the same columns for final_cat_merge. A tile without the band
@@ -89,8 +89,9 @@ def hsc_env(tile):
     never opens a coadd that a shared directory happens to hold.
     """
     has = tile_hsc_bands(tile)
-    return {f"SP_HSC_{b.upper()}_DIR": folder if b in has or not folder
-            else f"{tile_dir(tile)}/no_hsc_{b}" for b, folder in HSC_DIRS.items()}
+    return {"SP_HSC_VISIT_PSF_DIR": HSC_VISIT_PSF_DIR,
+            **{f"SP_HSC_{b.upper()}_DIR": folder if b in has or not folder
+               else f"{tile_dir(tile)}/no_hsc_{b}" for b, folder in HSC_DIRS.items()}}
 
 
 def photometry_env(tile):

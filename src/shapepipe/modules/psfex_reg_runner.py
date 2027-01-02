@@ -1,7 +1,7 @@
 """PSFEX REGULARIZATION RUNNER.
 
 Fits one PSF model to the pixels of the stars of all of an exposure's CCDs
-(:mod:`~shapepipe.modules.jax_psf_package`), without PSFEx, and writes it as one
+(:mod:`tael`), without PSFEx, and writes it as one
 ``.psf`` file a CCD, in PSFEx's format.
 """
 
@@ -57,8 +57,12 @@ def use_given_models(given_dir, star_path, output_psf_dir):
 
 
 def fit_psf(train_paths, reserve_paths, output_psf_dir, prior_mode, gaia_cat, backend):
-    """Fit an exposure's PSF, on the job's JAX server where it has one
-    (``SP_JAX_SERVER``), and return the fit's summary."""
+    """Fit an exposure's PSF via :mod:`tael`, on the job's JAX server where it
+    has one (``SP_JAX_SERVER``), and return the fit's summary.
+
+    @sc [decision:star_selection_psf.psf_brighter_fatter]
+    @sc [decision:star_selection_psf.psf_star_background]
+    """
     server = os.environ.get("SP_JAX_SERVER", "")
     request = dict(
         train_paths=train_paths, reserve_paths=reserve_paths,
@@ -71,7 +75,7 @@ def fit_psf(train_paths, reserve_paths, output_psf_dir, prior_mode, gaia_cat, ba
         return gpu_server.submit_to_server(
             gpu_server._choose_socket(server), {"op": "psf", **request}
         )
-    from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
+    from tael.pipeline import run_standalone_rung2_exposure
 
     return run_standalone_rung2_exposure(**request)
 

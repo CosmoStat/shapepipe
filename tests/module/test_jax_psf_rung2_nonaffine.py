@@ -12,26 +12,26 @@ import jax.numpy as jnp
 
 jax.config.update("jax_enable_x64", True)
 
-from shapepipe.modules.jax_psf_package.colour_term import (
+from tael.colour_term import (
     MEGACAM_CALIBRATED,
     gaia_star_spectral_moments,
 )
-from shapepipe.modules.jax_psf_package.chromatic import (
+from tael.chromatic import (
     REF_BLN_MEAN_PSF_STAR,
     observing_geometry,
     predict_physical_chromatic_moments,
 )
-from shapepipe.modules.jax_psf_package.data import ARCMIN, ExposureData
-from shapepipe.modules.jax_psf_package.gp_kernel import (
+from tael.data import ARCMIN, ExposureData
+from tael.gp_kernel import (
     BF_X_FAINT,
     flux_linear_bf_coord,
 )
-from shapepipe.modules.jax_psf_package.pipeline import run_standalone_rung2_exposure
-from shapepipe.modules.jax_psf_package.render import (
+from tael.pipeline import run_standalone_rung2_exposure
+from tael.render import (
     jax_adaptive_moments,
     render_lanczos_batch,
 )
-from shapepipe.modules.jax_psf_package.pixel_field import (
+from tael.pixel_field import (
     Rung2NonAffineConfig,
     _ellipticity_part_jax,
     fit_rung2_nonaffine_exposure,
@@ -41,7 +41,7 @@ from shapepipe.modules.psfex_interp_package.psfex_interp import (
     PSFExInterpolator,
     native_psf_stamps,
 )
-from shapepipe.modules.psfex_reg_package import psfex_reg as R
+from tael import psfex_reg as R
 
 
 def _moffat_with_nonaffine(
@@ -695,7 +695,7 @@ def test_leftover_sky_falls_back_when_few_stars_have_unmasked_outskirts():
 def test_bf_fits_size_slope_only():
     """Stage-2 brighter-fatter fits only the per-exposure size slope bf_T and holds
     the ellipticity slopes (bf_g1, bf_g2) at zero, with or without a colour term."""
-    from shapepipe.modules.jax_psf_package.gp_kernel import solve_stage2_fisher_gp
+    from tael.gp_kernel import solve_stage2_fisher_gp
 
     rng = np.random.default_rng(7)
     n_tr, n_te = 240, 20
@@ -740,8 +740,8 @@ def test_bf_fits_size_slope_only():
 def test_a_chip_keeps_the_slope_of_its_psf_size():
     """Chips across which ln(PSF area) runs by +-0.015, one each way, keep at least three
     quarters of that slope with 20 stars a chip."""
-    from shapepipe.modules.jax_psf_package import gp_kernel
-    from shapepipe.modules.psfex_reg_package import psfex_reg as R
+    from tael import gp_kernel
+    from tael import psfex_reg as R
 
     rng = np.random.default_rng(0)
     slope = 0.015
@@ -769,8 +769,8 @@ def test_a_chip_keeps_the_slope_of_its_psf_size():
 def test_added_size_offset_bins_anchors_zero_point_to_golden_stars():
     """Free per-magnitude-bin size offsets absorb a size bias on added (~single)
     stars while keeping the predicted PSF size anchored to golden stars."""
-    from shapepipe.modules.jax_psf_package.gp_kernel import solve_stage2_fisher_gp
-    from shapepipe.modules.jax_psf_package.pixel_field import ADDED_SIZE_OFFSET_BINS
+    from tael.gp_kernel import solve_stage2_fisher_gp
+    from tael.pixel_field import ADDED_SIZE_OFFSET_BINS
 
     rng = np.random.default_rng(19)
     n_gold, n_add, n_te = 120, 180, 20
@@ -818,7 +818,7 @@ def test_added_size_offset_bins_anchors_zero_point_to_golden_stars():
 def test_cap_stars_per_ccd_golden_first_and_mag_chi2():
     """Golden-first capping never drops golden stars below the cap and fills the
     remainder with added stars deterministically."""
-    from shapepipe.modules.jax_psf_package.pixel_field import (
+    from tael.pixel_field import (
         cap_stars_per_ccd_golden_first,
         mag_calibrated_chi2_pass,
     )

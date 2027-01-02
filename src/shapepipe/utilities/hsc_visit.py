@@ -1,0 +1,271 @@
+"""THE PSF OF ONE SUBARU VISIT, FITTED TO ITS STARS ON ALL CHIPS TOGETHER.
+
+Reads the calibrated chips of a visit, ``CORR-<visit>-<chip>.fits``, cuts out the
+single stars of Gaia DR4, and fits tael's model of the whole camera to them::
+
+    python -m shapepipe.utilities.hsc_visit --band g --visit 261150 \\
+        --chips-dir CHIPS --gaia gaia_dr4_unions.h5 \\
+        --out-psf 261150.npz --out-stars 261150_stars.npz --threads 8
+
+``--out-psf`` is what :class:`~shapepipe.utilities.hsc.HscCoaddPsf` reads from its
+``visit_psfs`` folder. ``--out-stars`` is enough to fit the visit again, or to test
+its PSF, without the images: every array has one row per star, in pixels and axes of
+the star's own chip. Each file is written under another name and renamed, the PSF
+last, so a PSF on disk means that the visit is done. Nothing is fetched.
+"""
+
+import argparse
+import json
+import os
+import re
+from concurrent.futures import ProcessPoolExecutor
+from functools import partial
+from pathlib import Path
+
+import numpy as np
+from astropy.io import fits
+from astropy.time import Time
+from astropy.wcs import WCS
+from scipy.ndimage import gaussian_filter, maximum_filter
+
+from shapepipe.pipeline.str_handler import GAIA_DR4_EPOCH, NSS_GALAXY_CANDIDATE
+from shapepipe.utilities.gaia import stars_near
+from shapepipe.utilities.hsc import held_monomials
+
+STAMP = 51
+HALF = STAMP // 2
+_Y, _X = np.mgrid[:STAMP, :STAMP] - HALF
+_R = np.hypot(_X, _Y)
+
+# A chip's extensions, by place: those of z have no names.
+IMAGE, MASK, VARIANCE = 1, 2, 3
+
+# A pixel in one of these planes of a chip's mask is not used.
+BAD_PLANES = ("BAD", "SAT", "EDGE", "CR", "NO_DATA", "SUSPECT", "INTRP", "UNMASKEDNAN")
+
+# Gaia's single stars: fainter than saturation in a visit, moving as no galaxy does
+# [mas/yr], no other source so close [arcsec], and a color the PSF's laws cover.
+GMAX_SATURATED = 17.5
+MIN_MOTION = 3.0
+MIN_SEPARATION = 4.0
+BP_RP = (0.6, 2.9)
+
+MIN_SNR = 20.0
+# The image may be this far [pixels] from Gaia's place: a chip's own astrometry is off
+# by 0.1 arcsec, and more means that something else was measured.
+MAX_SHIFT = 2.0
+
+
+def single_stars(gaia, ra, dec, year):
+    """Gaia DR4's single stars around the positions ``ra``, ``dec``, where they were in ``year``."""
+    names = ("ra", "dec", "pmra", "pmdec", "phot_g_mean_mag", "bp_rp",
+             "nss_flags", "veto_cut_a", "sep2_arcsec")
+    s = dict(zip(names, stars_near(gaia, ra, dec, names)))
+    keep = (
+        (s["veto_cut_a"] == 0)
+        & (s["nss_flags"] & NSS_GALAXY_CANDIDATE == 0)
+        & (np.hypot(s["pmra"], s["pmdec"]) > MIN_MOTION)
+        & (s["sep2_arcsec"] > MIN_SEPARATION)
+        & (s["phot_g_mean_mag"] > GMAX_SATURATED)
+        & (s["bp_rp"] > BP_RP[0]) & (s["bp_rp"] < BP_RP[1])
+    )
+    s = {k: v[keep].astype(np.float64) for k, v in s.items()}
+    moved = (year - GAIA_DR4_EPOCH) / 3.6e6
+    return {
+        "ra": s["ra"] + s["pmra"] * moved / np.cos(np.radians(s["dec"])),
+        "dec": s["dec"] + s["pmdec"] * moved,
+        "mag": s["phot_g_mean_mag"],
+        "bp_rp": s["bp_rp"],
+    }
+
+
+def _moments(stamp):
+    """Adaptive moments: g1, g2, area T, and the place of the center from the middle."""
+    import galsim
+
+    m = galsim.hsm.FindAdaptiveMom(
+        galsim.ImageD(np.ascontiguousarray(stamp, np.float64)), strict=False
+    )
+    if m.moments_status != 0:
+        return np.full(5, np.nan)
+    s = m.observed_shape
+    middle = (np.array(stamp.shape[::-1]) + 1) / 2
+    return np.array([
+        s.g1, s.g2, 2.0 * m.moments_sigma**2 / np.sqrt(1.0 - s.e**2),
+        m.moments_centroid.x - middle[0], m.moments_centroid.y - middle[1],
+    ])
+
+
+def _has_neighbor(stamp, noise):
+    """Whether another object peaks between 5 and 18 pixels from the star."""
+    smooth = gaussian_filter(stamp, 1.5)
+    peak = (smooth == maximum_filter(smooth, 5)) & (_R > 5.0) & (_R < 18.0)
+    peak &= smooth > 5.0 * noise / (3.0 * np.pi**0.5)
+    return bool((peak & (smooth > 0.003 * smooth[HALF, HALF])).any())
+
+
+def _stored_psf(hdul):
+    """Subaru's own PSFEx model of a chip: a function of the pixel position that gives
+    its moments, in the chip's pixels."""
+    head = hdul[0].header
+    first = int(head["AR_HDU"]) - 1
+    index = hdul[first].data
+    meta, model = (
+        hdul[first + int(r["cat.archive"])].data[int(r["row0"])]
+        for part in (0, 1)
+        for r in index[(index["id"] == int(head["PSF_ID"])) & (index["cat.persistable"] == part)][:1]
+    )
+    nx, ny, n = (int(v) for v in model["_size"][:3])
+    basis = np.asarray(model["_comp"], np.float64)[: n * ny * nx].reshape(n, ny, nx)
+    step, degree = float(meta["_pixstep"]), int(model["degree"])
+    zero, scale = (np.array(model[k], np.float64) for k in ("_context_first", "_context_second"))
+
+    def moments(xy):
+        u, v = (xy - zero) / scale
+        g1, g2, area, *_ = _moments(np.tensordot(held_monomials(u, v, degree, basis), basis, (0, 0)))
+        return g1, g2, area * step**2
+
+    return moments
+
+
+def _pixels_of(wcs, ra, dec, shape):
+    """Where stars lie on a chip, and NaN for those off it. The distortion can only be
+    inverted near the chip, so its linear part chooses the stars first."""
+    x, y = wcs.wcs_world2pix(ra, dec, 0)
+    near = (x > -400) & (x < shape[1] + 400) & (y > -400) & (y < shape[0] + 400)
+    xy = np.full((len(ra), 2), np.nan)
+    if near.any():
+        xy[near] = np.column_stack(wcs.all_world2pix(ra[near], dec[near], 0))
+    return xy
+
+
+def _axes_on_sky(wcs, xy):
+    """d(sky)/d(pixel) at each position, in arcsec to the east and the north: (n, 2, 2)."""
+    ra, dec = (
+        np.reshape(c, (3, -1))
+        for c in wcs.all_pix2world(np.concatenate([xy, xy + [1, 0], xy + [0, 1]]), 0).T
+    )
+    east = ((ra[1:] - ra[0] + 180.0) % 360.0 - 180.0) * np.cos(np.radians(dec[0]))
+    return 3600.0 * np.stack([east, dec[1:] - dec[0]]).transpose(2, 0, 1)
+
+
+def cut_stars(path, gaia):
+    """The usable stars of one chip: one dict of arrays with a row per star, or ``None``."""
+    with fits.open(path) as hdul:
+        image = hdul[IMAGE].data.astype(np.float64)
+        variance = hdul[VARIANCE].data.astype(np.float64)
+        head = hdul[MASK].header
+        planes = sum(1 << head[f"MP_{p}"] for p in BAD_PLANES if f"MP_{p}" in head)
+        good = (hdul[MASK].data.astype(np.int64) & planes) == 0
+        wcs = WCS(hdul[IMAGE].header)
+        stored = _stored_psf(hdul)
+    good &= np.isfinite(image) & (variance > 0)
+
+    expected = _pixels_of(wcs, gaia["ra"], gaia["dec"], image.shape)
+    rows = []
+    for i in np.flatnonzero(np.isfinite(expected).all(1)):
+        column, row = np.floor(expected[i] + 0.5).astype(int)
+        if min(column, row) < HALF or column + HALF >= image.shape[1] or row + HALF >= image.shape[0]:
+            continue
+        box = np.s_[row - HALF : row + HALF + 1, column - HALF : column + HALF + 1]
+        ok, var = good[box], variance[box]
+        ring = ok & (_R > 19.0) & (_R < 25.5)
+        if not ok[_R <= 8.0].all() or ring.sum() <= 100:
+            continue
+        stamp = np.where(ok, image[box] - np.median(image[box][ring]), 0.0)
+        sky = np.median(var[ok])
+        if _has_neighbor(stamp, sky**0.5):
+            continue
+        disk = _R <= 10.0
+        snr = stamp[disk].sum() / var[disk & ok].sum() ** 0.5
+        if not snr > MIN_SNR:
+            continue
+        star = _moments(stamp)
+        if not (np.abs(star[3:]) < MAX_SHIFT).all():
+            continue
+        xy = np.array([column, row]) + star[3:]
+        rows.append({
+            "gaia": i, "vignet": stamp.astype(np.float32), "good": ok, "pos": xy,
+            "offset": star[3:], "expected": expected[i], "sky_std": sky**0.5, "snr": snr,
+            "moments": star[:3], "subaru_psf": stored(xy),
+            # The variance above the sky's is the star's light over the gain.
+            "light": np.array([
+                (stamp[c] ** 2).sum(), (stamp[c] * (var[c] - sky)).sum()
+            ]) if (c := (_R <= 6.0) & ok & (stamp > 20.0 * sky**0.5)).any() else np.zeros(2),
+        })
+    if not rows:
+        return None
+    chip = {k: np.array([r[k] for r in rows]) for k in rows[0]}
+    light, variance_of_light = chip.pop("light").sum(0)
+    chip["gain"] = np.full(len(rows), light / variance_of_light if variance_of_light > 0 else np.nan)
+    chip["ccd"] = np.full(len(rows), int(re.search(r"-(\d+)\.fits$", str(path))[1]))
+    chip["axes_on_sky"] = _axes_on_sky(wcs, chip["pos"])
+    which = chip.pop("gaia")
+    return {**chip, **{k: v[which] for k, v in gaia.items()}}
+
+
+def visit_stars(visit, chips_dir, gaia, threads):
+    """The stars of a visit's chips in ``chips_dir``, and the first chip's header."""
+    paths = [
+        p for p in sorted(Path(chips_dir).glob(f"CORR-{visit:07d}-*.fits"))
+        if int(p.stem.split("-")[2]) < 104  # the guide and focus chips follow
+    ]
+    if not paths:
+        raise FileNotFoundError(f"no CORR-{visit:07d}-*.fits in {chips_dir}")
+    middles = []
+    for p in paths:
+        with fits.open(p) as hdul:
+            shape = hdul[IMAGE].shape
+            middles.append(WCS(hdul[IMAGE].header).all_pix2world(shape[1] / 2, shape[0] / 2, 0))
+    header = fits.getheader(paths[0])
+    year = Time(float(header["MJD"]), format="mjd").jyear
+    stars = single_stars(gaia, *np.array(middles, dtype=float).T, year)
+    with ProcessPoolExecutor(threads) as pool:
+        chips = [c for c in pool.map(partial(cut_stars, gaia=stars), paths) if c]
+    out = {k: np.concatenate([c[k] for c in chips]) for k in chips[0]}
+    out["gain"] = np.where(np.isfinite(out["gain"]), out["gain"], np.nanmedian(out["gain"]))
+    return out, {k: str(v) for k, v in header.items() if k not in ("", "COMMENT", "HISTORY")}, len(paths)
+
+
+def fit(visit, band, stars):
+    """tael's model of all chips, without its color term: the PSF's dependence on color
+    is applied to the coadd's PSF."""
+    from tael import hsc_nonaffine_config, jax_nonaffine_star_fields
+    from tael.data import build_camera_exposure
+
+    exposure = build_camera_exposure(
+        visit, ccd=stars["ccd"], vignets_local=stars["vignet"], masks_local=stars["good"],
+        pos_ccd=stars["pos"], offsets_local=stars["offset"], sky_std=stars["sky_std"],
+        gain=stars["gain"], snr=stars["snr"], mag=stars["mag"], ra=stars["ra"], dec=stars["dec"],
+    )
+    return jax_nonaffine_star_fields(exposure, hsc_nonaffine_config(band, chromatic_mode="none"))
+
+
+def main(argv=None):
+    parser = argparse.ArgumentParser(description=__doc__.split("\n")[0])
+    parser.add_argument("--band", required=True, choices=("g", "z"))
+    parser.add_argument("--visit", required=True, type=int)
+    parser.add_argument("--chips-dir", required=True, type=Path)
+    parser.add_argument("--gaia", required=True, help="Gaia DR4 over the survey (.h5)")
+    parser.add_argument("--out-psf", required=True, type=Path)
+    parser.add_argument("--out-stars", required=True, type=Path)
+    parser.add_argument("--threads", type=int, default=1)
+    a = parser.parse_args(argv)
+    os.environ["SP_THREADS"] = str(a.threads)  # the cores tael gives to JAX
+
+    stars, header, n_chips = visit_stars(a.visit, a.chips_dir, a.gaia, a.threads)
+    partial_file = a.out_stars.with_name(f".{a.out_stars.name}.part.npz")
+    np.savez_compressed(
+        partial_file, visit=a.visit, band=a.band, header=json.dumps(header), **stars
+    )
+    os.replace(partial_file, a.out_stars)
+    print(f"{a.visit}: {len(stars['ccd'])} stars on {n_chips} chips", flush=True)
+
+    from tael.visit_file import write_visit_psf
+
+    write_visit_psf(a.out_psf, a.visit, a.band, fit(a.visit, a.band, stars),
+                    stars="Gaia DR4", n_stars=len(stars["ccd"]))
+
+
+if __name__ == "__main__":
+    main()

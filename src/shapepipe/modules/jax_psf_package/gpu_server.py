@@ -77,9 +77,7 @@ def _dispatch_request(req: dict) -> dict:
     """Execute one RPC request in-process."""
     op = str(req.get("op", "psf")).strip().lower()
     if op == "psf":
-        from shapepipe.modules.jax_psf_package.pipeline import (
-            run_standalone_rung2_exposure,
-        )
+        from tael.pipeline import run_standalone_rung2_exposure
 
         return run_standalone_rung2_exposure(
             train_paths=req["train_paths"],

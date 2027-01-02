@@ -146,6 +146,7 @@ def tile_photometry_runner(
     tile_dash = tile_name_dash(file_number_string)
     want_r_psf = bool(bands and ccds is not None and "r" in bands and len(cat["XWIN_WORLD"]))
     hsc_tasks = [(band, folder) for band in HSC_BANDS if (folder := _opt(f"HSC_{band.upper()}_DIR"))]
+    visit_psfs = _opt("HSC_VISIT_PSF_DIR") or None
 
     def _compute_r_psf():
         ccd_size = [int(v) for v in option("CCD_SIZE").split(",")]
@@ -170,6 +171,7 @@ def tile_photometry_runner(
                 prepare_hsc(
                     cat, file_number_string, band, folder, prepared_dir,
                     headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
+                    visit_psfs=visit_psfs,
                 )
             r_psf = r_psf_fut.result()
     else:
@@ -177,6 +179,7 @@ def tile_photometry_runner(
             prepare_hsc(
                 cat, file_number_string, band, folder, prepared_dir,
                 headers_path=headers, gaia_cat=_opt("GAIA_STAR_CAT"),
+                visit_psfs=visit_psfs,
             )
         if want_r_psf:
             r_psf = _compute_r_psf()

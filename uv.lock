@@ -1,5 +1,5 @@
 version = 1
-revision = 3
+revision = 5
 requires-python = ">=3.12"
 resolution-markers = [
     "python_full_version >= '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
@@ -16,7 +16,7 @@ name = "accessible-pygments"
 version = "0.0.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pygments" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bc/c1/bbac6a50d02774f91572938964c582fff4270eee73ab822a4aeea4d8b11b/accessible_pygments-0.0.5.tar.gz", hash = "sha256:40918d3e6a2b619ad424cb91e556bd3bd8865443d9f22f1dcdf79e33c8046872", size = 1377899, upload-time = "2024-05-10T11:23:10.216Z" }
 wheels = [
@@ -46,14 +46,14 @@ name = "aiohttp"
 version = "3.14.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiohappyeyeballs", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "aiosignal", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "attrs", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "frozenlist", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "multidict", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "propcache", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "yarl", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "aiohappyeyeballs" },
+    { name = "aiosignal" },
+    { name = "attrs" },
+    { name = "frozenlist" },
+    { name = "multidict" },
+    { name = "propcache" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
+    { name = "yarl" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6c/4c/bdccd81e9ee225b69c60e7766c9a5b05364f118f4d383713b89a682d772d/aiohttp-3.14.5.tar.gz", hash = "sha256:5558a7f5a05af9ecf744af91e5baefc436f93c9333e656c27ec253f9a6bbe178", size = 8078052, upload-time = "2026-10-11T01:05:12.408Z" }
 wheels = [
@@ -146,8 +146,8 @@ name = "aiosignal"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "frozenlist", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "frozenlist" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/61/62/06741b579156360248d1ec624842ad0edf697050bbaf7c3e46394e106ad1/aiosignal-1.4.0.tar.gz", hash = "sha256:f47eecd9468083c2029cc99945502cb7708b082c232f9aca65da147157b251c7", size = 25007, upload-time = "2025-07-03T22:54:43.528Z" }
 wheels = [
@@ -186,8 +186,8 @@ name = "anyio"
 version = "4.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "idna", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "idna" },
+    { name = "typing-extensions", marker = "python_full_version < '3.15'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a1/98/7e457a3b014976887a050561955c0b76e1e7e2d6e27b78ecef2ef80518f2/anyio-4.16.0.tar.gz", hash = "sha256:59bb03251907983d1603d27c3087ddb1e93299ea2163adcdba37899a4fb12ffb", size = 310971, upload-time = "2026-11-01T11:20:07.282Z" }
 wheels = [
@@ -199,7 +199,7 @@ name = "argon2-cffi"
 version = "25.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "argon2-cffi-bindings", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "argon2-cffi-bindings" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0e/89/ce5af8a7d472a67cc819d5d998aa8c82c5d860608c4db9f46f1162d7dab9/argon2_cffi-25.1.0.tar.gz", hash = "sha256:694ae5cc8a42f4c4e2bf2ca0e64e51e23a040c6a517a85074683d3959e1346c1", size = 45706, upload-time = "2025-06-03T06:55:32.073Z" }
 wheels = [
@@ -211,7 +211,7 @@ name = "argon2-cffi-bindings"
 version = "26.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cffi" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/76/3b/f7bd1daac24c7017b6d09d05c56bb3f71aaae76b2ac4234ed2c00e0dd2d2/argon2_cffi_bindings-26.2.0.tar.gz", hash = "sha256:f21ab89bb9850f32b9ca038d9961424bb0d3669d579cbbbfed068cffa6fc0643", size = 1792536, upload-time = "2026-11-13T07:16:40.386Z" }
 wheels = [
@@ -242,8 +242,8 @@ name = "arrow"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "python-dateutil", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tzdata", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "python-dateutil" },
+    { name = "tzdata" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b9/33/032cdc44182491aa708d06a68b62434140d8c50820a087fac7af37703357/arrow-1.4.0.tar.gz", hash = "sha256:ed0cc050e98001b8779e84d461b0098c4ac597e88704a655582b21d116e526d7", size = 152931, upload-time = "2025-10-18T17:46:46.761Z" }
 wheels = [
@@ -255,11 +255,11 @@ name = "astropy"
 version = "8.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy-iers-data", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyerfa", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy-iers-data" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pyerfa" },
+    { name = "pyyaml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/64/4a/38a84e2a73cffab7469c46daf044edd48a1ed5dfaf084f016fe7df52cf2b/astropy-8.0.3.tar.gz", hash = "sha256:ac61e25a291a45c1611e7d21cee42bd93484febafe3bc62ecb90d2f56aba9e3f", size = 7199272, upload-time = "2026-11-17T22:41:59.732Z" }
 wheels = [
@@ -282,8 +282,8 @@ name = "astroscrappy"
 version = "1.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4e/79/47728f40cdb7b75238a673db83825fedb4cd7db7f44106110c25df6e5420/astroscrappy-1.3.0.tar.gz", hash = "sha256:b868079d3e9a2a83f02e2a22a4074fdf2bf115ce3d3038575e6170235c3bf2ca", size = 562575, upload-time = "2025-10-31T15:24:12.725Z" }
 wheels = [
@@ -327,8 +327,8 @@ name = "authlib"
 version = "1.9.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "joserfc", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cryptography" },
+    { name = "joserfc" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fe/90/66bac4268b50e1c8add4ee9a3173aaf978d211c882db059feaa3cb3d7f3b/authlib-1.9.11.tar.gz", hash = "sha256:be5949a75d1b6c561098f2d4c79bba58ccfd162efdf94848331378c75de99636", size = 184519, upload-time = "2026-12-02T15:18:09.582Z" }
 wheels = [
@@ -349,8 +349,8 @@ name = "beautifulsoup4"
 version = "4.15.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "soupsieve", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "soupsieve" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/43/65/318323f98dbee45d42dff61d8f047181bc6f2268a9068cfad035a46be5af/beautifulsoup4-4.15.0.tar.gz", hash = "sha256:288e3ca7d54b06f2ac191970bc275c1939cb46d450b255bf6718b04aa37ab4f7", size = 632571, upload-time = "2026-06-07T16:44:20.453Z" }
 wheels = [
@@ -362,8 +362,8 @@ name = "build"
 version = "1.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyproject-hooks", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "packaging" },
+    { name = "pyproject-hooks" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bd/67/4898a44ea4f3f8e213b0954ec0aa0a16971d62a6212d6ea3931e97115b99/build-1.6.1.tar.gz", hash = "sha256:51cc11666391ab6f092070437ac747002ff46f3e4113a3622177ee6b488bfc53", size = 113427, upload-time = "2026-09-10T07:56:00.417Z" }
 wheels = [
@@ -375,12 +375,12 @@ name = "cadcutils"
 version = "1.6.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "distro", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "lxml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyopenssl", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "setuptools", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "distro" },
+    { name = "lxml" },
+    { name = "packaging" },
+    { name = "pyopenssl" },
+    { name = "requests" },
+    { name = "setuptools" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fe/44/4964823c72c9e6a93e26de0118cead37fa3c3600b4677f0c06788c903c80/cadcutils-1.6.2.tar.gz", hash = "sha256:6e2d7822756d48a363bc5f857cd717f80aab760554df86518b957f8826a7a906", size = 94673, upload-time = "2026-06-22T17:35:47.303Z" }
 wheels = [
@@ -392,10 +392,10 @@ name = "camb"
 version = "2.0.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sympy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "scipy" },
+    { name = "sympy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e7/79/6c8bd6e12ee52f61a5cfe6521feb3a5cd30060a32fde55f57245c97eddc5/camb-2.0.5.tar.gz", hash = "sha256:9faae0e22d35f7b9e8cd93364ea238681a86e643bc68deb720a3745680e515a5", size = 930482, upload-time = "2026-10-14T09:14:41.028Z" }
 wheels = [
@@ -408,19 +408,19 @@ name = "canfar"
 version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "authlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "cryptography", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "defusedxml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "fss-cli", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "httpx2", extra = ["http2"], marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "humanize", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pydantic", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pydantic-settings", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rich", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "segno", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typer", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "vosfs", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "authlib" },
+    { name = "cryptography" },
+    { name = "defusedxml" },
+    { name = "fss-cli" },
+    { name = "httpx2", extra = ["http2"] },
+    { name = "humanize" },
+    { name = "pydantic" },
+    { name = "pydantic-settings" },
+    { name = "pyyaml" },
+    { name = "rich" },
+    { name = "segno" },
+    { name = "typer" },
+    { name = "vosfs" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/db/a2/267661e2fff45b5187e62f832aa4384255e7304fa8902c82fcd173c75e05/canfar-1.6.0.tar.gz", hash = "sha256:6e8dad3ea03b8cc0d1d3d41a89fe1949499cb438733a5a85fed0a3affaef9b52", size = 978392, upload-time = "2026-11-30T17:23:57.517Z" }
 wheels = [
@@ -432,7 +432,7 @@ name = "cdshealpix"
 version = "0.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d2/d6/802367d2b64edbc2dfa58f13b1eb0a933da2d05a3be3f735ca9cf96f9be4/cdshealpix-0.9.0.tar.gz", hash = "sha256:e305aa6e7f515bd743affdfe6f514741e60a873ffbfd2fa2949cbe3f72e6e371", size = 1612911, upload-time = "2026-10-20T15:22:52.049Z" }
 wheels = [
@@ -469,7 +469,7 @@ name = "cffi"
 version = "2.1.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pycparser", marker = "implementation_name != 'PyPy' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pycparser", marker = "implementation_name != 'PyPy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9e/ef/008a1939e372c06329a3fce4279c02f328488f3526744906eeec3da7ad5f/cffi-2.1.1.tar.gz", hash = "sha256:dd31f52ea1086513bb9df30f8fcee9b8918323ae067a3d5b78bc826a000712be", size = 530807, upload-time = "2026-08-03T21:21:18.939Z" }
 wheels = [
@@ -650,7 +650,7 @@ name = "contourpy"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/83/5a/a55177dd22553a277388e8a1b3220e92de91bacb28356cdc73caa240121d/contourpy-1.4.0.tar.gz", hash = "sha256:20156f5a1ac4f8ce02656e39a61e82164a3d359796dc8026f75b062783d500e1", size = 13323726, upload-time = "2026-09-11T19:05:05.808Z" }
 wheels = [
@@ -775,7 +775,7 @@ name = "cryptography"
 version = "51.0.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cffi" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e5/a7/3c9b78fd33e9c264b88fb9233dba784eb3516c892386b404f93e4cb5c68b/cryptography-51.0.1.tar.gz", hash = "sha256:1f763c5bcb70bd3edcf94ba085ea576de3e1f8ca77703b7c06838a67762d7483", size = 909613, upload-time = "2026-12-04T04:10:42.507Z" }
 wheels = [
@@ -834,18 +834,18 @@ name = "cs-util"
 version = "0.2.2"
 source = { git = "https://github.com/CosmoStat/cs_util?branch=develop#b46c6d9a48d8cc1b74c7f82882c0897a5d4aa009" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "camb", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "datetime", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "healpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "healsparse", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "keyring", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyccl", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "swig", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "vos", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "camb" },
+    { name = "datetime" },
+    { name = "healpy" },
+    { name = "healsparse" },
+    { name = "keyring" },
+    { name = "matplotlib" },
+    { name = "numpy" },
+    { name = "pyccl" },
+    { name = "scipy" },
+    { name = "swig" },
+    { name = "vos" },
 ]
 
 [[package]]
@@ -862,8 +862,8 @@ name = "datetime"
 version = "6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pytz", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "zope-interface", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pytz" },
+    { name = "zope-interface" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/77/32/decbfd165e9985ba9d8c2d34a39afe5aeba2fc3fe390eb6e9ef1aab98fa8/datetime-6.0.tar.gz", hash = "sha256:c1514936d2f901e10c8e08d83bf04e6c9dbd7ca4f244da94fec980980a3bc4d5", size = 64167, upload-time = "2025-11-25T08:00:34.586Z" }
 wheels = [
@@ -897,7 +897,7 @@ name = "deprecated"
 version = "3.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "wrapt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "wrapt" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f7/9c/16649913bf14c73e0a9453782e148362ff2657067deff6aa9c7ebcddcc31/deprecated-3.0.0.tar.gz", hash = "sha256:16850204d3a1e6bb0acd06bff48d96e8b0a0d25d1c52f71705405a0f4894192d", size = 166912, upload-time = "2026-09-26T13:58:10.675Z" }
 wheels = [
@@ -962,7 +962,7 @@ name = "fitsio"
 version = "1.4.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3b/fd/53bfe8986f7b242fb5b66ddc9344fe67614102f44438415b0a8b32cf7f0a/fitsio-1.4.2.tar.gz", hash = "sha256:92a02f0e63d539d85ca5a185ae0cc8d40029270858275964ee2539ee0136f0c3", size = 4178786, upload-time = "2026-07-16T12:31:06.723Z" }
 wheels = [
@@ -1023,8 +1023,8 @@ name = "frostz"
 version = "0.2.0"
 source = { git = "https://github.com/calumhrmurray/frostz?branch=main#1fd164c18d7706de4600e89ef28477ac4949800b" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [[package]]
@@ -1091,9 +1091,9 @@ name = "fss-cli"
 version = "0.11.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "fsspec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rich", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typer", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fsspec" },
+    { name = "rich" },
+    { name = "typer" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/56/0b/02dc606d8ff151e40c92cd2ab22a69b98deeae97f9095174b56615184db6/fss_cli-0.11.1.tar.gz", hash = "sha256:72e204fce52d623bc721b2430d5167aec69360f217f350ee0e711e27e3b4439b", size = 229588, upload-time = "2026-10-22T21:00:30.777Z" }
 wheels = [
@@ -1123,11 +1123,11 @@ name = "galsim"
 version = "2.8.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "lsstdesc-coord", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pybind11", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "setuptools", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "lsstdesc-coord" },
+    { name = "numpy" },
+    { name = "pybind11" },
+    { name = "setuptools" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/94/41/358f965c0512531be47c49afe7bdc1ad264b95cf5b9dacb306cad3da82b0/galsim-2.8.5.tar.gz", hash = "sha256:e449bb0d30ece16c3ee7345846b01f0c54e482e37755b623c17174881cfe5ad3", size = 8590974, upload-time = "2026-08-05T03:40:06.337Z" }
 wheels = [
@@ -1155,8 +1155,8 @@ name = "h2"
 version = "4.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "hpack", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "hyperframe", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "hpack" },
+    { name = "hyperframe" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e7/85/7c366e69d84c17bb778fe41419e1fbcce3033d5b7ce29bbffff0a98b859f/h2-4.4.1.tar.gz", hash = "sha256:4e866ffb1a869ae14dd9b5e6beb5c24a13da0495ad72b65925ded182521c1516", size = 2157281, upload-time = "2026-08-03T11:45:09.509Z" }
 wheels = [
@@ -1168,7 +1168,7 @@ name = "h5py"
 version = "3.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/db/33/acd0ce6863b6c0d7735007df01815403f5589a21ff8c2e1ee2587a38f548/h5py-3.16.0.tar.gz", hash = "sha256:a0dbaad796840ccaa67a4c144a0d0c8080073c34c76d5a6941d6818678ef2738", size = 446526, upload-time = "2026-03-06T13:49:08.07Z" }
 wheels = [
@@ -1195,24 +1195,24 @@ name = "hats"
 version = "0.11.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aiohttp", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "cdshealpix", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "deprecated", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "fsspec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "human-readable", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jproperties", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "mocpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nested-pandas", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numba", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pandas", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyarrow", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pydantic", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "universal-pathlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "aiohttp" },
+    { name = "astropy" },
+    { name = "cdshealpix" },
+    { name = "deprecated" },
+    { name = "fsspec" },
+    { name = "human-readable" },
+    { name = "jinja2" },
+    { name = "jproperties" },
+    { name = "mocpy" },
+    { name = "nested-pandas" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pyarrow" },
+    { name = "pydantic" },
+    { name = "scipy" },
+    { name = "typing-extensions" },
+    { name = "universal-pathlib" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8c/5d/f2f1ae5d5e27742ec8bf3339abe5581255cf251b4f7395941cebbcacd845/hats-0.11.1.tar.gz", hash = "sha256:8ef9eb114d56c77259b64485b1266ce550ad10bd968fdd22f6c58aa6a4d9044d", size = 5062746, upload-time = "2026-10-22T18:24:29.481Z" }
 wheels = [
@@ -1224,8 +1224,8 @@ name = "healpy"
 version = "1.20.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/93/62/2218952cef6e067e645dfb5443e977422d8c8417c0c6a07f834245af537f/healpy-1.20.1.tar.gz", hash = "sha256:000203dafd09f6cb864147b8308661b405a0f8a9dba10bc0842b7ddfb40717fe", size = 66334810, upload-time = "2026-10-03T22:43:49.803Z" }
 wheels = [
@@ -1248,9 +1248,9 @@ name = "healsparse"
 version = "1.16.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "fsspec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "hpgeom", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fsspec" },
+    { name = "hpgeom" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a7/81/5435839a7689a771de2783ce8059a3464f4273ca0508252d3da6a93e7268/healsparse-1.16.0.tar.gz", hash = "sha256:a5e2e898f1955434c037b50c83fca4fbe47db4d535629e2ce5ac124b7ba3da31", size = 144412, upload-time = "2026-10-28T20:23:57.059Z" }
 wheels = [
@@ -1271,7 +1271,7 @@ name = "hpgeom"
 version = "1.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/cb/17/fbd02e498951e1b635098d361b14039524d394e749fd730cebea1db89f93/hpgeom-1.7.1.tar.gz", hash = "sha256:094b83e6f959c06a818bd353fda53bfaebe0c894e6e25182cd9b49f60f6ef6c2", size = 193732, upload-time = "2026-11-04T00:51:55.079Z" }
 wheels = [
@@ -1297,8 +1297,8 @@ name = "httpcore"
 version = "1.0.9"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "certifi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "h11", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "certifi" },
+    { name = "h11" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/06/94/82699a10bca87a5556c9c59b5963f2d039dbd239f25bc2a63907a05a14cb/httpcore-1.0.9.tar.gz", hash = "sha256:6e34463af53fd2ab5d807f399a9b45ea31c3dfa2276f15a2c3f00afff6e176e8", size = 85484, upload-time = "2025-04-24T22:06:22.219Z" }
 wheels = [
@@ -1310,8 +1310,8 @@ name = "httpcore2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "h11", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "truststore", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "h11" },
+    { name = "truststore" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/0a/1876043c01e3b70e99f7191e7ee27d7814ce78c53bbd45192fe49b4b1f1d/httpcore2-2.18.1.tar.gz", hash = "sha256:102fedc5041ea203b7776445c5a3a41566d8225b030a4bb33cd9c7486645cd5e", size = 72736, upload-time = "2026-12-07T12:51:55.224Z" }
 wheels = [
@@ -1323,10 +1323,10 @@ name = "httpx"
 version = "0.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "certifi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "httpcore", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "idna", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "anyio" },
+    { name = "certifi" },
+    { name = "httpcore" },
+    { name = "idna" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/9a/d5/b4d2c4d397b7c0222635cd069098f232fb5cba31f6749e77b339e263b52c/httpx-0.29.0.tar.gz", hash = "sha256:700928ee6c1f4213795e67c47eba8f8553639069fea89199f71d654e38edc593", size = 141642, upload-time = "2026-11-26T15:58:37.028Z" }
 wheels = [
@@ -1338,11 +1338,11 @@ name = "httpx2"
 version = "2.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "httpcore2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "idna", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "truststore", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "anyio" },
+    { name = "httpcore2" },
+    { name = "idna" },
+    { name = "truststore" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/07/34/15ac43ec1628a2528169ae86189ebdfa59bf7987e75fe3060a858f3c0902/httpx2-2.18.1.tar.gz", hash = "sha256:f88c9d269efd0b6ee4a8e646a58d2729e91deca8573c99b735de5c9623cb58d6", size = 106142, upload-time = "2026-12-07T12:51:56.39Z" }
 wheels = [
@@ -1351,7 +1351,7 @@ wheels = [
 
 [package.optional-dependencies]
 http2 = [
-    { name = "h2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "h2" },
 ]
 
 [[package]]
@@ -1386,7 +1386,7 @@ name = "hypothesis"
 version = "6.173.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "sortedcontainers", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "sortedcontainers" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/74/27/57fe594d6fca7ccf49f0060bcfaedcccdb885c8758c6d3a35b692f9e1b2c/hypothesis-6.173.3.tar.gz", hash = "sha256:3b8a69432c5edccb0aeda909b57f816300d4ee6954ddfe4c532260c0da0110dd", size = 832810, upload-time = "2026-12-14T01:46:24.697Z" }
 wheels = [
@@ -1442,7 +1442,7 @@ name = "id"
 version = "1.6.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "urllib3", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "urllib3" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6d/04/c2156091427636080787aac190019dc64096e56a23b7364d3c1764ee3a06/id-1.6.1.tar.gz", hash = "sha256:d0732d624fb46fd4e7bc4e5152f00214450953b9e772c182c1c22964def1a069", size = 18088, upload-time = "2026-02-04T16:19:41.26Z" }
 wheels = [
@@ -1463,8 +1463,8 @@ name = "imageio"
 version = "2.38.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pillow", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "pillow" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f1/be/027f866037034c8ccc1791a3df6d630d2e454233f7ba09fbff76ce5aed81/imageio-2.38.2.tar.gz", hash = "sha256:62e338ea5c19a5547521b3b590a8a9ed1177e5d6c3fd1df076029053eacc73ca", size = 404125, upload-time = "2026-11-16T08:43:45.488Z" }
 wheels = [
@@ -1485,8 +1485,8 @@ name = "importlib-metadata"
 version = "10.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lazy-importer", marker = "python_full_version < '3.15' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "zipp", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "lazy-importer", marker = "python_full_version < '3.15'" },
+    { name = "zipp" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a6/91/0ef39e4ef4407de276289a3759977ac3a8cc546f59c55d725750eae3f41b/importlib_metadata-10.2.0.tar.gz", hash = "sha256:9413a2029fd9ca5669d27f1386071bbfe3c7ebca0545692ec975088241fe1d79", size = 72457, upload-time = "2026-11-09T19:09:10.915Z" }
 wheels = [
@@ -1507,17 +1507,17 @@ name = "ipykernel"
 version = "7.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "comm", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "debugpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "ipython", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-client", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib-inline", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nest-asyncio2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyzmq", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tornado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "comm" },
+    { name = "debugpy" },
+    { name = "ipython" },
+    { name = "jupyter-client" },
+    { name = "jupyter-core" },
+    { name = "matplotlib-inline" },
+    { name = "nest-asyncio2" },
+    { name = "packaging" },
+    { name = "pyzmq" },
+    { name = "tornado" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7a/05/e5499c8b762387d83926bf0389e8fff888c9bf6e7af30566a8527bc12f4a/ipykernel-7.4.0.tar.gz", hash = "sha256:4330114d22b9b33575b2c7c68753fc8faabbbcfbc60b0cdff9f14dd4ce63742f", size = 192731, upload-time = "2026-09-29T16:33:11.468Z" }
 wheels = [
@@ -1529,15 +1529,15 @@ name = "ipython"
 version = "9.19.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ipython-pygments-lexers", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jedi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib-inline", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pexpect", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "prompt-toolkit", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "psutil", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "stack-data", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "ipython-pygments-lexers" },
+    { name = "jedi" },
+    { name = "matplotlib-inline" },
+    { name = "pexpect" },
+    { name = "prompt-toolkit" },
+    { name = "psutil" },
+    { name = "pygments" },
+    { name = "stack-data" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/00/7e/26321a87b91702b94b62a8d90acdbff90d7d928e0216457c24a30dc25b86/ipython-9.19.1.tar.gz", hash = "sha256:8d717edbe293adcb1b9fdeaad7ccfb1573f62d91bc10f0ae62604dbf31e6acac", size = 4438506, upload-time = "2026-11-23T09:06:30.123Z" }
 wheels = [
@@ -1549,7 +1549,7 @@ name = "ipython-pygments-lexers"
 version = "1.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pygments" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/14/80/39a908d732c42694677cae5fa8d4023483f8b2fb4a0f62aec404a18be4fc/ipython_pygments_lexers-1.2.0.tar.gz", hash = "sha256:d610f5400a7a0d81db15fb96b0a066d422b574b1f1af7c93910435b5f4a34d68", size = 9319, upload-time = "2026-12-03T14:19:55.84Z" }
 wheels = [
@@ -1561,7 +1561,7 @@ name = "isoduration"
 version = "20.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "arrow", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "arrow" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7c/1a/3c8edc664e06e6bd06cce40c6b22da5f1429aa4224d0c590f3be21c91ead/isoduration-20.11.0.tar.gz", hash = "sha256:ac2f9015137935279eac671f94f89eb00584f940f5dc49462a0c4ee692ba1bd9", size = 11649, upload-time = "2020-11-01T11:00:00.312Z" }
 wheels = [
@@ -1573,7 +1573,7 @@ name = "jaraco-classes"
 version = "3.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "more-itertools", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "more-itertools" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/06/c0/ed4a27bc5571b99e3cff68f8a9fa5b56ff7df1c2251cc715a652ddd26402/jaraco.classes-3.4.0.tar.gz", hash = "sha256:47a024b51d0239c0dd8c8540c6c7f484be3b8fcf0b2d85c13825780d3b3f3acd", size = 11780, upload-time = "2024-03-31T07:27:36.643Z" }
 wheels = [
@@ -1594,7 +1594,7 @@ name = "jaraco-functools"
 version = "4.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "more-itertools", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "more-itertools" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6c/1f/c23395957d41ccf27c4e535c3d334c4051e5395b3752057ba4cbaec35c56/jaraco_functools-4.6.0.tar.gz", hash = "sha256:880c577ec9720b3a052d5bc611fb9f2269b3d87902ef42440df443b88e443280", size = 20837, upload-time = "2026-07-14T01:28:02.544Z" }
 wheels = [
@@ -1606,10 +1606,10 @@ name = "jax"
 version = "0.12.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jaxlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "ml-dtypes", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "opt-einsum", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jaxlib" },
+    { name = "ml-dtypes" },
+    { name = "numpy" },
+    { name = "opt-einsum" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c7/17/73938bbd1ae081daa431384a0d27a110e0b01fc960876699b1474c3c23e5/jax-0.12.2.tar.gz", hash = "sha256:b5c403f8c7daecf5e8d5a7ded3b8bf855321c6014a86c1d258501690dc152608", size = 3282627, upload-time = "2026-12-21T10:17:46.477Z" }
 wheels = [
@@ -1618,8 +1618,8 @@ wheels = [
 
 [package.optional-dependencies]
 cuda12 = [
-    { name = "jax-cuda12-plugin", extra = ["with-cuda"], marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jaxlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jax-cuda12-plugin", extra = ["with-cuda"] },
+    { name = "jaxlib" },
 ]
 
 [[package]]
@@ -1636,7 +1636,7 @@ name = "jax-cuda12-plugin"
 version = "0.12.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jax-cuda12-pjrt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jax-cuda12-pjrt" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/bb/37/900612c676d162f582a16f91dde5ae441e75cfa87c6e653a35cb4f079177/jax_cuda12_plugin-0.12.2-cp312-cp312-manylinux_2_27_aarch64.whl", hash = "sha256:f6710cc4950dd22789f4487c1326c3b2098e7ce01aa0be57b012cc8c27e49533", size = 12797699, upload-time = "2026-12-21T10:15:10.98Z" },
@@ -1655,18 +1655,18 @@ wheels = [
 
 [package.optional-dependencies]
 with-cuda = [
-    { name = "nvidia-cublas-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-cupti-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-nvcc-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-nvrtc-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cuda-runtime-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cudnn-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cufft-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cusolver-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cusparse-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-nccl-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-nvshmem-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-cublas-cu12" },
+    { name = "nvidia-cuda-cupti-cu12" },
+    { name = "nvidia-cuda-nvcc-cu12" },
+    { name = "nvidia-cuda-nvrtc-cu12" },
+    { name = "nvidia-cuda-runtime-cu12" },
+    { name = "nvidia-cudnn-cu12" },
+    { name = "nvidia-cufft-cu12" },
+    { name = "nvidia-cusolver-cu12" },
+    { name = "nvidia-cusparse-cu12" },
+    { name = "nvidia-nccl-cu12" },
+    { name = "nvidia-nvjitlink-cu12" },
+    { name = "nvidia-nvshmem-cu12" },
 ]
 
 [[package]]
@@ -1674,8 +1674,8 @@ name = "jaxlib"
 version = "0.12.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ml-dtypes", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "ml-dtypes" },
+    { name = "numpy" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4d/4d/026a2cbbf50bd95da178bd337f36dd42f036d36ea4f5109485006cb98c67/jaxlib-0.12.2-cp312-cp312-manylinux_2_27_aarch64.whl", hash = "sha256:59dd1bd6cc5a776a7ac3f80f93db3d960f2bc3c54b263511621732da27d41507", size = 78481868, upload-time = "2026-12-21T10:16:21.245Z" },
@@ -1697,7 +1697,7 @@ name = "jedi"
 version = "0.20.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "parso", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "parso" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b2/3b/16f8642adbb40ed0ee706a59083cb34a7d99b4393ff34de87eea406eda43/jedi-0.20.2.tar.gz", hash = "sha256:51e9459f2384f89b4e5cf3da17f542bfaf83ff33291ff06ef675afdcbf2a8301", size = 3128878, upload-time = "2026-12-08T22:06:12.3Z" }
 wheels = [
@@ -1718,7 +1718,7 @@ name = "jinja2"
 version = "3.1.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "markupsafe", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "markupsafe" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/df/bf/f7da0350254c0ed7c72f3e33cef02e048281fec7ecec5f032d4aac52226b/jinja2-3.1.6.tar.gz", hash = "sha256:0137fb05990d35f1275a587e9aee6d56da821fc83491a0fb838183be43f66d6d", size = 245115, upload-time = "2025-03-05T20:05:02.478Z" }
 wheels = [
@@ -1730,7 +1730,7 @@ name = "joblib"
 version = "1.6.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cloudpickle", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cloudpickle" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d5/1d/537ab090f302b838943a1b56497dd53059b9a9b46a074936470173a2e207/joblib-1.6.0.tar.gz", hash = "sha256:2ccc96785b12046c08fd6d55839c12857831b54a3c1673ffadd2f04bfc4eda03", size = 327903, upload-time = "2026-08-31T09:39:04.122Z" }
 wheels = [
@@ -1742,7 +1742,7 @@ name = "joserfc"
 version = "1.8.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cryptography" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/74/31/5c3f27e82c92a7bbe1f028033ff19e0251540395c9be244c01a50de42bdb/joserfc-1.8.0.tar.gz", hash = "sha256:cbf03cb2c6db8cc5289f1ef8718842e53dba244b4c0de5fefa0c0eaee4bde8db", size = 241023, upload-time = "2026-11-03T10:45:57.948Z" }
 wheels = [
@@ -1754,7 +1754,7 @@ name = "jproperties"
 version = "2.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "six", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "six" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/be/27/00abf648c6d573275d409b70196b66d9fb40ef03b8d1baf671ae3774e145/jproperties-2.1.2.tar.gz", hash = "sha256:036fcd52c10a8a1c21e6fa2a1c292c93892e759b76490acc4809213a36ddc329", size = 23860, upload-time = "2024-07-21T20:40:50.29Z" }
 wheels = [
@@ -1784,10 +1784,10 @@ name = "jsonschema"
 version = "4.26.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "attrs", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jsonschema-specifications", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "referencing", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rpds-py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "attrs" },
+    { name = "jsonschema-specifications" },
+    { name = "referencing" },
+    { name = "rpds-py" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b3/fc/e067678238fa451312d4c62bf6e6cf5ec56375422aee02f9cb5f909b3047/jsonschema-4.26.0.tar.gz", hash = "sha256:0c26707e2efad8aa1bfc5b7ce170f3fccc2e4918ff85989ba9ffa9facb2be326", size = 366583, upload-time = "2026-01-07T13:41:07.246Z" }
 wheels = [
@@ -1796,15 +1796,15 @@ wheels = [
 
 [package.optional-dependencies]
 format-nongpl = [
-    { name = "fqdn", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "idna", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "isoduration", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jsonpointer", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rfc3339-validator", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rfc3986-validator", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rfc3987-syntax", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "uri-template", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "webcolors", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fqdn" },
+    { name = "idna" },
+    { name = "isoduration" },
+    { name = "jsonpointer" },
+    { name = "rfc3339-validator" },
+    { name = "rfc3986-validator" },
+    { name = "rfc3987-syntax" },
+    { name = "uri-template" },
+    { name = "webcolors" },
 ]
 
 [[package]]
@@ -1812,7 +1812,7 @@ name = "jsonschema-specifications"
 version = "2025.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "referencing", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "referencing" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/19/74/a633ee74eb36c44aa6d1095e7cc5569bebf04342ee146178e2d36600708b/jsonschema_specifications-2025.9.1.tar.gz", hash = "sha256:b540987f239e745613c7a9176f3edb72b832a4ac465cf02712288397832b5e8d", size = 32855, upload-time = "2025-09-08T01:34:59.186Z" }
 wheels = [
@@ -1824,8 +1824,8 @@ name = "jupyter-builder"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jupyter-core" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a9/4f/d400e18e4755e129affa0019058b2e85d0a606129f14f9555fb8cc5ffe43/jupyter_builder-1.4.0.tar.gz", hash = "sha256:55ca9b5fe7710065a43c8efa144ef648370319765810fe365355ec878c94b4ef", size = 1041062, upload-time = "2026-12-12T11:14:00Z" }
 wheels = [
@@ -1837,12 +1837,12 @@ name = "jupyter-client"
 version = "8.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-dateutil", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyzmq", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tornado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jupyter-core" },
+    { name = "python-dateutil" },
+    { name = "pyzmq" },
+    { name = "tornado" },
+    { name = "traitlets" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c5/2a/906772148a06e48885039e0250c340b770a55bbf37b08d6ee0449df369c3/jupyter_client-8.10.0.tar.gz", hash = "sha256:9f7116294dca55f1785be880057d44544db9b1567718d92cb33c58886afb9497", size = 360653, upload-time = "2026-08-28T12:17:10.854Z" }
 wheels = [
@@ -1854,8 +1854,8 @@ name = "jupyter-core"
 version = "5.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "platformdirs", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "platformdirs" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/02/49/9d1284d0dc65e2c757b74c6687b6d319b02f822ad039e5c512df9194d9dd/jupyter_core-5.9.1.tar.gz", hash = "sha256:4d09aaff303b9566c3ce657f580bd089ff5c91f5f89cf7d8846c3cdf465b5508", size = 89814, upload-time = "2025-10-16T19:19:18.444Z" }
 wheels = [
@@ -1867,14 +1867,14 @@ name = "jupyter-events"
 version = "0.12.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jsonschema", extra = ["format-nongpl"], marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-json-logger", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "referencing", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rfc3339-validator", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rfc3986-validator", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jsonschema", extra = ["format-nongpl"] },
+    { name = "packaging" },
+    { name = "python-json-logger" },
+    { name = "pyyaml" },
+    { name = "referencing" },
+    { name = "rfc3339-validator" },
+    { name = "rfc3986-validator" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/18/f8/475c4241b2b75af0deaae453ed003c6c851766dbc44d332d8baf245dc931/jupyter_events-0.12.1.tar.gz", hash = "sha256:faff25f77218335752f35f23c5fe6e4a392a7bd99a5939ccb9b8fbf594636cf3", size = 62854, upload-time = "2026-04-20T23:17:50.66Z" }
 wheels = [
@@ -1886,7 +1886,7 @@ name = "jupyter-lsp"
 version = "2.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jupyter-server", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jupyter-server" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/36/ff/1e4a61f5170a9a1d978f3ac3872449de6c01fc71eaf89657824c878b1549/jupyter_lsp-2.3.1.tar.gz", hash = "sha256:fdf8a4aa7d85813976d6e29e95e6a2c8f752701f926f2715305249a3829805a6", size = 55677, upload-time = "2026-04-02T08:10:06.749Z" }
 wheels = [
@@ -1898,23 +1898,23 @@ name = "jupyter-server"
 version = "2.21.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "anyio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "argon2-cffi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-client", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-events", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-server-terminals", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nbconvert", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nbformat", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "prometheus-client", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyzmq", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "send2trash", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "terminado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tornado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "websocket-client", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "anyio" },
+    { name = "argon2-cffi" },
+    { name = "jinja2" },
+    { name = "jupyter-client" },
+    { name = "jupyter-core" },
+    { name = "jupyter-events" },
+    { name = "jupyter-server-terminals" },
+    { name = "nbconvert" },
+    { name = "nbformat" },
+    { name = "packaging" },
+    { name = "prometheus-client" },
+    { name = "pyzmq" },
+    { name = "send2trash" },
+    { name = "terminado" },
+    { name = "tornado" },
+    { name = "traitlets" },
+    { name = "websocket-client" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5a/ad/8dbd58115ce18fa9946140e4ebaca4a9a7cc4a8898f95e475a543d415851/jupyter_server-2.21.2.tar.gz", hash = "sha256:25af94cf53acee1f3c604aae4a5156f1402243d19655cab197de42f6c4c71a25", size = 764727, upload-time = "2026-12-09T19:27:23.127Z" }
 wheels = [
@@ -1926,7 +1926,7 @@ name = "jupyter-server-terminals"
 version = "0.5.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "terminado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "terminado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f4/a7/bcd0a9b0cbba88986fe944aaaf91bfda603e5a50bda8ed15123f381a3b2f/jupyter_server_terminals-0.5.4.tar.gz", hash = "sha256:bbda128ed41d0be9020349f9f1f2a4ab9952a73ed5f5ac9f1419794761fb87f5", size = 31770, upload-time = "2026-01-14T16:53:20.213Z" }
 wheels = [
@@ -1938,19 +1938,19 @@ name = "jupyterlab"
 version = "4.6.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "async-lru", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "httpx", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "ipykernel", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-builder", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-lsp", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-server", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyterlab-server", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "notebook-shim", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tornado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "async-lru" },
+    { name = "httpx" },
+    { name = "ipykernel" },
+    { name = "jinja2" },
+    { name = "jupyter-builder" },
+    { name = "jupyter-core" },
+    { name = "jupyter-lsp" },
+    { name = "jupyter-server" },
+    { name = "jupyterlab-server" },
+    { name = "notebook-shim" },
+    { name = "packaging" },
+    { name = "tornado" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c6/90/fdf8e42a45a3ab61a94f5c10eb23781bb47ebec3c8547dbfe58b588e6e55/jupyterlab-4.6.7.tar.gz", hash = "sha256:59fb3e05fbb1b3ec17f0c87c7bc6123777074b9d1447b60fa094ec67e0e0072f", size = 28432140, upload-time = "2026-12-03T17:49:07.6Z" }
 wheels = [
@@ -1971,13 +1971,13 @@ name = "jupyterlab-server"
 version = "2.29.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "babel", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "json5", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jsonschema", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-server", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "babel" },
+    { name = "jinja2" },
+    { name = "json5" },
+    { name = "jsonschema" },
+    { name = "jupyter-server" },
+    { name = "packaging" },
+    { name = "requests" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/34/a2/750f1bbc5f022635bcb6f1aa249b481757d165276a0eeebd4a22ff083008/jupyterlab_server-2.29.0.tar.gz", hash = "sha256:6253ab24fda184633dfbf12239a742e24a1f795eadf221f97032e1db0ce19b77", size = 79355, upload-time = "2026-12-08T11:23:10.918Z" }
 wheels = [
@@ -1989,11 +1989,11 @@ name = "keyring"
 version = "25.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jaraco-classes", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jaraco-context", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jaraco-functools", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jeepney", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "secretstorage", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jaraco-classes" },
+    { name = "jaraco-context" },
+    { name = "jaraco-functools" },
+    { name = "jeepney" },
+    { name = "secretstorage" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/43/4b/674af6ef2f97d56f0ab5153bf0bfa28ccb6c3ed4d1babf4305449668807b/keyring-25.7.0.tar.gz", hash = "sha256:fe01bd85eb3f8fb3dd0405defdeac9a5b4f6f0439edbb3149577f244a2e8245b", size = 63516, upload-time = "2025-11-16T16:26:09.482Z" }
 wheels = [
@@ -2110,7 +2110,7 @@ name = "lazy-loader"
 version = "0.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "packaging" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/19/8c/0f2ff2a8b7513e68871a74740c17a504b0488c679b379e6445ebb7bd78dc/lazy_loader-0.6.tar.gz", hash = "sha256:2f4b7824d6401958639008a0cae20c776b61dff619accd6890693e2de8260167", size = 18438, upload-time = "2026-09-21T21:31:32.982Z" }
 wheels = [
@@ -2142,8 +2142,8 @@ name = "lsstdesc-coord"
 version = "1.3.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "future", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "future" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b8/e0/6806df4cfa54927a2d8e425407611b4fc031dd125bc952b4a31deb743305/lsstdesc_coord-1.3.1.tar.gz", hash = "sha256:60f878c29e1f30a9b50bf60dca3c466dc9cfb2cbc71f0a27c575ced969de57ab", size = 41647, upload-time = "2026-02-13T18:37:32.611Z" }
 wheels = [
@@ -2235,7 +2235,7 @@ name = "markdown-it-py"
 version = "4.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mdurl", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "mdurl" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/16/fc/cee2c45553c9a9bf77d8b0c391560c556d7ed756b1f0bb35eb5d48db09ea/markdown_it_py-4.3.0.tar.gz", hash = "sha256:91a58fa5b72c71a40cf7177250fd767480d7a2bb3ac426ccfb76fb90305fdaaa", size = 242701, upload-time = "2026-11-10T16:18:30.467Z" }
 wheels = [
@@ -2324,15 +2324,15 @@ name = "matplotlib"
 version = "3.11.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "contourpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "cycler", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "fonttools", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "kiwisolver", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pillow", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyparsing", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-dateutil", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "contourpy" },
+    { name = "cycler" },
+    { name = "fonttools" },
+    { name = "kiwisolver" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pillow" },
+    { name = "pyparsing" },
+    { name = "python-dateutil" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e7/c8/9aa712a0afb882649424dd8de8ad9aa6235e796e84c6052e8f6dc1598d0d/matplotlib-3.11.2.tar.gz", hash = "sha256:cec596316640f2b394b8f0daa0ea61a8eae82d017b620b9f202befb972a59ea4", size = 32660610, upload-time = "2026-09-11T19:05:31.214Z" }
 wheels = [
@@ -2361,7 +2361,7 @@ name = "matplotlib-inline"
 version = "0.2.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bd/c0/9f7c9a46090390368a4d7bcb76bb87a4a36c421e4c0792cdb53486ffac7a/matplotlib_inline-0.2.2.tar.gz", hash = "sha256:72f3fe8fce36b70d4a5b612f899090cd0401deddc4ea90e1572b9f4bfb058c79", size = 8150, upload-time = "2026-05-08T17:33:33.49Z" }
 wheels = [
@@ -2373,11 +2373,11 @@ name = "mccd"
 version = "1.2.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "modopt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-pysap", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "modopt" },
+    { name = "numpy" },
+    { name = "python-pysap" },
+    { name = "scipy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/77/b4/2d5618bff92bcc1b928dcc356cbce19cd4ade689d046ba0267da10247f38/mccd-1.2.4.tar.gz", hash = "sha256:e146c84867f4f97e58a0d3de6ead25feceb46f58a1a24e29d102007723e8719f", size = 75762, upload-time = "2023-02-17T19:09:17.039Z" }
 wheels = [
@@ -2389,7 +2389,7 @@ name = "mdit-py-plugins"
 version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "markdown-it-py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "markdown-it-py" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ad/a4/77a4e1be19fd9b08993c76d5e54979ac836b327754f1f5fecfed1b56cc67/mdit_py_plugins-0.7.0.tar.gz", hash = "sha256:26d2179227aaf4d1dc7acffe7a738cbd15cade6b5a61cff0a2cbf9fed93efede", size = 51268, upload-time = "2026-11-10T16:29:31.081Z" }
 wheels = [
@@ -2410,8 +2410,8 @@ name = "metacal"
 version = "0.1.0"
 source = { git = "https://github.com/cailmdaley/metacal?rev=808cb2934fe3e080e920abfa831d1b3dabd81f85#808cb2934fe3e080e920abfa831d1b3dabd81f85" }
 dependencies = [
-    { name = "galsim", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "galsim" },
+    { name = "numpy" },
 ]
 
 [[package]]
@@ -2428,7 +2428,7 @@ name = "ml-dtypes"
 version = "0.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/bc/2d/4ce5532f433dfae6dc96ed4abd7a0e18106a63666bce8eb878d9ffdc0610/ml_dtypes-0.7.0.tar.gz", hash = "sha256:67fd890fb09d1e068cfe1b4dc8e204430ae7632102b4a4f854b093b6f02b3950", size = 4353024, upload-time = "2026-11-16T16:21:26.657Z" }
 wheels = [
@@ -2451,8 +2451,8 @@ name = "mocpy"
 version = "0.21.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fe/23/4523d90476357ed289e6e64428b8610f09d1c3863533214c98224b4abb22/mocpy-0.21.0.tar.gz", hash = "sha256:4e89785c36aedd075fed2f5b909a26e0b72505603809eb56e654cbf1951191ed", size = 113537, upload-time = "2026-10-27T09:07:15.419Z" }
 wheels = [
@@ -2484,10 +2484,10 @@ name = "modopt"
 version = "1.7.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "importlib-metadata", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tqdm", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "importlib-metadata" },
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "tqdm" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4d/cf/7665c4990b8623b9e27733edd17a69c63e2d35c5f05d1a253d5ed2f98e52/modopt-1.7.2.tar.gz", hash = "sha256:d5e8edd935b813c3677beeed3245ef4894e7ac09e180150368eda044914488b4", size = 778069, upload-time = "2024-04-12T10:22:11.24Z" }
 wheels = [
@@ -2636,14 +2636,14 @@ name = "myst-parser"
 version = "5.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "markdown-it-py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "mdit-py-plugins", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "jinja2" },
+    { name = "markdown-it-py" },
+    { name = "mdit-py-plugins" },
+    { name = "pyyaml" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/11/51/82c2dff56e171db778dc68bf8d7902fcc8ea1687b67f716baf1abb94cd6a/myst_parser-5.2.0.tar.gz", hash = "sha256:749cc02793f2be6b984b0b59b1fe33b6ed61d77644499b85db436d0d20117fa4", size = 92240, upload-time = "2026-11-10T19:52:29.176Z" }
 wheels = [
@@ -2664,10 +2664,10 @@ name = "nbclient"
 version = "0.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jupyter-client", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nbformat", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jupyter-client" },
+    { name = "jupyter-core" },
+    { name = "nbformat" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/28/a5/b3bae4b590c0cbcada2c63a34f7580024e834a8ba213e949a2f906705787/nbclient-0.11.0.tar.gz", hash = "sha256:04a134a5b087f2c5887f228aca155db50169b8cd9334dee6942c8e927e56081a", size = 62535, upload-time = "2026-06-05T07:52:41.746Z" }
 wheels = [
@@ -2679,20 +2679,20 @@ name = "nbconvert"
 version = "7.18.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "beautifulsoup4", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "defusedxml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyterlab-pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "markupsafe", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "mistune", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nbclient", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nbformat", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pandocfilters", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "turbohtml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "beautifulsoup4" },
+    { name = "defusedxml" },
+    { name = "jinja2" },
+    { name = "jupyter-core" },
+    { name = "jupyterlab-pygments" },
+    { name = "markupsafe" },
+    { name = "mistune" },
+    { name = "nbclient" },
+    { name = "nbformat" },
+    { name = "packaging" },
+    { name = "pandocfilters" },
+    { name = "pygments" },
+    { name = "traitlets" },
+    { name = "turbohtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4f/99/14c162f597fe1829b688abcfe6fa51b32bf11f256929f251350fe20ff736/nbconvert-7.18.0.tar.gz", hash = "sha256:f747dcacabe96a73c5ed119517bb393f66bc505574c8cd10d7bbe03db1a0cf4e", size = 875839, upload-time = "2026-12-10T13:29:30.362Z" }
 wheels = [
@@ -2704,10 +2704,10 @@ name = "nbformat"
 version = "5.11.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "fastjsonschema", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jsonschema", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyter-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "traitlets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fastjsonschema" },
+    { name = "jsonschema" },
+    { name = "jupyter-core" },
+    { name = "traitlets" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/31/72/b3446efab8756e7df4b8ec587f8e611cb5a7249e4323db480802f1d3be04/nbformat-5.11.1.tar.gz", hash = "sha256:32d4521c68c6e7d5b29c76defaeed9f42ea733142b9b19f88277ce10390b9c4d", size = 147775, upload-time = "2026-08-17T08:10:51.942Z" }
 wheels = [
@@ -2728,12 +2728,12 @@ name = "nested-pandas"
 version = "0.7.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "fsspec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pandas", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyarrow", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "universal-pathlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "wrapt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fsspec" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pyarrow" },
+    { name = "universal-pathlib" },
+    { name = "wrapt" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/34/d1/2a3f379207df4b50272d733f2ef8d81ca399034bfb48f9f5af63258c5b05/nested_pandas-0.7.2.tar.gz", hash = "sha256:e26ea49698b78be9591d8e877259dfc3f6d1c853c1f361e3041b15440b40a704", size = 1260238, upload-time = "2026-09-23T22:40:21.5Z" }
 wheels = [
@@ -2804,9 +2804,9 @@ name = "nibabel"
 version = "5.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e6/6c/73efb70c49d889a166bca4b100b85ac4b9873057e60dc7bd7c9d84e83bdd/nibabel-5.5.0.tar.gz", hash = "sha256:e45480281866dc2a804483d8a1434bfda3b43d2765c21531a0b9965a0dcbc985", size = 4691936, upload-time = "2026-11-09T14:14:58.4Z" }
 wheels = [
@@ -2818,7 +2818,7 @@ name = "notebook-shim"
 version = "0.2.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "jupyter-server", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jupyter-server" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/54/d2/92fa3243712b9a3e8bafaf60aac366da1cada3639ca767ff4b5b3654ec28/notebook_shim-0.2.4.tar.gz", hash = "sha256:b4b2cfa1b65d98307ca24361f5b30fe785b53c3fd07b7a47e89acb5e6ac638cb", size = 13167, upload-time = "2024-02-14T23:35:18.353Z" }
 wheels = [
@@ -2830,8 +2830,8 @@ name = "numba"
 version = "0.68.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "llvmlite", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "llvmlite" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0f/a4/a60b14d955b898ce00d815dfe14435ae3b30c1dd2587aa0a172e92310cf8/numba-0.68.1.tar.gz", hash = "sha256:9de461812470173a14eeb7e0bbd27c897dffe835402a33861166842fc5f6ea57", size = 2858572, upload-time = "2026-10-27T18:13:04.352Z" }
 wheels = [
@@ -2884,8 +2884,8 @@ name = "numpydoc"
 version = "1.11.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c4/2f/5e9bf8ed0a93587b8089242b4926dfd04d4b3b0b65f04345d219a1225f03/numpydoc-1.11.0.tar.gz", hash = "sha256:26db0adaac8087e98da05c86b11198defd962aef7c21f4dffd2703c8c6eb4187", size = 101575, upload-time = "2026-09-15T16:31:08.905Z" }
 wheels = [
@@ -2897,7 +2897,7 @@ name = "nvidia-cublas-cu12"
 version = "12.9.3.13"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-nvrtc-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-cuda-nvrtc-cu12" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/b9/19/1683e1b11352d03a8b1ab8a57fccec7064bfaaf862e7206331538e7fd6a1/nvidia_cublas_cu12-12.9.3.13-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:918a8781956115d34b1db49e0e7b7befba8d101661c4b560ed4d42e0e17bebc3", size = 574997333, upload-time = "2026-10-30T21:28:11.255Z" },
@@ -2954,7 +2954,7 @@ name = "nvidia-cudnn-cu12"
 version = "9.29.0.40"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-cublas-cu12" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/4a/ee/30a74437d55f43c358a8df8b34017c724f339b229d611cfb2747d9be5d48/nvidia_cudnn_cu12-9.29.0.40-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:39ebddf6846e0a7db26fc22ce19388dfd668985ebe1f416c385f6fa1bbdf1bc7", size = 732086818, upload-time = "2026-12-04T18:51:09.547Z" },
@@ -2966,7 +2966,7 @@ name = "nvidia-cufft-cu12"
 version = "11.4.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-nvjitlink-cu12" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/9b/2b/76445b0af890da61b501fde30650a1a4bd910607261b209cccb5235d3daa/nvidia_cufft_cu12-11.4.1.4-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:1a28c9b12260a1aa7a8fd12f5ebd82d027963d635ba82ff39a1acfa7c4c0fbcf", size = 200822453, upload-time = "2025-06-05T20:05:27.889Z" },
@@ -2978,9 +2978,9 @@ name = "nvidia-cusolver-cu12"
 version = "11.7.5.82"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cublas-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-cusparse-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-cublas-cu12" },
+    { name = "nvidia-cusparse-cu12" },
+    { name = "nvidia-nvjitlink-cu12" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/03/99/686ff9bf3a82a531c62b1a5c614476e8dfa24a9d89067aeedf3592ee4538/nvidia_cusolver_cu12-11.7.5.82-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:62efa83e4ace59a4c734d052bb72158e888aa7b770e1a5f601682f16fe5b4fd2", size = 337869834, upload-time = "2025-06-05T20:06:53.125Z" },
@@ -2992,7 +2992,7 @@ name = "nvidia-cusparse-cu12"
 version = "12.5.10.65"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-nvjitlink-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-nvjitlink-cu12" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/5e/6f/8710fbd17cdd1d0fc3fea7d36d5b65ce1933611c31e1861da330206b253a/nvidia_cusparse_cu12-12.5.10.65-py3-none-manylinux2014_aarch64.manylinux_2_17_aarch64.whl", hash = "sha256:221c73e7482dd93eda44e65ce567c031c07e2f93f6fa0ecd3ba876a195023e83", size = 366359408, upload-time = "2025-06-05T20:07:42.501Z" },
@@ -3022,7 +3022,7 @@ name = "nvidia-nvshmem-cu12"
 version = "3.9.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "nvidia-cuda-cccl-cu12", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "nvidia-cuda-cccl-cu12" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/23/a1/95b754cda3ba5754bf3404ad10f285cf450ddfb1fb7d6b0777a60d9c5363/nvidia_nvshmem_cu12-3.9.1-py3-none-manylinux_2_27_aarch64.whl", hash = "sha256:c57fc13623586da0c0ff68dcb82b1c7dcf95d470093cb78cff1720d29576dd81", size = 683863812, upload-time = "2026-12-08T00:36:01.659Z" },
@@ -3052,8 +3052,8 @@ name = "pandas"
 version = "3.1.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-dateutil", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "python-dateutil" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8e/1c/c72c50f6da0283a55096f004c67ecf8f4523eae4dc97fe2b124332ba58f6/pandas-3.1.2.tar.gz", hash = "sha256:66c6613dbc2b5e47c1e716d8b74e78849e19ec8ef61b60d4752e725bf61e758b", size = 5939817, upload-time = "2026-11-30T17:15:19.293Z" }
 wheels = [
@@ -3116,7 +3116,7 @@ name = "pexpect"
 version = "4.9.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "ptyprocess" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/42/92/cc564bf6381ff43ce1f4d06852fc19a2f11d180f23dc32d9588bee2f149d/pexpect-4.9.0.tar.gz", hash = "sha256:ee7d41123f3c9911050ea2c2dac107568dc43b2d3b0c7557a33212c398ead30f", size = 166450, upload-time = "2023-11-25T09:07:26.339Z" }
 wheels = [
@@ -3189,7 +3189,7 @@ name = "progressbar2"
 version = "4.7.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "python-utils", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "python-utils" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d4/cb/6c2cb8c9652fdfe1bd15ae723e5e97a77316daf9b3c6835b8b35ef07ece4/progressbar2-4.7.1.tar.gz", hash = "sha256:e7e1c1b6fe6495051c41c44fc50980ba37f8d874deb94ea680528b1a0442ff1a", size = 757162, upload-time = "2026-11-17T11:11:29.153Z" }
 wheels = [
@@ -3210,7 +3210,7 @@ name = "prompt-toolkit"
 version = "3.0.53"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "wcwidth", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "wcwidth" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7d/ea/39b988c938f75cb75d7045b5c69f8bfed47ee2152c8837fb403de29d6fb8/prompt_toolkit-3.0.53.tar.gz", hash = "sha256:9ec8a0ad96d5c56148b3f914aa79c1564c3fde5d2e6b876e7bc327e353cf8fa6", size = 435492, upload-time = "2026-07-26T20:56:14.758Z" }
 wheels = [
@@ -3372,8 +3372,8 @@ name = "pybtex"
 version = "0.26.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "latexcodec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "latexcodec" },
+    { name = "pyyaml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/4d/f5/f30da9c93f0fa6d619332b2f69597219b625f35780473a05164a9981fd9a/pybtex-0.26.1.tar.gz", hash = "sha256:2e5543bea424e60e9e42eef70bff597be48649d8f68ba061a7a092b2477d5464", size = 692991, upload-time = "2026-04-03T13:05:39.014Z" }
 wheels = [
@@ -3385,9 +3385,9 @@ name = "pybtex-docutils"
 version = "1.0.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pybtex", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "pybtex" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7e/84/796ea94d26188a853660f81bded39f8de4cfe595130aef0dea1088705a11/pybtex-docutils-1.0.3.tar.gz", hash = "sha256:3a7ebdf92b593e00e8c1c538aa9a20bca5d92d84231124715acc964d51d93c6b", size = 18348, upload-time = "2023-08-22T18:47:54.833Z" }
 wheels = [
@@ -3399,10 +3399,10 @@ name = "pyccl"
 version = "3.3.6"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pyyaml" },
+    { name = "scipy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/d5/76/dc091056f1af48e6cb56d651dac6eb8494dd2515547d9543c0ce5365b873/pyccl-3.3.6.tar.gz", hash = "sha256:fd6c0181381eb57345ec9b56bdcf9300c9a31a42014aa9c8ced95f31ace16795", size = 16790489, upload-time = "2026-07-28T09:29:17.738Z" }
 wheels = [
@@ -3425,10 +3425,10 @@ name = "pydantic"
 version = "2.14.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "annotated-types", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pydantic-core", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-inspection", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "annotated-types" },
+    { name = "pydantic-core" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/8e/25/3ec212432a6031b65f043eaca9c820ddf87c0d0aa330023e64f79fcb5db6/pydantic-2.14.4.tar.gz", hash = "sha256:7c19f1d46f8accf55a4617a6116e1ade64840870f397b846a2c53fb9019414ba", size = 927354, upload-time = "2026-11-19T12:57:39.767Z" }
 wheels = [
@@ -3440,7 +3440,7 @@ name = "pydantic-core"
 version = "2.50.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fb/63/0ceb815a7762576027ce388544c573d440574f95afb1302a2496b96db548/pydantic_core-2.50.5.tar.gz", hash = "sha256:1e740886083ff95530d694e6a3f09ed914bcf92a496d16acd307c6c3484fc36d", size = 523285, upload-time = "2026-11-19T12:56:38.067Z" }
 wheels = [
@@ -3516,10 +3516,10 @@ name = "pydantic-settings"
 version = "2.16.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pydantic", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-dotenv", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-inspection", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pydantic" },
+    { name = "python-dotenv" },
+    { name = "typing-extensions" },
+    { name = "typing-inspection" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/5b/4f/bc9ffaa137ad0f0b0391632531e089cb0a6cfc879d7ef3185cfc00af60ab/pydantic_settings-2.16.4.tar.gz", hash = "sha256:673acf91cd87e608bdebb9fe45796ba643714357299f9484642d5601b145b508", size = 318325, upload-time = "2026-12-03T10:49:00.357Z" }
 wheels = [
@@ -3531,16 +3531,16 @@ name = "pydata-sphinx-theme"
 version = "0.20.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "accessible-pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "babel", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "beautifulsoup4", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "accessible-pygments" },
+    { name = "babel" },
+    { name = "beautifulsoup4" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "jinja2" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ae/8e/add936feaaa9dade7d5b87c6852566d85e518b38ad32224dea32ef958984/pydata_sphinx_theme-0.20.0.tar.gz", hash = "sha256:0da172d41e19a66de875f4002f7054b385372ec65763852193791e658d50bb4a", size = 5004756, upload-time = "2026-07-09T09:09:14.693Z" }
 wheels = [
@@ -3552,7 +3552,7 @@ name = "pyerfa"
 version = "2.0.1.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/71/39/63cc8291b0cf324ae710df41527faf7d331bce573899199d926b3e492260/pyerfa-2.0.1.5.tar.gz", hash = "sha256:17d6b24fe4846c65d5e7d8c362dcb08199dc63b30a236aedd73875cc83e1f6c0", size = 818430, upload-time = "2024-11-11T15:22:30.852Z" }
 wheels = [
@@ -3575,8 +3575,8 @@ name = "pyopenssl"
 version = "26.5.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cryptography" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ae/f8/288355ae9e0b7e21b600807009cc3494bc90234c643b75c400ec51e9060a/pyopenssl-26.5.1.tar.gz", hash = "sha256:390635a570ced549027a8cad18315b2a08c6c6fa06a71d6ad0cd3bb40bb1fcaa", size = 184229, upload-time = "2026-12-02T04:08:55.362Z" }
 wheels = [
@@ -3606,8 +3606,8 @@ name = "pyqt5"
 version = "5.15.11"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pyqt5-qt5", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyqt5-sip", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pyqt5-qt5" },
+    { name = "pyqt5-sip" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/0e/07/c9ed0bd428df6f87183fca565a79fee19fa7c88c7f00a7f011ab4379e77a/PyQt5-5.15.11.tar.gz", hash = "sha256:fda45743ebb4a27b4b1a51c6d8ef455c4c1b5d610c90d2934c7802b5c1557c52", size = 3216775, upload-time = "2024-07-19T08:39:57.756Z" }
 wheels = [
@@ -3639,8 +3639,8 @@ name = "pyqtgraph"
 version = "0.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "colorama", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "colorama" },
+    { name = "numpy" },
 ]
 wheels = [
     { url = "https://files.pythonhosted.org/packages/32/36/4c242f81fdcbfa4fb62a5645f6af79191f4097a0577bd5460c24f19cc4ef/pyqtgraph-0.14.0-py3-none-any.whl", hash = "sha256:7abb7c3e17362add64f8711b474dffac5e7b0e9245abdf992e9a44119b7aa4f5", size = 1924755, upload-time = "2025-11-16T19:43:22.251Z" },
@@ -3651,10 +3651,10 @@ name = "pytest"
 version = "9.2.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "iniconfig", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pluggy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "iniconfig" },
+    { name = "packaging" },
+    { name = "pluggy" },
+    { name = "pygments" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/79/42/bb4641652e58dedeac2ec51abc1f8cae4fee4ec63899a0999016229a0f2a/pytest-9.2.0.tar.gz", hash = "sha256:97c4f3b1f3c7414aa36465e09b8220f1d03627993bd51b1282e193753c80557b", size = 1797555, upload-time = "2026-10-27T21:30:20.728Z" }
 wheels = [
@@ -3666,9 +3666,9 @@ name = "pytest-cov"
 version = "7.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "coverage", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pluggy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pytest", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "coverage" },
+    { name = "pluggy" },
+    { name = "pytest" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/b1/51/a849f96e117386044471c8ec2bd6cfebacda285da9525c9106aeb28da671/pytest_cov-7.1.0.tar.gz", hash = "sha256:30674f2b5f6351aa09702a9c8c364f6a01c27aae0c1366ae8016160d1efc56b2", size = 55592, upload-time = "2026-03-21T20:11:16.284Z" }
 wheels = [
@@ -3680,7 +3680,7 @@ name = "python-dateutil"
 version = "4.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "tzdata", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "tzdata" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/18/39/b3927f3616f6223832f9b760e4208e8a7c7e1dea2b4d9ad7d32a5d214c3a/python_dateutil-4.0.0.tar.gz", hash = "sha256:d7295ff14fdc0f92f662100bfb6c551d160ca090f2939f1ec5b9794265c03f06", size = 250419, upload-time = "2026-11-01T07:02:42.426Z" }
 wheels = [
@@ -3710,16 +3710,16 @@ name = "python-pysap"
 version = "0.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "modopt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nibabel", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "progressbar2", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pywavelets", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scikit-image", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scikit-learn", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "matplotlib" },
+    { name = "modopt" },
+    { name = "nibabel" },
+    { name = "numpy" },
+    { name = "progressbar2" },
+    { name = "pywavelets" },
+    { name = "scikit-image" },
+    { name = "scikit-learn" },
+    { name = "scipy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f1/90/29b10f180876a322c7cfbadd2552efef34374dceb618fdc3f48ef792666e/python_pysap-0.3.0.tar.gz", hash = "sha256:55cdfec05eacc410723f31df754b67728224935aef7d4332b89ef6e90f2aab97", size = 775664, upload-time = "2026-01-06T10:12:58.287Z" }
 
@@ -3728,7 +3728,7 @@ name = "python-utils"
 version = "5.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/43/6a/03b5f84bdd43127e03156c3c3938915e25730df83bb77ed75f594c4df1c5/python_utils-5.0.0.tar.gz", hash = "sha256:0f1df037abb0683609242c621e9d9fcfe9dd65d96f52e4c2db473c90788a44cb", size = 600007, upload-time = "2026-12-07T00:36:12.278Z" }
 wheels = [
@@ -3749,7 +3749,7 @@ name = "pywavelets"
 version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/25/84/a9e80e33eb114e78bd2f1829a90d72d8d4d660109c721a8aa2f0d58d7592/pywavelets-1.10.0.tar.gz", hash = "sha256:f3cb8640225a8f3fdcbc3f6f3bd112c78927c9407cbfa65a5ff303990a6a3e32", size = 3948163, upload-time = "2026-09-07T17:15:15.637Z" }
 wheels = [
@@ -3822,7 +3822,7 @@ name = "pyzmq"
 version = "27.3.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cffi", marker = "implementation_name == 'pypy' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cffi", marker = "implementation_name == 'pypy'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e2/e1/ea46ab0d707219c098065a37d2add5b53d3b124241aa19429bcd0863e5b4/pyzmq-27.3.0.tar.gz", hash = "sha256:bbedb3d1d99babc625f1dd9d7438acefd442b36b75073fd6bc1ef7c0a4b96d56", size = 293249, upload-time = "2026-11-04T00:31:33.068Z" }
 wheels = [
@@ -3855,10 +3855,10 @@ name = "readme-renderer"
 version = "46.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "nh3", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "nh3" },
+    { name = "pygments" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/25/d7/9309494fad74ee831d4546f69325b5519f37c6dfb2d9ba495db8c6d4f4ca/readme_renderer-46.0.tar.gz", hash = "sha256:af3e964914f6310a33ff67b72a4bdd940bed8d7c3bdecd2d14f40edf284bfe90", size = 38382, upload-time = "2026-08-28T15:18:32.49Z" }
 wheels = [
@@ -3870,9 +3870,9 @@ name = "referencing"
 version = "0.37.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "attrs", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rpds-py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "typing-extensions", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "attrs" },
+    { name = "rpds-py" },
+    { name = "typing-extensions", marker = "python_full_version < '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/22/f5/df4e9027acead3ecc63e50fe1e36aca1523e1719559c499951bb4b53188f/referencing-0.37.0.tar.gz", hash = "sha256:44aefc3142c5b842538163acb373e24cce6632bd54bdb01b21ad5863489f50d8", size = 78036, upload-time = "2025-10-13T15:30:48.871Z" }
 wheels = [
@@ -3884,10 +3884,10 @@ name = "requests"
 version = "2.34.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "certifi", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "charset-normalizer", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "idna", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "urllib3", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "certifi" },
+    { name = "charset-normalizer" },
+    { name = "idna" },
+    { name = "urllib3" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ac/c3/e2a2b89f2d3e2179abd6d00ebd70bff6273f37fb3e0cc209f48b39d00cbf/requests-2.34.2.tar.gz", hash = "sha256:f288924cae4e29463698d6d60bc6a4da69c89185ad1e0bcc4104f584e960b9ed", size = 142856, upload-time = "2026-05-14T19:25:27.735Z" }
 wheels = [
@@ -3899,7 +3899,7 @@ name = "requests-toolbelt"
 version = "1.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "requests", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "requests" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f3/61/d7545dafb7ac2230c70d38d31cbfe4cc64f7144dc41f6e4e4b78ecd9f5bb/requests-toolbelt-1.0.0.tar.gz", hash = "sha256:7681a0a3d047012b5bdc0ee37d7f8f07ebe76ab08caeccfc3921ce23c88d5bc6", size = 206888, upload-time = "2023-05-01T04:11:33.229Z" }
 wheels = [
@@ -3911,7 +3911,7 @@ name = "rfc3339-validator"
 version = "0.1.4"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "six", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "six" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/28/ea/a9387748e2d111c3c2b275ba970b735e04e15cdb1eb30693b6b5708c4dbd/rfc3339_validator-0.1.4.tar.gz", hash = "sha256:138a2abdf93304ad60530167e51d2dfb9549521a836871b88d7f4695d0022f6b", size = 5513, upload-time = "2021-05-12T16:37:54.178Z" }
 wheels = [
@@ -3941,7 +3941,7 @@ name = "rfc3987-syntax"
 version = "1.1.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "lark", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "lark" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/2c/06/37c1a5557acf449e8e406a830a05bf885ac47d33270aec454ef78675008d/rfc3987_syntax-1.1.0.tar.gz", hash = "sha256:717a62cbf33cffdd16dfa3a497d81ce48a660ea691b1ddd7be710c22f00b4a0d", size = 14239, upload-time = "2025-07-18T01:05:05.015Z" }
 wheels = [
@@ -3953,8 +3953,8 @@ name = "rich"
 version = "15.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "markdown-it-py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "markdown-it-py" },
+    { name = "pygments" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/c0/8f/0722ca900cc807c13a6a0c696dacf35430f72e0ec571c4275d2371fca3e9/rich-15.0.0.tar.gz", hash = "sha256:edd07a4824c6b40189fb7ac9bc4c52536e9780fbbfbddf6f1e2502c31b068c36", size = 230680, upload-time = "2026-04-12T08:24:00.75Z" }
 wheels = [
@@ -4073,14 +4073,14 @@ name = "scikit-image"
 version = "0.26.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "imageio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "lazy-loader", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "networkx", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pillow", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tifffile", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "imageio" },
+    { name = "lazy-loader" },
+    { name = "networkx" },
+    { name = "numpy" },
+    { name = "packaging" },
+    { name = "pillow" },
+    { name = "scipy" },
+    { name = "tifffile" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a1/b4/2528bb43c67d48053a7a649a9666432dc307d66ba02e3a6d5c40f46655df/scikit_image-0.26.0.tar.gz", hash = "sha256:f5f970ab04efad85c24714321fcc91613fcb64ef2a892a13167df2f3e59199fa", size = 22729739, upload-time = "2025-12-20T17:12:21.824Z" }
 wheels = [
@@ -4111,11 +4111,11 @@ name = "scikit-learn"
 version = "1.10.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "joblib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "narwhals", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "threadpoolctl", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "joblib" },
+    { name = "narwhals" },
+    { name = "numpy" },
+    { name = "scipy" },
+    { name = "threadpoolctl" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/6a/da/b51443e5b14fa8958d7b48adf27efd7f81b6086a30531ba38b04d03d36ef/scikit_learn-1.10.0.tar.gz", hash = "sha256:e69db5781da26e02a7b626538ca35738036431239ca29b45ce7c37a9bdc2c219", size = 7933939, upload-time = "2026-12-09T17:59:13.168Z" }
 wheels = [
@@ -4138,7 +4138,7 @@ name = "scipy"
 version = "1.18.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/7e/74/66de6258867beb2ef08f35f9f2ac017a52cacd5081714d239ff1a442d458/scipy-1.18.1.tar.gz", hash = "sha256:52c4b7422442aba924d03ad4019852b08a92e64ea187b933135687bfe2747307", size = 30781235, upload-time = "2026-08-21T23:28:50.599Z" }
 wheels = [
@@ -4173,8 +4173,8 @@ name = "secretstorage"
 version = "3.5.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "cryptography", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jeepney", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "cryptography" },
+    { name = "jeepney" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/1c/03/e834bcd866f2f8a49a85eaff47340affa3bfa391ee9912a952a1faa68c7b/secretstorage-3.5.0.tar.gz", hash = "sha256:f04b8e4689cbce351744d5537bf6b1329c6fc68f91fa666f60a380edddcd11be", size = 19884, upload-time = "2025-11-23T19:02:53.191Z" }
 wheels = [
@@ -4204,7 +4204,7 @@ name = "sep"
 version = "1.4.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/a5/34/14537815638e3878209ad14aa51099a5ec73aca7ef517ad49b2b85072241/sep-1.4.1.tar.gz", hash = "sha256:a0c8324ab66ee716080472cb212e4303e6c3e33b0d43763075b20d4cab793b25", size = 569714, upload-time = "2025-02-18T15:01:17.517Z" }
 wheels = [
@@ -4230,92 +4230,93 @@ name = "shapepipe"
 version = "1.1.0"
 source = { editable = "." }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "canfar", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "cs-util", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "frostz", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "galsim", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "h5py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "hats", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "healsparse", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "hpgeom", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jax", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "joblib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "mccd", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "metacal", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "modopt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "mpi4py", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "ngmix", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numba", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pandas", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyqt5", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyqtgraph", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-dateutil", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "python-pysap", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "skyproj", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sourcier", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sqlitedict", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "termcolor", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tqdm", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "vos", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "weightmask", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "canfar" },
+    { name = "cs-util" },
+    { name = "frostz" },
+    { name = "galsim" },
+    { name = "h5py" },
+    { name = "hats" },
+    { name = "healsparse" },
+    { name = "hpgeom" },
+    { name = "jax" },
+    { name = "joblib" },
+    { name = "matplotlib" },
+    { name = "mccd" },
+    { name = "metacal" },
+    { name = "modopt" },
+    { name = "mpi4py" },
+    { name = "ngmix" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "pandas" },
+    { name = "pyqt5" },
+    { name = "pyqtgraph" },
+    { name = "python-dateutil" },
+    { name = "python-pysap" },
+    { name = "skyproj" },
+    { name = "sourcier" },
+    { name = "sqlitedict" },
+    { name = "tael" },
+    { name = "termcolor" },
+    { name = "tqdm" },
+    { name = "vos" },
+    { name = "weightmask" },
 ]
 
 [package.optional-dependencies]
 cuda = [
-    { name = "jax", extra = ["cuda12"], marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "jax", extra = ["cuda12"] },
 ]
 dev = [
-    { name = "build", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "fitsio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "hypothesis", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "ipython", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyterlab", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "myst-parser", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpydoc", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pytest", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pytest-cov", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "ruff", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "skyproj", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx-book-theme", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-bibtex", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "twine", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "build" },
+    { name = "fitsio" },
+    { name = "hypothesis" },
+    { name = "ipython" },
+    { name = "jupyterlab" },
+    { name = "matplotlib" },
+    { name = "myst-parser" },
+    { name = "numpydoc" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
+    { name = "ruff" },
+    { name = "skyproj" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-book-theme" },
+    { name = "sphinxcontrib-bibtex" },
+    { name = "twine" },
 ]
 doc = [
-    { name = "myst-parser", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpydoc", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx-book-theme", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-bibtex", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "myst-parser" },
+    { name = "numpydoc" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "sphinx-book-theme" },
+    { name = "sphinxcontrib-bibtex" },
 ]
 fitsio = [
-    { name = "fitsio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fitsio" },
 ]
 jupyter = [
-    { name = "ipython", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jupyterlab", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "ipython" },
+    { name = "jupyterlab" },
 ]
 lint = [
-    { name = "ruff", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "ruff" },
 ]
 plot = [
-    { name = "matplotlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "skyproj", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "matplotlib" },
+    { name = "skyproj" },
 ]
 release = [
-    { name = "build", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "twine", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "build" },
+    { name = "twine" },
 ]
 test = [
-    { name = "hypothesis", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pytest", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pytest-cov", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "hypothesis" },
+    { name = "pytest" },
+    { name = "pytest-cov" },
 ]
 
 [package.metadata]
@@ -4364,6 +4365,7 @@ requires-dist = [
     { name = "sphinx-book-theme", marker = "extra == 'doc'" },
     { name = "sphinxcontrib-bibtex", marker = "extra == 'doc'" },
     { name = "sqlitedict", specifier = ">=2.0" },
+    { name = "tael", git = "https://github.com/calumhrmurray/tael?rev=ae13d77648604e9d461804a9d899f909632ba6a2" },
     { name = "termcolor" },
     { name = "tqdm", specifier = ">=4.68.1" },
     { name = "twine", marker = "extra == 'release'" },
@@ -4395,11 +4397,11 @@ name = "skyproj"
 version = "2.6.2"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "healsparse", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "hpgeom", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "matplotlib", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "healsparse" },
+    { name = "hpgeom" },
+    { name = "matplotlib" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f5/cf/8f6e0bede475997a42f802c6a369f5147934ac6e580317f1c27d757ba0f9/skyproj-2.6.2.tar.gz", hash = "sha256:761f1734c761d73bb749f0ffcd971a8a8129258ddf74ef50e1363f66a8f4e517", size = 9525425, upload-time = "2026-10-30T18:42:00Z" }
 wheels = [
@@ -4440,10 +4442,10 @@ name = "sourcier"
 version = "0.1.0"
 source = { git = "https://github.com/calumhrmurray/sourcier?rev=f983edab3c48501da6bc5b8e99b7f0708a704e78#f983edab3c48501da6bc5b8e99b7f0708a704e78" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numba", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [[package]]
@@ -4454,22 +4456,22 @@ resolution-markers = [
     "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
 ]
 dependencies = [
-    { name = "alabaster", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "babel", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "imagesize", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "roman-numerals", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "snowballstemmer", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-applehelp", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-devhelp", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-htmlhelp", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-jsmath", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-qthelp", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-serializinghtml", marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" } },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "roman-numerals" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/fc/73/567727fc8c8d85bc3adc88a246e12937cfda8d565cf1d80e85bceaa61fe5/sphinx-9.1.1.tar.gz", hash = "sha256:48b627f02908f22c601b3ba9c7b17265b4f315dd05c8bc64cd4da41183f44fbc", size = 8725638, upload-time = "2026-10-20T00:41:13.96Z" }
 wheels = [
@@ -4486,22 +4488,22 @@ resolution-markers = [
     "python_full_version == '3.13.*' and platform_python_implementation == 'CPython' and sys_platform == 'linux'",
 ]
 dependencies = [
-    { name = "alabaster", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "babel", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "imagesize", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "jinja2", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pygments", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "roman-numerals", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "snowballstemmer", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-applehelp", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-devhelp", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-htmlhelp", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-jsmath", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-qthelp", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinxcontrib-serializinghtml", marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "alabaster" },
+    { name = "babel" },
+    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" } },
+    { name = "imagesize" },
+    { name = "jinja2" },
+    { name = "packaging" },
+    { name = "pygments" },
+    { name = "requests" },
+    { name = "roman-numerals" },
+    { name = "snowballstemmer" },
+    { name = "sphinxcontrib-applehelp" },
+    { name = "sphinxcontrib-devhelp" },
+    { name = "sphinxcontrib-htmlhelp" },
+    { name = "sphinxcontrib-jsmath" },
+    { name = "sphinxcontrib-qthelp" },
+    { name = "sphinxcontrib-serializinghtml" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/64/d4/413466f0be8b1cb0e3e43893a148b96d7462d0923d82b4166b21afc5f30c/sphinx-9.2.0.tar.gz", hash = "sha256:90470459f3cab15d9dfed146c71cf77694b0445df17b2e0e69059cb9f7fc9ee4", size = 8782438, upload-time = "2026-10-21T00:05:15.019Z" }
 wheels = [
@@ -4513,9 +4515,9 @@ name = "sphinx-book-theme"
 version = "1.4.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "pydata-sphinx-theme", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "pydata-sphinx-theme" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e9/8a/cb008736682b3974cae6925c54939792fe56f5a167e37984cb45d8a85d8a/sphinx_book_theme-1.4.0.tar.gz", hash = "sha256:fee3cd70573d9a8cd4ab380a3cb1f11139c24dcaa2cf47d06d7f924f1b44eaff", size = 406113, upload-time = "2026-07-19T21:23:54.183Z" }
 wheels = [
@@ -4536,12 +4538,12 @@ name = "sphinxcontrib-bibtex"
 version = "2.7.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pybtex", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pybtex-docutils", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "docutils", version = "0.22.4", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "docutils", version = "0.23.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
+    { name = "pybtex" },
+    { name = "pybtex-docutils" },
+    { name = "sphinx", version = "9.1.1", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version < '3.13'" },
+    { name = "sphinx", version = "9.2.0", source = { registry = "https://pypi.org/simple" }, marker = "python_full_version >= '3.13'" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/15/6a/8e0b2c2420286389e7fed78ff361ec30e2f1d58c8560af8d64df5e7b61e0/sphinxcontrib_bibtex-2.7.0.tar.gz", hash = "sha256:fee700f7aae29bb8f654c62913f00d34ac44fc0b8ca0fa67ac922ff4453addee", size = 120669, upload-time = "2026-05-06T09:29:24.935Z" }
 wheels = [
@@ -4604,9 +4606,9 @@ name = "stack-data"
 version = "0.6.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "asttokens", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "executing", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pure-eval", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "asttokens" },
+    { name = "executing" },
+    { name = "pure-eval" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/28/e3/55dcc2cfbc3ca9c29519eb6884dd1415ecb53b0e934862d3559ddcb7e20b/stack_data-0.6.3.tar.gz", hash = "sha256:836a778de4fec4dcd1dcd89ed8abff8a221f58308462e1c4aa2a3cf30148f0b9", size = 44707, upload-time = "2023-09-30T13:58:05.479Z" }
 wheels = [
@@ -4640,11 +4642,23 @@ name = "sympy"
 version = "1.14.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "mpmath", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "mpmath" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/83/d3/803453b36afefb7c2bb238361cd4ae6125a569b4db67cd9e79846ba2d68c/sympy-1.14.0.tar.gz", hash = "sha256:d3d3fe8df1e5a0b42f0e7bdf50541697dbe7d23746e894990c030e2b05e72517", size = 7793921, upload-time = "2025-04-27T18:05:01.611Z" }
 wheels = [
     { url = "https://files.pythonhosted.org/packages/a2/09/77d55d46fd61b4a135c444fc97158ef34a095e5681d0a6c10b75bf356191/sympy-1.14.0-py3-none-any.whl", hash = "sha256:e091cc3e99d2141a0ba2847328f5479b05d94a6635cb96148ccb3f34671bd8f5", size = 6299353, upload-time = "2025-04-27T18:04:59.103Z" },
+]
+
+[[package]]
+name = "tael"
+version = "0.1.0"
+source = { git = "https://github.com/calumhrmurray/tael?rev=ae13d77648604e9d461804a9d899f909632ba6a2#ae13d77648604e9d461804a9d899f909632ba6a2" }
+dependencies = [
+    { name = "astropy" },
+    { name = "jax" },
+    { name = "numba" },
+    { name = "numpy" },
+    { name = "scipy" },
 ]
 
 [[package]]
@@ -4661,8 +4675,8 @@ name = "terminado"
 version = "0.19.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "ptyprocess", marker = "os_name != 'nt' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "tornado", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "ptyprocess" },
+    { name = "tornado" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/80/1f/d0c49992ee34a211110ff0e1b3fbfbea52dac0a43774bf54690375fdf102/terminado-0.19.0.tar.gz", hash = "sha256:735bfd8122589505f79e3a4f4145b980bbcc2217fe8355afb07f157507e549a4", size = 46854, upload-time = "2026-12-09T19:03:55.263Z" }
 wheels = [
@@ -4683,7 +4697,7 @@ name = "tifffile"
 version = "2026.12.12"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "numpy" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/e1/35/16a25011299b138daee1d38c244cdd95ed1e3f3542c8e1deaab3de0144d7/tifffile-2026.12.12.tar.gz", hash = "sha256:6a1aa48dafab2a1308d81a7ae87b4a8ba5a72fea38aa49dfdc7c92a3a6e7c85d", size = 465087, upload-time = "2026-12-13T04:49:04.457Z" }
 wheels = [
@@ -4794,15 +4808,15 @@ name = "twine"
 version = "7.0.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "id", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "keyring", marker = "platform_machine != 'ppc64le' and platform_machine != 's390x' and platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "packaging", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "readme-renderer", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "requests-toolbelt", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rfc3986", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rich", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "urllib3", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "id" },
+    { name = "keyring", marker = "platform_machine != 'ppc64le' and platform_machine != 's390x'" },
+    { name = "packaging" },
+    { name = "readme-renderer" },
+    { name = "requests" },
+    { name = "requests-toolbelt" },
+    { name = "rfc3986" },
+    { name = "rich" },
+    { name = "urllib3" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/92/3c/58f808a359700f39a967dffede33efeac809262c03303fa3eec6afff8f49/twine-7.0.0.tar.gz", hash = "sha256:85cdb29c518efef867360ae4acd4b0dfd61c8654a22fca08e6f8539f05022177", size = 215032, upload-time = "2026-07-27T15:59:00.825Z" }
 wheels = [
@@ -4814,10 +4828,10 @@ name = "typer"
 version = "0.29.3"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "annotated-doc", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pydantic", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "rich", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "shellingham", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "annotated-doc" },
+    { name = "pydantic" },
+    { name = "rich" },
+    { name = "shellingham" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/f4/8f/4583099c74623e04610d9df01ff58a9217935e88fdbd4b14167ebe99c134/typer-0.29.3.tar.gz", hash = "sha256:8189a53bb9684dc551e0b61e71904b323214884f2eb14bfe71aa859ae980d10a", size = 205982, upload-time = "2026-11-26T08:20:50.693Z" }
 wheels = [
@@ -4838,7 +4852,7 @@ name = "typing-inspection"
 version = "0.4.5"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "typing-extensions", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "typing-extensions" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/ff/50/0195198eb1d75bab716bb0a813abea4cc394bfa17a92a189f021a34859af/typing_inspection-0.4.5.tar.gz", hash = "sha256:7f16c411e7930dc79596d42ab44672a3fe5f60eb34b781a1647e7872363120c7", size = 81194, upload-time = "2026-11-04T14:13:23.774Z" }
 wheels = [
@@ -4859,8 +4873,8 @@ name = "universal-pathlib"
 version = "0.3.10"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "fsspec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pathlib-abc", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fsspec" },
+    { name = "pathlib-abc" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/3d/6e/d997a70ee8f4c61f9a7e2f4f8af721cf072a3326848fc881b05187e52558/universal_pathlib-0.3.10.tar.gz", hash = "sha256:4487cbc90730a48cfb64f811d99e14b6faed6d738420cd5f93f59f48e6930bfb", size = 261110, upload-time = "2026-02-22T14:40:58.87Z" }
 wheels = [
@@ -4890,9 +4904,9 @@ name = "vos"
 version = "3.7"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "aenum", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "cadcutils", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "html2text", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "aenum" },
+    { name = "cadcutils" },
+    { name = "html2text" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/2f/71/35b07ebde34232b4f3deca8cb320c3ad615b15818fbb3b10a5209c14aadc/vos-3.7.tar.gz", hash = "sha256:073cde0ec3ffe52f283ba6505870e760492a73743986797686e7dc57d30ca563", size = 103538, upload-time = "2026-08-06T23:47:46.099Z" }
 wheels = [
@@ -4904,8 +4918,8 @@ name = "vosfs"
 version = "0.12.0"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "fsspec", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "httpx", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "fsspec" },
+    { name = "httpx" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/50/76/b99fe0d6d07109baeb2b8a1e7c79c75d7a343f87ec176991c7c77e107398/vosfs-0.12.0.tar.gz", hash = "sha256:659152d3d2267f856d68d484a0332fc2c62ba2d1792e839a64a6c730ff353931", size = 73224, upload-time = "2026-10-22T22:56:23.882Z" }
 wheels = [
@@ -4956,14 +4970,14 @@ name = "weightmask"
 version = "0.4.1"
 source = { git = "https://github.com/cailmdaley/weightmask?rev=eec96b20343ebe86b670f6a10bae040f31328ae4#eec96b20343ebe86b670f6a10bae040f31328ae4" }
 dependencies = [
-    { name = "astropy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "astroscrappy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "fitsio", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "numpy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "pyyaml", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scikit-image", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "scipy", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "sep", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "astropy" },
+    { name = "astroscrappy" },
+    { name = "fitsio" },
+    { name = "numpy" },
+    { name = "pyyaml" },
+    { name = "scikit-image" },
+    { name = "scipy" },
+    { name = "sep" },
 ]
 
 [[package]]
@@ -5016,9 +5030,9 @@ name = "yarl"
 version = "1.25.1"
 source = { registry = "https://pypi.org/simple" }
 dependencies = [
-    { name = "idna", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "multidict", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
-    { name = "propcache", marker = "platform_python_implementation == 'CPython' and sys_platform == 'linux'" },
+    { name = "idna" },
+    { name = "multidict" },
+    { name = "propcache" },
 ]
 sdist = { url = "https://files.pythonhosted.org/packages/75/16/e8be8e2fb175bbf41a0680381a319f1199fae256588241a2ac8677eafb49/yarl-1.25.1.tar.gz", hash = "sha256:03dd38de09bc213e9a8b29761eec33ee1d5318dac0e49d8af36e4d27830e23a7", size = 246245, upload-time = "2026-09-15T19:35:02.264Z" }
 wheels = [

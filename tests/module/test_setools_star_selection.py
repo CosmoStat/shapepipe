@@ -240,7 +240,7 @@ def test_the_fit_reads_stars_by_their_flag(tmp_path):
     """read_star_fits takes certain single stars, or on request those Gaia is not sure of."""
     from astropy.io import fits
 
-    from shapepipe.modules.jax_psf_package.data import read_star_fits
+    from tael.data import read_star_fits
 
     n = 5
     flags = np.array([0, 1, 0, 2, 0], dtype=np.int16)

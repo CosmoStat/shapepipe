@@ -88,7 +88,7 @@ galaxies receive it. All are at the star's position and colour. **Do not
 correlate the fitted stars' leave-one-out residuals across star pairs as if
 stars were independent:** each star pulls the model at its neighbours, giving
 `rho_1` the wrong sign; compute pair-out residuals from `STAR_FIT` via
-`shapepipe.modules.psfex_reg_package.star_fit.rebuild_exposure_precision`.
+`tael.star_fit.rebuild_exposure_precision`.
 Galaxies receive the fit to every selected star, the reserve included. Under `psf_galaxies_held_out: true` galaxies receive the fit
 without the held-out stars, so `PSF_GAL` equals `PSF`. With `SP_TRUE_PSF_DIR`
 both `PSF_GAL` sets are the simulation's input model, and with
@@ -121,7 +121,7 @@ therefore need a term for the first stage, measured once per version of the
 PSF model on about 80 exposures:
 
 ```bash
-python -m shapepipe.modules.jax_psf_package.first_stage \
+python -m tael.first_stage \
     --prior stack5 --out DIR [--part K/N] EXPOSURE...
 ```
 

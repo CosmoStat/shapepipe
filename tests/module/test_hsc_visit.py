@@ -1,0 +1,106 @@
+"""The stars that are cut out of a Subaru visit's chips."""
+
+import h5py
+import hpgeom
+import numpy as np
+import pytest
+from astropy.io import fits
+from astropy.wcs import WCS
+
+from shapepipe.utilities.hsc_visit import single_stars, visit_stars
+
+SIGMA = 2.4
+GAIN = 3.5
+SKY_VARIANCE = 25.0
+YEARS = 8.0  # from Gaia DR4's epoch to the visit
+
+
+def _gaussian(shape, x, y, sigma):
+    yy, xx = np.mgrid[: shape[0], : shape[1]]
+    return np.exp(-((xx - x) ** 2 + (yy - y) ** 2) / (2 * sigma**2)) / (2 * np.pi * sigma**2)
+
+
+@pytest.fixture(params=[("IMAGE", "MASK", "VARIANCE"), (None,) * 3], ids=["g", "z"])
+def visit(tmp_path, request):
+    """One chip with a fast star, a star with a faint neighbor, a saturated star, a
+    star at the edge, and one that Gaia places three pixels from its image. The
+    extensions of g's chips have names, those of z's have none."""
+    names = request.param
+    wcs = WCS(naxis=2)
+    wcs.wcs.ctype = ["RA---TAN", "DEC--TAN"]
+    wcs.wcs.crpix, wcs.wcs.crval = [200.0, 250.0], [180.0, 40.0]
+    wcs.wcs.cdelt = [-0.168 / 3600, 0.168 / 3600]
+    shape = (500, 400)
+    xy = np.array([[100.3, 120.8], [250.0, 120.0], [100.0, 320.0], [390.0, 250.0], [300.0, 400.0]])
+    motion = np.array([[300.0, -200.0]] + [[20.0, 0.0]] * 4)  # mas/yr
+
+    image = sum(3e5 * _gaussian(shape, x, y, SIGMA) for x, y in xy)
+    image += 3e4 * _gaussian(shape, 250.0, 131.0, SIGMA)
+    variance = SKY_VARIANCE + image / GAIN
+    image += np.random.default_rng(3).normal(0.0, variance**0.5)
+    mask = np.zeros(shape, np.int32)
+    mask[318:322, 99:102] = 1 << 4
+    head = fits.Header({"HIERARCH MP_SAT": 4, "HIERARCH MP_DETECTED": 5})
+
+    # Subaru's model of the chip: a round Gaussian, in steps of half a pixel.
+    model = _gaussian((81, 81), 40, 40, 2 * SIGMA).ravel()
+    index = np.array([(7, 0, 1, 0), (7, 1, 2, 0)], dtype=[
+        ("id", "i4"), ("cat.persistable", "i4"), ("cat.archive", "i4"), ("row0", "i4")])
+    meta = np.array([(0.5,)], dtype=[("_pixstep", "f4")])
+    basis = np.array([([81, 81, 1], 0, [200.0, 250.0], [400.0, 500.0], model)], dtype=[
+        ("_size", "i4", 3), ("degree", "i4"), ("_context_first", "f8", 2),
+        ("_context_second", "f8", 2), ("_comp", "f4", 81 * 81)])
+    epoch = 2017.5 + YEARS
+    fits.HDUList([
+        fits.PrimaryHDU(header=fits.Header({"MJD": (epoch - 2000.0) * 365.25 + 51544.5,
+                                            "AR_HDU": 5, "PSF_ID": 7})),
+        fits.ImageHDU(image.astype(np.float32), wcs.to_header(), name=names[0]),
+        fits.ImageHDU(mask, head, name=names[1]),
+        fits.ImageHDU(variance.astype(np.float32), name=names[2]),
+        *(fits.BinTableHDU(t) for t in (index, meta, basis)),
+    ]).writeto(tmp_path / "CORR-0000042-016.fits")
+
+    ra, dec = wcs.all_pix2world(xy + np.array([[0, 0]] * 4 + [[3, 0]]), 0).T
+    ra = ra - motion[:, 0] * YEARS / 3.6e6 / np.cos(np.radians(dec))
+    dec = dec - motion[:, 1] * YEARS / 3.6e6
+    columns = dict(ra=ra, dec=dec, pmra=motion[:, 0], pmdec=motion[:, 1],
+                   phot_g_mean_mag=np.full(5, 19.0), bp_rp=np.full(5, 1.2),
+                   nss_flags=np.zeros(5, np.uint8), veto_cut_a=np.zeros(5, np.uint8),
+                   sep2_arcsec=np.full(5, 30.0))
+    pixel = hpgeom.angle_to_pixel(64, ra, dec, nest=True)
+    order = np.argsort(pixel)
+    with h5py.File(tmp_path / "gaia.h5", "w") as h:
+        h.attrs["healpix_nside"] = 64
+        h["footprint_pix6"] = np.unique(pixel)
+        h["hpx6_offsets"] = np.searchsorted(pixel[order], np.arange(12 * 64**2 + 1))
+        for name, values in columns.items():
+            h[name] = values[order]
+    return tmp_path, xy
+
+
+def test_only_the_clean_star_is_cut_out(visit):
+    """It is found where its motion took it, and measured in the chip's pixels."""
+    folder, xy = visit
+    stars, header, n_chips = visit_stars(42, folder, folder / "gaia.h5", 1)
+    assert n_chips == 1 and header["PSF_ID"] == "7"
+    assert stars["ccd"].tolist() == [16]
+    np.testing.assert_allclose(stars["pos"], xy[:1], atol=0.03)
+    np.testing.assert_allclose(stars["expected"], xy[:1], atol=1e-3)
+    np.testing.assert_allclose(
+        stars["pos"] - stars["offset"], np.floor(xy[:1] + 0.5), atol=1e-9)
+    np.testing.assert_allclose(stars["moments"][0], [0, 0, 2 * SIGMA**2], atol=0.1)
+    np.testing.assert_allclose(stars["subaru_psf"][0], [0, 0, 2 * SIGMA**2], atol=1e-3)
+    np.testing.assert_allclose(stars["gain"], GAIN, rtol=0.05)
+    np.testing.assert_allclose(stars["sky_std"], SKY_VARIANCE**0.5, rtol=0.02)
+    np.testing.assert_allclose(
+        stars["axes_on_sky"][0], [[-0.168, 0], [0, 0.168]], atol=1e-4)
+
+
+def test_gaias_doubtful_sources_are_left_out(visit):
+    folder, _ = visit
+    with h5py.File(folder / "gaia.h5", "r+") as h:
+        h["veto_cut_a"][0] = 1
+        h["nss_flags"][1] = 32
+        h["sep2_arcsec"][2] = 3.0
+        h["pmra"][3] = 1.0
+    assert len(single_stars(folder / "gaia.h5", np.array([180.0]), np.array([40.0]), 2020.0)["ra"]) == 1

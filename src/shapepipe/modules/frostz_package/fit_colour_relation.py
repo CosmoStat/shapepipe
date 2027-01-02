@@ -15,7 +15,7 @@ from typing import Iterable
 import h5py
 import numpy as np
 
-from shapepipe.modules.jax_psf_package.colour_term import (
+from tael.colour_term import (
     GALAXY_MAG_BLN_HSC_G,
     GALAXY_MAG_BLN_HSC_Z,
     GALAXY_MAG_KNOTS,
@@ -34,9 +34,9 @@ DEFAULT_UR_KNOTS = np.array(
 SHEAR_MASKS = ("MASK_4_Stars", "MASK_8_Manual", "MASK_1024_Maximask", "MASK_64_r")
 SIGMA_INT_SHEAR = 0.27
 RIDGE_1D, RIDGE_2D_PRIOR, RIDGE_2D_SMOOTH = 1e-6, 1e-3, 3e-4
-DEFAULT_TABLES_MODULE = (
-    Path(__file__).resolve().parents[1] / "jax_psf_package" / "_galaxy_colour_tables.py"
-)
+import tael._galaxy_colour_tables as _tael_colour_tables
+
+DEFAULT_TABLES_MODULE = Path(_tael_colour_tables.__file__).resolve()
 _TILE_RE = re.compile(r"final_cat-([^/]+)\.hdf5$")
 _REQUIRED = (
     "MAG_AUTO", "B_LN", "V_DCR",
