@@ -1915,7 +1915,7 @@ class JaxBackend(NumbaBackend):
                             row, epochs, r_names, (n, n), hsc
                         )
                         rows.append(row_arrays(
-                            m["images"][row["type"], use], wts[use] * ~masks,
+                            m["images"][row["type"], use], wts[use], masks,
                             o["jac"][use], origins - c, sigma[use] ** 2,
                             n_hsc=len(bands),
                         ))

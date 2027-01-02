@@ -1264,9 +1264,10 @@ def place(row, du, dv):
 
 @njit(cache=True)
 def _row_mask_nb(out_e, row_mask, j00, j01, j10, j11, cen0, cen1, ru, rv, inv_scale, frac0, frac1, mask_half):
-    """Map a row's common-grid neighbour mask onto one epoch's stamp."""
+    """Bilinearly resample a row's common-grid neighbour mask onto one epoch's stamp."""
     ny, nx = out_e.shape
     max_idx = 2 * mask_half
+    max_f = float(max_idx)
     for r in range(ny):
         dr = r - cen0
         ur = j01 * dr - ru
@@ -1275,17 +1276,41 @@ def _row_mask_nb(out_e, row_mask, j00, j01, j10, j11, cen0, cen1, ru, rv, inv_sc
             dc = c - cen1
             u = j00 * dc + ur
             v = j10 * dc + vr
-            ii = int(round(v * inv_scale + frac0)) + mask_half
-            if ii < 0:
-                ii = 0
-            elif ii > max_idx:
-                ii = max_idx
-            jj = int(round(u * inv_scale + frac1)) + mask_half
-            if jj < 0:
-                jj = 0
-            elif jj > max_idx:
-                jj = max_idx
-            out_e[r, c] = row_mask[ii, jj]
+            fi = v * inv_scale + frac0 + mask_half
+            if fi < 0.0:
+                fi = 0.0
+            elif fi > max_f:
+                fi = max_f
+            fj = u * inv_scale + frac1 + mask_half
+            if fj < 0.0:
+                fj = 0.0
+            elif fj > max_f:
+                fj = max_f
+            i0 = int(math.floor(fi))
+            if i0 >= max_idx:
+                i0 = max_idx - 1
+                di = 1.0
+            else:
+                di = fi - i0
+            j0 = int(math.floor(fj))
+            if j0 >= max_idx:
+                j0 = max_idx - 1
+                dj = 1.0
+            else:
+                dj = fj - j0
+            m00 = row_mask[i0, j0]
+            m01 = row_mask[i0, j0 + 1]
+            m10 = row_mask[i0 + 1, j0]
+            m11 = row_mask[i0 + 1, j0 + 1]
+            if not (m00 or m01 or m10 or m11):
+                out_e[r, c] = 0.0
+            elif m00 and m01 and m10 and m11:
+                out_e[r, c] = 1.0
+            else:
+                out_e[r, c] = (
+                    (1.0 - di) * ((1.0 - dj) * m00 + dj * m01)
+                    + di * ((1.0 - dj) * m10 + dj * m11)
+                )
 
 
 def row_on_stamp(row, epochs, names, shape):
@@ -1303,14 +1328,15 @@ def row_on_stamp(row, epochs, names, shape):
     Returns
     -------
     masks : numpy.ndarray
-        ``(E, N, N)`` bool, the pixels the fit leaves out: the row's
-        neighbours, and every pixel of an epoch the detection did not use.
+        ``(E, N, N)`` float64 in ``[0, 1]``, the bilinearly resampled
+        neighbour mask fraction (0 where no neighbour touches, 1 where fully
+        masked or on epochs the detection did not use).
     origins : numpy.ndarray
         ``(E, 2)`` the row's centre ``(row, col)`` on each epoch's stamp.
     """
     ru, rv = float(row["u"]), float(row["v"])
     origins = np.array([ep.pixel(ru, rv) for ep in epochs])
-    masks = np.ones((len(epochs),) + shape, dtype=bool)
+    masks = np.ones((len(epochs),) + shape, dtype=np.float64)
     row_mask = row["mask"]
     inv_scale = 1.0 / float(row["scale"])
     frac0, frac1 = float(row["frac"][0]), float(row["frac"][1])
@@ -1382,7 +1408,7 @@ def prepare_row_for_stamp(row, epochs, r_names, shape, hsc=()):
     use : numpy.ndarray of int
         The epochs of its fit.
     masks : numpy.ndarray
-        ``(len(use), N, N)`` bool mask from :func:`row_on_stamp`.
+        ``(len(use), N, N)`` float64 mask fraction from :func:`row_on_stamp`.
     origins : numpy.ndarray
         ``(len(use), 2)`` row centres ``(row, col)`` on those epochs.
     """

@@ -34,7 +34,7 @@ def test_gather_resident_batch_survives_disconnected_client(tmp_path, on_dev):
         "obj_idx": np.array([0, 0, 0, 1], dtype=np.int32),
         "shear_type": np.array([0, 1, 2, 3], dtype=np.int32),
         "epoch_idx": np.array([[0, 1], [0, 1], [0, 1], [1, 0]], dtype=np.int32),
-        "mask_bits": np.zeros((4, n_e, (n * n + 7) // 8), dtype=np.uint8),
+        "mask": np.zeros((4, n_e, n, n), dtype=np.float32),
     }
     res_refs = {
         1: None,  # disconnected client

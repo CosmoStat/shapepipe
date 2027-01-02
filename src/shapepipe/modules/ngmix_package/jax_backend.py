@@ -248,23 +248,28 @@ def _aperture_fluxes_single(image, weight, vs, us, areas, psf_irr, band, pars, c
     return jnp.stack(out_f), jnp.stack(out_e)
 
 
-def _fit_rows_program(n_bands, images, weights, jac, offset, psf_irr,
+def _fit_rows_program(n_bands, images, weights, masks, jac, offset, psf_irr,
                       band_ids, cen_sigma):
     """Per-image detection: cold fits of (R, E) rows with fused aperture fluxes.
 
     Each row is one image of one object with its own Jacobian origins
-    (the detected centre on each epoch) and its neighbour mask in the weight.
+    (the detected centre on each epoch), unmasked epoch weights, and
+    bilinearly resampled neighbour mask in ``[0, 1]``. Fits use soft
+    weights ``weights * (1 - masks)``; aperture photometry uses full weight
+    where ``masks < 0.5`` and zero elsewhere.
     """
+    fit_weights = weights * (1.0 - masks)
+    ap_weights = jnp.where(masks < 0.5, weights, 0.0)
     vs, us, areas = make_sky_coords(images.shape[-1], jac, offset)
     res = _fit_cold(
-        images, weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma,
+        images, fit_weights, vs, us, areas, psf_irr, band_ids, n_bands, cen_sigma,
     )
     flux_ap, flux_ap_err = jax.vmap(
         lambda im, wt, v, u, a, pr, bid, p, c, f: _aperture_fluxes_single(
             im, wt, v, u, a, pr, bid, p, c, f, n_bands
         )
     )(
-        images, weights, vs, us, areas, psf_irr, band_ids,
+        images, ap_weights, vs, us, areas, psf_irr, band_ids,
         res["pars"], res["pars_cov"], res["flags"],
     )
     out = {k: res[k] for k in ("pars", "pars_cov", "s2n", "s2n_band", "flags", "niter")}

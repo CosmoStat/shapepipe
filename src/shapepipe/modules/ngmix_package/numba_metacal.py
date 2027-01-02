@@ -1800,7 +1800,7 @@ def _sky_grids_nb(ny, nx, origins, jacs, use):
 
 @njit(cache=True)
 def _masked_weights_nb(wts, use, masks):
-    """Copy ``wts[use]`` with ``masks`` zeroed, in one allocation."""
+    """Copy ``wts[use]`` scaled by ``1 - masks``, in one allocation."""
     E = use.shape[0]
     ny, nx = masks.shape[1], masks.shape[2]
     out = np.empty((E, ny, nx), dtype=np.float64)
@@ -1808,7 +1808,13 @@ def _masked_weights_nb(wts, use, masks):
         idx = use[e]
         for r in range(ny):
             for c in range(nx):
-                out[e, r, c] = 0.0 if masks[e, r, c] else wts[idx, r, c]
+                m = masks[e, r, c]
+                if m == 0.0:
+                    out[e, r, c] = wts[idx, r, c]
+                elif m >= 1.0:
+                    out[e, r, c] = 0.0
+                else:
+                    out[e, r, c] = wts[idx, r, c] * (1.0 - m)
     return out
 
 
@@ -2016,12 +2022,14 @@ def metacal_fit_per_image(gal_obs_list, names, prior, rows, hsc_obs=()):
             shape[0], shape[1],
             np.ascontiguousarray(origins, dtype=np.float64), jacs, use,
         )
-        images, weights = ims[row["type"], use], _masked_weights_nb(wts, use, masks)
+        images = ims[row["type"], use]
+        weights = _masked_weights_nb(wts, use, masks)
+        ap_weights = np.where(masks < 0.5, wts[use], 0.0)
         res = fit_bands(
             images, weights, vs, us, areas[use], psf_T[use], prior, bands,
         )
         res.update(aperture.columns(
-            images, weights, jacs[use], origins - centre, psf_T[use] / 2.0,
+            images, ap_weights, jacs[use], origins - centre, psf_T[use] / 2.0,
             epoch_bands(len(use), len(bands)), res, bands,
         ))
         res.update(detection_columns(row))

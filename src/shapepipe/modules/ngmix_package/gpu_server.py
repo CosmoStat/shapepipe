@@ -163,27 +163,6 @@ def _take_shm(path, spec, total):
     return out
 
 
-def _get_apply_mask_fn(n):
-    """Cached JIT kernel unpacking bit-packed masks and zeroing masked weights."""
-    fn = _UNPACK_CACHE.get(n)
-    if fn is None:
-        import jax
-        import jax.numpy as jnp
-
-        shifts = jnp.arange(7, -1, -1, dtype=jnp.uint8)
-        npix = n * n
-
-        @jax.jit
-        def _apply(weights, mask_bits):
-            b, e = mask_bits.shape[:2]
-            bits = ((mask_bits[..., None] >> shifts) & jnp.uint8(1)).reshape(b, e, -1)
-            masked = bits[..., :npix].reshape(b, e, n, n) != 0
-            return jnp.where(masked, 0.0, weights)
-
-        _UNPACK_CACHE[n] = fn = _apply
-    return fn
-
-
 def _get_scatter_gather_fn(n):
     """Cached JIT kernel gathering a fixed-size slice from one resident handle into a batch."""
     key = ("scatter", n)
@@ -214,26 +193,17 @@ def _gather_pad_size(count, batch):
 
 
 def _get_gather_single_fn(n):
-    """Cached JIT kernel gathering images & masked weights from one resident handle."""
+    """Cached JIT kernel gathering images & weights from one resident handle."""
     key = ("single", n)
     fn = _UNPACK_CACHE.get(key)
     if fn is None:
         import jax
-        import jax.numpy as jnp
-
-        shifts = jnp.arange(7, -1, -1, dtype=jnp.uint8)
-        npix = n * n
 
         @jax.jit
-        def _gather(mims, mwts, obj_idx, shear_type, epoch_idx, mask_bits):
-            b, e = epoch_idx.shape
+        def _gather(mims, mwts, obj_idx, shear_type, epoch_idx):
             oi = obj_idx[:, None]
             st = shear_type[:, None]
-            images = mims[oi, st, epoch_idx]
-            weights = mwts[oi, epoch_idx]
-            bits = ((mask_bits[..., None] >> shifts) & jnp.uint8(1)).reshape(b, e, -1)
-            masked = bits[..., :npix].reshape(b, e, n, n) != 0
-            return images, jnp.where(masked, 0.0, weights)
+            return mims[oi, st, epoch_idx], mwts[oi, epoch_idx]
 
         _UNPACK_CACHE[key] = fn = _gather
     return fn
@@ -422,9 +392,9 @@ class Server:
             for k in first_arrays:
                 parts = [req.open_in()[k][s:s + c] for req, s, c in pieces]
                 if filled < batch:
-                    if k == "mask_bits":
-                        pad = np.full(
-                            (batch - filled,) + parts[0].shape[1:], 0xFF, dtype=np.uint8
+                    if k == "mask":
+                        pad = np.ones(
+                            (batch - filled,) + parts[0].shape[1:], dtype=np.float32
                         )
                     else:
                         pad = np.repeat(parts[0][:1], batch - filled, axis=0)
@@ -490,7 +460,6 @@ class Server:
         obj_idx = packed["obj_idx"]
         shear_type = packed["shear_type"]
         epoch_idx = packed["epoch_idx"]
-        mask_bits = packed["mask_bits"]
         uniq = list(res_refs.keys())
         live = [h for h in uniq if res_refs[h] is not None]
         if not live:
@@ -502,11 +471,11 @@ class Server:
                 return _get_gather_single_fn(n)(
                     mims, mwts,
                     jnp.asarray(obj_idx), jnp.asarray(shear_type),
-                    jnp.asarray(epoch_idx), jnp.asarray(mask_bits),
+                    jnp.asarray(epoch_idx),
                 )
             images = jnp.asarray(mims[obj_idx[:, None], shear_type[:, None], epoch_idx])
             weights = jnp.asarray(mwts[obj_idx[:, None], epoch_idx])
-            return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask_bits))
+            return images, weights
 
         # Multi-handle batch (pooling across tiles/chunks/buckets): gather each
         # live handle using canonical padded slice lengths into fixed-shape batch
@@ -534,7 +503,7 @@ class Server:
                     images, weights, mims, mwts,
                     jnp.asarray(dst), jnp.asarray(oi), jnp.asarray(st), jnp.asarray(ei),
                 )
-            return images, _get_apply_mask_fn(n)(weights, jnp.asarray(mask_bits))
+            return images, weights
 
         im_host = np.zeros((batch, n_e, n, n), dtype=first[0].dtype)
         wt_host = np.zeros((batch, n_e, n, n), dtype=first[1].dtype)
@@ -550,9 +519,7 @@ class Server:
             else:
                 im_host[sel] = mims[oi, st, ei]
                 wt_host[sel] = mwts[oi, ei]
-        return jnp.asarray(im_host), _get_apply_mask_fn(n)(
-            jnp.asarray(wt_host), jnp.asarray(mask_bits)
-        )
+        return jnp.asarray(im_host), jnp.asarray(wt_host)
 
     def device_loop(self):
         self._ensure_prep_threads()
@@ -572,8 +539,8 @@ class Server:
                 is_first = comp_key not in self._seen_keys
                 self._seen_keys.add(comp_key)
                 out = engine._fn(n, "fit_rows", n_bands)(
-                    images, weights, payload["jac"], payload["offset"],
-                    payload["psf_irr"], payload["band"], cs,
+                    images, weights, payload["mask"], payload["jac"],
+                    payload["offset"], payload["psf_irr"], payload["band"], cs,
                 )
             else:
                 jax_prog = "metacal" if program == "metacal_keep" else program
