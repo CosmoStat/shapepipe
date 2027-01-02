@@ -257,7 +257,7 @@ for _band, _dir in HSC_DIRS.items():
     if _dir and not Path(_dir).is_dir():
         raise WorkflowError(
             f"hsc_{_band}_dir entry {_dir!r} does not exist on disk.")
-HSC_VISIT_PSF_DIR = config["hsc_visit_psf_dir"]
+HSC_VISIT_PSF_DIR = config.get("hsc_visit_psf_dir") or ""
 if HSC_VISIT_PSF_DIR and not Path(HSC_VISIT_PSF_DIR).is_dir():
     raise WorkflowError(f"hsc_visit_psf_dir {HSC_VISIT_PSF_DIR!r} does not exist on disk.")
 # The PSF of Subaru g follows each galaxy's colour; without these numbers in the
