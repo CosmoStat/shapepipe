@@ -50,12 +50,14 @@ decisions:
       (per_image_detection in analyses/detection). Under per-image detection each row's centre
       and neighbour mask, found on its own metacalibrated image, are carried to the Subaru
       stamps, and a band is left out of a row whose centre its flagged pixels hide. Reflection
-      ghosts, satellite trails and rings that Subaru z or g alone sees are flagged once per tile
-      in the prepared Subaru mask as plane `LONE_LIGHT` (10-pixel cells: seeds above 3 sigma
-      with other-telescope reference bands below 1.5 sigma over at least 40 connected cells,
-      grown into connected cells above 3 sigma and above 4 times every seen reference band, then
-      closed with 3 iterations), so the shape fit, Tractor and aperture photometry all exclude
-      the same cells. So are, as plane `STAR_TRAIL`, the five columns of every chip along which
+      ghosts, satellite trails, rings and dark inter-chip sky-subtraction strips that one band
+      alone shows are flagged once per tile in the prepared Subaru mask as plane `LONE_LIGHT`
+      (median-centered 10-pixel cells connected symmetrically on positive and negative
+      excursions above 3 sigma where other-telescope references are below 1.5 sigma or below
+      one quarter of the band, requiring at least 40 quiet-reference seed cells and 25% seed
+      share, then closed with 3 iterations; combined with a coarse-to-fine Radon narrow-ridge
+      scan on 4-pixel variance-weighted S/N excluding pixel axes within 4 degrees), so the
+      shape fit, Tractor and aperture photometry all exclude the same cells. So are, as plane `STAR_TRAIL`, the five columns of every chip along which
       a star of G < 12 leaves charge, from the star to the last row read out: the search takes
       that charge for galaxies pointing along the column.
       Otherwise a Subaru stamp passes the epoch cuts and takes the first epoch's registered

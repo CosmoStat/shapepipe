@@ -582,6 +582,161 @@ def test_lone_light_masks_protects_red_sources_and_grows_across_galaxies():
     assert not masks["z2"][60:70, 60:70].any()
 
 
+def test_lone_light_masks_bridges_sliced_trail_dark_strip_and_narrow_ridge():
+    """Unified single-band masking handles all three Subaru artifact modes:
+    (1) a trail sliced below LONE_AREA by a foreground galaxy over a reference
+    pedestal, (2) a negative single-band chip-gap strip (sparing shared
+    negative moats), and (3) narrow diagonal two-visit ridges in both
+    orientations and corners (sparing axis-aligned strips, large red clusters,
+    shared diagonal features, secondary-reference features, and clean sky)."""
+    from scipy.ndimage import label
+
+    rng = np.random.default_rng(23)
+    side = 1200
+    ones = np.ones((side, side), dtype=np.float32)
+    r = rng.normal(0.0, 1.0, (side, side)).astype(np.float32)
+    g = rng.normal(0.0, 1.0, (side, side)).astype(np.float32)
+    i = rng.normal(0.0, 1.0, (side, side)).astype(np.float32)
+    z = rng.normal(0.0, 1.0, (side, side)).astype(np.float32)
+
+    # Smooth coadd-sky ripple (~0.06 sigma) plus a +2.5 sigma pedestal in r.
+    yg, xg = np.mgrid[:side, :side]
+    sky_wave = (
+        0.06 * np.sin(2.0 * np.pi * xg / 350.0) * np.cos(2.0 * np.pi * yg / 350.0)
+    ).astype(np.float32)
+    g += sky_wave
+    r += sky_wave + 0.10
+
+    # 1. Short g-only trail sliced cleanly below LONE_AREA on both sides by a
+    # foreground galaxy visible equally in r and g (trail + galaxy satisfies
+    # g > 4 * r across the galaxy, while seed_ok stays broken around it).
+    g[142:152, 120:340] += 2.2
+    yy, xx = np.mgrid[-25:26, -25:26]
+    fg = np.exp(-0.5 * (xx * xx + yy * yy) / 14.0**2).astype(np.float32)
+    r[122:173, 205:256] += 0.18 * fg
+    g[122:173, 205:256] += 0.18 * fg
+
+    # 2. Dark chip-gap sky-error strip in z alone, plus a shared negative moat
+    # in both r and z that must stay unmasked.
+    z[420:460, 120:520] -= 1.2
+    r[420:460, 700:1050] -= 1.2
+    z[420:460, 700:1050] -= 1.2
+
+    # 3a. Narrow diagonal two-visit trail in g (ori == 0, off-grid negative
+    # slope -0.843) whose 10x10 smoothed amplitude stays below 3 sigma.
+    d_diag = np.abs((yg - 1150.0) + 0.843 * (xg - 180.0)) / np.hypot(1.0, 0.843)
+    along = (xg >= 180) & (xg <= 620)
+    g += (1.1 * np.exp(-0.5 * (d_diag / 1.2) ** 2) * along).astype(np.float32)
+
+    # 3b. Steep narrow diagonal trail in g crossing the upper-right corner
+    # (ori == 1, off-grid dx/dy = +0.653, midline intercept x4 = 328 > patch4 = 300).
+    d_steep = np.abs((xg - 1312.0) - 0.653 * (yg - 600.0)) / np.hypot(1.0, 0.653)
+    along_st = (yg >= 20) & (yg <= 400)
+    g += (1.1 * np.exp(-0.5 * (d_steep / 1.2) ** 2) * along_st).astype(np.float32)
+
+    # 4a. Shared diagonal ridge in both r and g (must stay unmasked).
+    d_shared = np.abs((yg - 720.0) - 0.84 * (xg - 700.0)) / np.hypot(1.0, 0.84)
+    along_s = (xg >= 700) & (xg <= 1050)
+    shared = (1.6 * np.exp(-0.5 * (d_shared / 1.2) ** 2) * along_s).astype(np.float32)
+    r += shared
+    g += shared
+
+    # 4b. Diagonal ridge absent in r but confirmed in secondary reference i
+    # (must stay unmasked in z).
+    d_sec = np.abs((yg - 650.0) - 0.70 * (xg - 620.0)) / np.hypot(1.0, 0.70)
+    along_sec = (xg >= 620) & (xg <= 960)
+    sec_ridge = (1.5 * np.exp(-0.5 * (d_sec / 1.2) ** 2) * along_sec).astype(np.float32)
+    i += sec_ridge
+    z += sec_ridge
+
+    # 5. Narrow axis-aligned features in g (90 deg vertical and 0 deg horizontal)
+    # and a large bright red cluster in z + r (200x200 px, whose 1-cell
+    # smoothing rim exceeds LONE_AREA but stays below LONE_MIN_SEED_FRAC).
+    g[60:480, 620:623] += 1.0
+    g[560:563, 100:540] += 1.0
+    r[850:1050, 70:270] += 0.45
+    z[850:1050, 70:270] += 3.0
+
+    masks = tile.lone_light_masks(
+        {"r": (r, ones), "g": (g, ones), "i": (i, ones), "z": (z, ones)},
+        n_workers=2,
+    )
+    mg, mz = masks["g"], masks["z"]
+
+    # 1. Confirm seed_ok alone is sliced below LONE_AREA, while bridged mask covers it.
+    lg = tile.smooth_light(g, ones)
+    lr = tile.smooth_light(r, ones)
+    seed_sub = (lg[10:20, 10:40] > 3.0) & (lr[10:20, 10:40] < 1.5)
+    lbl_s, n_s = label(seed_sub, np.ones((3, 3)))
+    assert n_s >= 2
+    assert int(np.bincount(lbl_s.ravel())[1:].max()) < tile.LONE_AREA
+    assert mg[14:15, 13:33].mean() > 0.90
+    assert mg[14, 23]
+
+    # 2. Dark single-band strip masked; shared negative moat spared.
+    assert mz[42:46, 14:50].mean() > 0.95
+    assert not mz[42:46, 70:105].any()
+
+    # 3a & 3b. Both narrow diagonal trails caught by ridge detector (absent from 2D).
+    m2d_g = tile.lone_light_mask(lg, [lr])
+    tx = np.arange(210, 590, 10)
+    ty = np.rint(1150.0 - 0.843 * (tx - 180.0)).astype(int)
+    assert not m2d_g[ty // 10, tx // 10].any()
+    assert mg[ty // 10, tx // 10].mean() > 0.95
+
+    sy_st = np.arange(50, 370, 10)
+    sx_st = np.rint(1312.0 + 0.653 * (sy_st - 600.0)).astype(int)
+    assert not m2d_g[sy_st // 10, sx_st // 10].any()
+    assert mg[sy_st // 10, sx_st // 10].mean() > 0.95
+
+    # 4a & 4b. Shared diagonal ridges spared (both primary r and secondary i).
+    sx = np.arange(730, 1020, 10)
+    sy = np.rint(720.0 + 0.84 * (sx - 700.0)).astype(int)
+    assert not mg[sy // 10, sx // 10].any()
+    sx_sec = np.arange(650, 930, 10)
+    sy_sec = np.rint(650.0 + 0.70 * (sx_sec - 620.0)).astype(int)
+    assert not mz[sy_sec // 10, sx_sec // 10].any()
+
+    # 5. Axis-aligned narrow features, large red cluster, and clean corners spared.
+    assert not mg[8:46, 62].any()
+    assert not mg[56, 12:52].any()
+    assert not mz[85:105, 7:27].any()
+    assert not mg[22:38, 10:50].any()
+    assert not mz[5:35, 5:60].any()
+
+
+def test_lone_light_masks_edge_cases():
+    """Public lone_light_masks handles r-only input, non-divisible shapes,
+    small images, all-zero weights, constant bands, and NaN pixels at ivar==0."""
+    rng = np.random.default_rng(7)
+    r_only = rng.normal(0.0, 1.0, (120, 120)).astype(np.float32)
+    assert tile.lone_light_masks({"r": (r_only, np.ones_like(r_only))}) == {}
+
+    # Non-divisible shape with NaN at ivar == 0 and a narrow dark strip in g.
+    h, w = 415, 427
+    r = rng.normal(0.0, 1.0, (h, w)).astype(np.float32)
+    g = rng.normal(0.0, 1.0, (h, w)).astype(np.float32)
+    iv_r = np.ones((h, w), dtype=np.float32)
+    iv_g = np.ones((h, w), dtype=np.float32)
+    r[5, 5] = np.nan
+    iv_r[5, 5] = 0.0
+    g[12, 12] = np.nan
+    iv_g[12, 12] = 0.0
+    g[150:190, 50:320] -= 3.0
+    masks = tile.lone_light_masks({"r": (r, iv_r), "g": (g, iv_g)})
+    assert masks["g"].shape == (h // tile.LONE_CELL, w // tile.LONE_CELL)
+    assert masks["g"][16:18, 8:29].mean() > 0.95
+
+    # All-zero ivar, constant image, and tiny (< 10 px) arrays return cleanly.
+    zeros = np.zeros((100, 100), dtype=np.float32)
+    const = np.full((100, 100), 5.0, dtype=np.float32)
+    m_z = tile.lone_light_masks({"r": (const, np.ones_like(const)), "g": (zeros, zeros)})
+    assert m_z["g"].shape == (10, 10) and not m_z["g"].any()
+    tiny = np.ones((8, 8), dtype=np.float32)
+    m_t = tile.lone_light_masks({"r": (tiny, tiny), "g": (tiny, tiny)})
+    assert m_t["g"].shape == (0, 0)
+
+
 def test_tractor_process_stamps_lone_light_into_prepared_hsc(
     tmp_path, monkeypatch, caplog
 ):
@@ -612,8 +767,9 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
 
     r_img = rng.normal(0.0, 1.0, size=(size, size)).astype(np.float32)
     z_img = rng.normal(-3.0, 1.0, size=(size, size)).astype(np.float32)
-    # Bright z-only ghost strip: 30x400 px = 120 cells >= LONE_AREA.
+    # Bright z-only ghost strip and dark z-only chip-gap strip (120 cells each).
     z_img[250:280, 100:500] += 8.0
+    z_img[50:80, 100:500] -= 8.0
 
     fits.PrimaryHDU(data=r_img, header=hdr).writeto(tile_dir / "CFIS.123.456.r.fits")
     fits.PrimaryHDU(data=np.ones_like(r_img), header=hdr).writeto(
@@ -678,10 +834,14 @@ def test_tractor_process_stamps_lone_light_into_prepared_hsc(
         assert tile.LONE_MASK_PLANE in reloaded.mask_bits
         bit = 1 << reloaded.mask_bits[tile.LONE_MASK_PLANE]
         assert ((reloaded.mask[row_slice, 130:470] & bit) != 0).mean() > 0.95
+        if band == "z":
+            assert ((reloaded.mask[55:75, 130:470] & bit) != 0).mean() > 0.95
         assert ((reloaded.mask[400:500, 100:500] & bit) == 0).all()
 
         band_ivar = np.load(prep_dir / f"{band}_ivar.npy")
         assert (band_ivar[row_slice, 130:470] == 0.0).mean() > 0.95
+        if band == "z":
+            assert (band_ivar[55:75, 130:470] == 0.0).mean() > 0.95
         np.testing.assert_array_equal(
             band_ivar[400:500, 100:500] == 0.0, cosmic_ray[400:500, 100:500]
         )

@@ -27,7 +27,8 @@ from astropy.io import fits
 from astropy.wcs import WCS
 from astropy.wcs.utils import proj_plane_pixel_scales
 from scipy.ndimage import (
-    binary_closing, gaussian_filter, label, maximum_filter, median_filter,
+    binary_closing, binary_dilation, gaussian_filter, label, maximum_filter,
+    median_filter, uniform_filter, uniform_filter1d,
 )
 from scipy.spatial import cKDTree
 from scipy.spatial.distance import cdist
@@ -48,11 +49,13 @@ PSF_SNR: float = 30.0
 # Which of these PSFs each cell has (:func:`cell_index`).
 STAR_PSF_CELLS: np.ndarray = np.arange(PSF_CELLS**2, dtype=np.int32).reshape(PSF_CELLS, -1)
 
-# Light that one band alone sees (:func:`lone_light_masks`): the bands it is
-# looked for in, the other-telescope reference bands checked for each, the
-# side of a cell [pixels], the smallest seed patch [cells] (140 square
-# arcsec), the excess ratio for growing confirmed seeds across foreground
-# objects, and the LSST mask plane stamped into prepared Subaru planes.
+# Light (or a dark sky-subtraction strip) that one band alone shows
+# (:func:`lone_light_masks`): the bands searched, the other-telescope reference
+# bands checked for each, the 2D cell side [pixels], the minimum number of
+# quiet-reference seed cells, the excess ratio for bridging across foreground
+# objects, the minimum seed share of a connected component, the 1D narrow-ridge
+# cell side [pixels] and axis exclusion half-angle [degrees], and the LSST mask
+# plane stamped into prepared Subaru planes.
 # The patches in u are its uneven sky: without u there, the photo-z are no
 # better.
 LONE_BANDS: tuple[str, ...] = ("g", "i", "z", "z2")
@@ -65,6 +68,9 @@ LONE_REFS: dict[str, tuple[str, ...]] = {
 LONE_CELL: int = 10
 LONE_AREA: int = 40
 LONE_GROW_RATIO: float = 4.0
+LONE_MIN_SEED_FRAC: float = 0.25
+LONE_RIDGE_CELL: int = 4
+LONE_RIDGE_AXIS_DEG: float = 4.0
 LONE_MASK_PLANE: str = "LONE_LIGHT"
 
 # Counts above which a pixel no longer follows the light (:func:`mask_saturated`).
@@ -489,7 +495,137 @@ def pixel_xy(
 
 _MESH_STATS_NUMBA = None
 _BLOCK_SUM_NUMBA = None
+_RADON_NUMBA = None
 _MESH_STATS_LOCK = threading.Lock()
+
+
+def _get_radon_numba():
+    """Compile (once, thread-safely) the nogil Numba kernels for narrow-ridge detection."""
+    global _RADON_NUMBA
+    if _RADON_NUMBA is not None:
+        return _RADON_NUMBA
+    with _MESH_STATS_LOCK:
+        if _RADON_NUMBA is not None:
+            return _RADON_NUMBA
+        from numba import njit
+
+        use_cache = bool(
+            os.environ.get("NUMBA_CACHE_DIR")
+            or os.access(os.path.dirname(os.path.abspath(__file__)), os.W_OK)
+        )
+
+        @njit(nogil=True, cache=use_cache)
+        def _radon_coarse_hits(zp, vp, slopes, thresh, min_n):
+            p = zp.shape[0]
+            half = 0.5 * p
+            ns = len(slopes)
+            max_hits = ns * (2 * p + 4)
+            h_snr = np.empty(max_hits, dtype=np.float32)
+            h_si = np.empty(max_hits, dtype=np.int32)
+            h_r = np.empty(max_hits, dtype=np.int32)
+            nh = 0
+            shifts = np.empty(p, dtype=np.int32)
+            s_arr = np.empty(2 * p + 4, dtype=np.float32)
+            n_arr = np.empty(2 * p + 4, dtype=np.float32)
+            thresh2 = thresh * thresh
+            min_n2 = 1.75 * min_n
+            for si in range(ns):
+                s = slopes[si]
+                r_pad = int(np.ceil(half * abs(s))) + 1
+                nr = p + 2 * r_pad
+                for x in range(p):
+                    shifts[x] = int(np.rint(s * (x - half)))
+                for j in range(nr):
+                    s_arr[j] = 0.0
+                    n_arr[j] = 0.0
+                for y in range(p):
+                    base = y + r_pad
+                    for x in range(p):
+                        j = base - shifts[x]
+                        s_arr[j] += zp[y, x]
+                        n_arr[j] += vp[y, x]
+                for j in range(nr):
+                    best = 0.0
+                    n1 = n_arr[j]
+                    s1 = s_arr[j]
+                    if n1 >= min_n and s1 > 0.0 and s1 * s1 >= thresh2 * n1:
+                        best = s1 / np.sqrt(n1)
+                    if j + 1 < nr:
+                        n2 = n1 + n_arr[j + 1]
+                        s2 = s1 + s_arr[j + 1]
+                        if n2 >= min_n2 and s2 > 0.0 and s2 * s2 >= thresh2 * n2:
+                            snr2 = s2 / np.sqrt(n2)
+                            if snr2 > best:
+                                best = snr2
+                    if best > 0.0:
+                        h_snr[nh] = best
+                        h_si[nh] = si
+                        h_r[nh] = j - r_pad
+                        nh += 1
+            return h_snr[:nh], h_si[:nh], h_r[:nh]
+
+        @njit(nogil=True, cache=use_cache)
+        def _radon_fine_peak(zp, vp, s_center, r_center, s_min):
+            p = zp.shape[0]
+            half = 0.5 * p
+            r_lo = 2 * r_center - 6
+            r_hi = 2 * r_center + 8
+            best_snr = 0.0
+            best_s = s_center
+            best_r = 2 * r_center
+            shifts = np.empty(p, dtype=np.int32)
+            nr = r_hi - r_lo
+            s_arr = np.empty(nr, dtype=np.float32)
+            n_arr = np.empty(nr, dtype=np.float32)
+            s_lo = max(-1.0, s_center - 0.024)
+            s_hi = min(1.0, s_center + 0.024)
+            for k in range(25):
+                fs = s_lo + (s_hi - s_lo) * (k / 24.0)
+                if abs(fs) < s_min:
+                    continue
+                for x in range(p):
+                    shifts[x] = int(np.rint(fs * (x - half)))
+                for j in range(nr):
+                    r = r_lo + j
+                    ss = 0.0
+                    nn = 0.0
+                    for x in range(p):
+                        y = r + shifts[x]
+                        if 0 <= y < p:
+                            ss += zp[y, x]
+                            nn += vp[y, x]
+                    s_arr[j] = ss
+                    n_arr[j] = nn
+                for j in range(nr):
+                    if n_arr[j] >= 80.0 and s_arr[j] > 0.0:
+                        snr1 = s_arr[j] / np.sqrt(n_arr[j])
+                        if snr1 > best_snr:
+                            best_snr = snr1
+                            best_s = fs
+                            best_r = r_lo + j
+                    if j + 1 < nr:
+                        s2 = s_arr[j] + s_arr[j + 1]
+                        n2 = n_arr[j] + n_arr[j + 1]
+                        if n2 >= 140.0 and s2 > 0.0:
+                            snr2 = s2 / np.sqrt(n2)
+                            if snr2 > best_snr:
+                                best_snr = snr2
+                                best_s = fs
+                                best_r = r_lo + j
+            return best_snr, best_s, best_r
+
+        dummy_z = np.zeros((20, 20), dtype=np.float32)
+        dummy_v = np.ones((20, 20), dtype=np.float32)
+        _radon_coarse_hits(dummy_z, dummy_v, np.array([0.2]), 10.0, 5.0)
+        _radon_fine_peak(
+            np.zeros((40, 40), dtype=np.float32),
+            np.ones((40, 40), dtype=np.float32),
+            0.2,
+            10,
+            0.05,
+        )
+        _RADON_NUMBA = (_radon_coarse_hits, _radon_fine_peak)
+        return _RADON_NUMBA
 
 
 def _get_block_sum_numba():
@@ -1085,7 +1221,8 @@ def calibrate_band(
 
 
 def smooth_light(img: np.ndarray, ivar: np.ndarray) -> np.ndarray:
-    """A calibrated band in cells of ``LONE_CELL`` pixels, over its own scatter.
+    """A calibrated band in cells of ``LONE_CELL`` pixels, centered on its median
+    and scaled by its MAD scatter.
 
     Smoothed by one cell; NaN where more than half of a cell has no data.
     """
@@ -1096,28 +1233,33 @@ def smooth_light(img: np.ndarray, ivar: np.ndarray) -> np.ndarray:
         a = a[: rows * n, : cols * n].reshape(rows, n, cols, n)
         return a.mean(axis=(1, 3), dtype=np.float64)
 
-    seen = cells(ivar > 0.0)
+    good = (ivar > 0.0) & np.isfinite(img) & np.isfinite(ivar)
+    seen = cells(good)
     has = seen > 0.5
-    light = np.where(has, cells(img * (ivar > 0.0)) / np.maximum(seen, 0.5), 0.0)
+    if not has.any():
+        return np.full((rows, cols), np.nan, dtype=np.float64)
+    light = np.where(has, cells(np.where(good, img, 0.0)) / np.maximum(seen, 0.5), 0.0)
     weight = gaussian_filter(has.astype(float), 1.0)
     light = np.where(has, gaussian_filter(light, 1.0) / np.maximum(weight, 0.1), np.nan)
-    scatter = 1.4826 * np.nanmedian(np.abs(light - np.nanmedian(light)))
-    return light / max(scatter, 1e-30)
+    med = np.nanmedian(light)
+    scatter = 1.4826 * np.nanmedian(np.abs(light - med))
+    if not np.isfinite(scatter) or scatter <= 0.0:
+        return np.where(has, 0.0, np.nan)
+    return (light - med) / scatter
 
 
-def lone_light_mask(
+def _lone_patch_mask(
     light: np.ndarray,
-    refs: Iterable[np.ndarray],
+    refs: list[np.ndarray],
 ) -> np.ndarray:
-    """Cell-level mask of light that one band sees and its references lack.
+    """One-sided cell-level mask of excess light absent from all seen references.
 
-    Seeds require ``light > 3.0`` and every seen reference band ``< 1.5``
-    (the primary reference must be finite) over at least ``LONE_AREA``
-    connected cells. Confirmed seeds grow into adjacent cells where
-    ``light > 3.0`` and ``light > LONE_GROW_RATIO * max(ref, 0)`` across all
-    seen references, then close small holes left by foreground objects.
-
-    @sc [decision:shape_measurement.hsc_z_band]
+    Connects cells where ``light > 3.0`` and every seen reference is either
+    quiet (``< 1.5``) or dominated (``light > LONE_GROW_RATIO * max(ref, 0)``),
+    requiring the primary reference to be finite. A connected component is
+    masked when its quiet-reference seed cells number at least ``LONE_AREA``
+    and make up at least ``LONE_MIN_SEED_FRAC`` of the component, then small
+    holes left by foreground objects are closed.
     """
     seed_ok = np.isfinite(light) & (light > 3.0)
     grow_ok = seed_ok.copy()
@@ -1131,48 +1273,319 @@ def lone_light_mask(
         else:
             seed_ok &= (~fin) | low
             grow_ok &= (~fin) | low | dom
-    pieces, _ = label(seed_ok, np.ones((3, 3)))
-    area = np.bincount(pieces.ravel())
-    area[0] = 0
-    seed = (area >= LONE_AREA)[pieces]
-    if not seed.any():
-        return seed
-    grown, _ = label(grow_ok | seed, np.ones((3, 3)))
-    keep = np.zeros(grown.max() + 1, dtype=bool)
-    keep[np.unique(grown[seed])] = True
-    keep[0] = False
+    grown, n = label(grow_ok, np.ones((3, 3)))
+    if n == 0:
+        return np.zeros(light.shape, dtype=bool)
+    seed_cnt = np.bincount(grown[seed_ok], minlength=n + 1)
+    tot_cnt = np.bincount(grown.ravel(), minlength=n + 1)
+    seed_cnt[0] = 0
+    keep = (seed_cnt >= LONE_AREA) & (seed_cnt >= LONE_MIN_SEED_FRAC * tot_cnt)
+    if not keep.any():
+        return np.zeros(light.shape, dtype=bool)
     patch = keep[grown]
     return patch | binary_closing(patch, iterations=3)
+
+
+def lone_light_mask(
+    light: np.ndarray,
+    refs: Iterable[np.ndarray],
+) -> np.ndarray:
+    """Symmetric cell-level mask of excess light or dark sky strips that one
+    band shows and its references lack.
+
+    Applies :func:`_lone_patch_mask` identically to ``light`` against ``refs``
+    (bright trails, optical ghosts, and stray halos) and to ``-light`` against
+    ``-refs`` (dark sky-subtraction strips in inter-chip gaps).
+
+    @sc [decision:shape_measurement.hsc_z_band]
+    """
+    refs_list = list(refs)
+    pos = _lone_patch_mask(light, refs_list)
+    neg = _lone_patch_mask(-light, [-ref for ref in refs_list])
+    return pos | neg
+
+
+def _cell_sn(img: np.ndarray, ivar: np.ndarray) -> tuple[np.ndarray, np.ndarray]:
+    """Variance-weighted ``LONE_RIDGE_CELL`` S/N map normalized by tile median and MAD."""
+    c = LONE_RIDGE_CELL
+    rows, cols = img.shape[0] // c, img.shape[1] // c
+    im = img[: rows * c, : cols * c].reshape(rows, c, cols, c)
+    iv = ivar[: rows * c, : cols * c].reshape(rows, c, cols, c)
+    good = (iv > 0.0) & np.isfinite(im) & np.isfinite(iv)
+    iv_g = np.where(good, iv, 0.0)
+    im_g = np.where(good, im, 0.0)
+    w_sum = iv_g.sum(axis=(1, 3), dtype=np.float64)
+    has = w_sum > 0.0
+    if not has.any():
+        return np.zeros((rows, cols), dtype=np.float32), has
+    sn = np.where(
+        has,
+        (im_g * iv_g).sum(axis=(1, 3), dtype=np.float64) / np.sqrt(np.maximum(w_sum, 1e-30)),
+        0.0,
+    )
+    med = float(np.median(sn[has]))
+    mad = 1.4826 * float(np.median(np.abs(sn[has] - med)))
+    if not np.isfinite(mad) or mad <= 0.0:
+        return np.zeros((rows, cols), dtype=np.float32), has
+    sn = np.where(has, (sn - med) / mad, 0.0)
+    return sn.astype(np.float32), has
+
+
+def _highpass_sn(sn: np.ndarray, has: np.ndarray, size: int = 25) -> np.ndarray:
+    """Coverage-normalized local high-pass of a cell S/N map."""
+    w = uniform_filter(has.astype(np.float32), size=size)
+    bg = uniform_filter(
+        np.where(has, np.clip(sn, -3.0, 3.0), 0.0).astype(np.float32), size=size
+    ) / np.maximum(w, 0.1)
+    return np.where(has, sn - bg, 0.0)
+
+
+def _narrow_ridge_mask(
+    band_sn: np.ndarray,
+    band_has: np.ndarray,
+    ref_sn_list: list[np.ndarray],
+    ref_has_list: list[np.ndarray],
+    out_shape: tuple[int, int],
+    *,
+    coarse_thresh: float = 10.0,
+    fine_thresh: float = 14.0,
+    min_seg_snr: float = 18.0,
+    seg_win: int = 15,
+    seg_thresh: float = 1.6,
+    min_seg: int = 45,
+    dilate_cells: int = 3,
+    axis_exclude_deg: float = LONE_RIDGE_AXIS_DEG,
+) -> np.ndarray:
+    """Coarse-to-fine Radon mask of narrow single-band linear trails on the
+    ``LONE_CELL`` grid.
+
+    High-pass filters ``band_sn``, masks sources detected in any seen reference
+    band (requiring the primary reference to be covered), searches overlapping
+    patches excluding lines within ``axis_exclude_deg`` of pixel axes, verifies
+    ridge-to-flank contrast along each detected segment, and projects masked
+    ``LONE_RIDGE_CELL`` cells onto ``out_shape``.
+    """
+    r10, c10 = out_shape
+    out = np.zeros((r10, c10), dtype=bool)
+    rows4, cols4 = band_sn.shape
+    r8, c8 = rows4 // 2, cols4 // 2
+    patch8 = min(250, r8, c8)
+    if patch8 < 50:
+        return out
+
+    hp = _highpass_sn(band_sn, band_has)
+
+    valid = band_has.copy()
+    for k, (rsn, rhas) in enumerate(zip(ref_sn_list, ref_has_list)):
+        r_hp = _highpass_sn(rsn, rhas)
+        r_src = binary_dilation(rhas & ((rsn > 2.2) | (r_hp > 2.2)), iterations=1)
+        if k == 0:
+            valid &= rhas & (~r_src)
+        else:
+            valid &= (~rhas) | (~r_src)
+    if not valid.any():
+        return out
+
+    z4 = np.where(valid, np.clip(hp, -1.5, 4.0), 0.0).astype(np.float32)
+    vals = z4[valid]
+    zm = float(vals.mean(dtype=np.float64))
+    zs = float(vals.std(dtype=np.float64))
+    if not np.isfinite(zs) or zs <= 1e-6:
+        return out
+    z4 = np.where(valid, (z4 - zm) / zs, 0.0).astype(np.float32)
+    v4 = valid.astype(np.float32)
+
+    z8 = z4[: r8 * 2, : c8 * 2].reshape(r8, 2, c8, 2).sum(axis=(1, 3))
+    v8 = v4[: r8 * 2, : c8 * 2].reshape(r8, 2, c8, 2).sum(axis=(1, 3))
+
+    step8 = max(1, (patch8 * 180) // 250)
+    patch4 = patch8 * 2
+    slopes_all = np.linspace(-1.0, 1.0, 251, dtype=np.float64)
+    s_min = float(np.tan(np.deg2rad(axis_exclude_deg)))
+    slopes = slopes_all[np.abs(slopes_all) >= s_min]
+
+    ys8 = list(range(0, max(1, r8 - patch8 + 1), step8))
+    if ys8[-1] + patch8 < r8:
+        ys8.append(r8 - patch8)
+    xs8 = list(range(0, max(1, c8 - patch8 + 1), step8))
+    if xs8[-1] + patch8 < c8:
+        xs8.append(c8 - patch8)
+
+    radon_coarse, radon_fine = _get_radon_numba()
+    mask4 = np.zeros((rows4, cols4), dtype=bool)
+    idx4 = np.arange(patch4)
+
+    for y0 in ys8:
+        for x0 in xs8:
+            zp8 = z8[y0 : y0 + patch8, x0 : x0 + patch8]
+            vp8 = v8[y0 : y0 + patch8, x0 : x0 + patch8]
+            if float(vp8.sum()) < 0.25 * patch4 * patch4:
+                continue
+            y4, x4 = y0 * 2, x0 * 2
+            for ori in (0, 1):
+                a8 = np.ascontiguousarray(zp8 if ori == 0 else zp8.T)
+                b8 = np.ascontiguousarray(vp8 if ori == 0 else vp8.T)
+                h_snr, h_si, h_r = radon_coarse(
+                    a8, b8, slopes, float(coarse_thresh), 80.0
+                )
+                if len(h_snr) == 0:
+                    continue
+                order = np.argsort(-h_snr)
+                kept: list[tuple[int, int]] = []
+                for oi in order:
+                    si = int(h_si[oi])
+                    ri = int(h_r[oi])
+                    s_cur = slopes[si]
+                    if any(
+                        abs(s_cur - slopes[usi]) <= 0.065 and abs(ri - uri) <= 5
+                        for usi, uri in kept
+                    ):
+                        continue
+                    kept.append((si, ri))
+
+                sub_z = z4[y4 : y4 + patch4, x4 : x4 + patch4]
+                sub_v = v4[y4 : y4 + patch4, x4 : x4 + patch4]
+                zp4 = np.ascontiguousarray(sub_z if ori == 0 else sub_z.T)
+                vp4 = np.ascontiguousarray(sub_v if ori == 0 else sub_v.T)
+                for si_c, r_c in kept:
+                    f_snr, fs, r_i = radon_fine(
+                        zp4, vp4, float(slopes[si_c]), r_c, s_min
+                    )
+                    if f_snr < fine_thresh:
+                        continue
+                    sh4 = np.rint(fs * (idx4 - 0.5 * patch4)).astype(np.int32)
+                    ry0 = r_i + sh4
+                    prof_z = np.zeros(patch4, dtype=np.float64)
+                    prof_v = np.zeros(patch4, dtype=np.float64)
+                    flank_z = np.zeros(patch4, dtype=np.float64)
+                    flank_v = np.zeros(patch4, dtype=np.float64)
+                    for dr in (-1, 0, 1):
+                        yy = ry0 + dr
+                        ok = (yy >= 0) & (yy < patch4)
+                        if ok.any():
+                            prof_z[ok] += zp4[yy[ok], idx4[ok]]
+                            prof_v[ok] += vp4[yy[ok], idx4[ok]]
+                    for dr in (-8, -7, -6, -5, 5, 6, 7, 8):
+                        yy = ry0 + dr
+                        ok = (yy >= 0) & (yy < patch4)
+                        if ok.any():
+                            flank_z[ok] += zp4[yy[ok], idx4[ok]]
+                            flank_v[ok] += vp4[yy[ok], idx4[ok]]
+                    win_z = (
+                        uniform_filter1d(prof_z, size=seg_win, mode="constant")
+                        * seg_win
+                    )
+                    win_v = (
+                        uniform_filter1d(prof_v, size=seg_win, mode="constant")
+                        * seg_win
+                    )
+                    win_snr = np.where(
+                        win_v >= 6.0, win_z / np.sqrt(np.maximum(win_v, 1.0)), 0.0
+                    )
+                    on = binary_dilation(win_snr >= seg_thresh, iterations=5)
+                    lbl, nl = label(on)
+                    for li in range(1, nl + 1):
+                        seg = lbl == li
+                        if int(seg.sum()) < min_seg:
+                            continue
+                        nv = float(prof_v[seg].sum())
+                        if nv < 40.0:
+                            continue
+                        seg_snr = float(prof_z[seg].sum() / np.sqrt(nv))
+                        if seg_snr < min_seg_snr:
+                            continue
+                        flank_nv = float(flank_v[seg].sum())
+                        if flank_nv < 40.0:
+                            continue
+                        ridge_mean = float(prof_z[seg].sum() / nv)
+                        flank_mean = float(flank_z[seg].sum() / flank_nv)
+                        if (ridge_mean - flank_mean < 0.7) or (flank_mean > 0.8):
+                            continue
+                        xs_hit = idx4[seg]
+                        ys_hit = r_i + sh4[seg]
+                        inb = (ys_hit >= 0) & (ys_hit < patch4)
+                        xs_hit, ys_hit = xs_hit[inb], ys_hit[inb]
+                        for dr in range(-dilate_cells, dilate_cells + 1):
+                            yy = np.clip(ys_hit + dr, 0, patch4 - 1)
+                            if ori == 0:
+                                mask4[y4 + yy, x4 + xs_hit] = True
+                            else:
+                                mask4[y4 + xs_hit, x4 + yy] = True
+
+    ry, rx = np.nonzero(mask4)
+    if ry.size == 0:
+        return out
+    # Because LONE_RIDGE_CELL <= LONE_CELL, each 4-px cell overlaps at most two
+    # LONE_CELL indices along each axis (its start and end pixels).
+    r_lo = (ry * LONE_RIDGE_CELL) // LONE_CELL
+    r_hi = (ry * LONE_RIDGE_CELL + LONE_RIDGE_CELL - 1) // LONE_CELL
+    c_lo = (rx * LONE_RIDGE_CELL) // LONE_CELL
+    c_hi = (rx * LONE_RIDGE_CELL + LONE_RIDGE_CELL - 1) // LONE_CELL
+    for rr in (r_lo, r_hi):
+        for cc in (c_lo, c_hi):
+            ok = (rr < r10) & (cc < c10)
+            out[rr[ok], cc[ok]] = True
+    return out
 
 
 def lone_light_masks(
     bands: Mapping[str, tuple[np.ndarray, np.ndarray]],
     n_workers: int = 1,
 ) -> dict[str, np.ndarray]:
-    """Cell-resolution lone-light masks for every band in ``LONE_BANDS`` present.
+    """Cell-resolution single-band artifact masks for every band in ``LONE_BANDS``.
 
     Takes calibrated ``{band: (img, ivar)}`` on a shared tile grid and returns
     ``{band: bool_mask}`` at ``(H // LONE_CELL, W // LONE_CELL)`` resolution,
-    or ``{}`` when ``"r"`` is absent.
+    or ``{}`` when ``"r"`` or all ``LONE_BANDS`` are absent. Combines symmetric
+    2D single-band excess and deficit masking (:func:`lone_light_mask`) with
+    narrow 1D single-band ridge masking (:func:`_narrow_ridge_mask`) against
+    ``LONE_REFS``.
     """
-    if "r" not in bands:
+    if "r" not in bands or not any(b in LONE_BANDS for b in bands):
         return {}
     need = [b for b in bands if b == "r" or b in LONE_BANDS]
+
+    def _prep(b: str):
+        img, ivar = bands[b]
+        return smooth_light(img, ivar), _cell_sn(img, ivar)
+
     if len(need) > 1 and n_workers > 1:
         with ThreadPoolExecutor(max_workers=min(n_workers, len(need))) as pool:
-            lights = dict(
-                zip(need, pool.map(lambda b: smooth_light(*bands[b]), need))
-            )
+            prepped = dict(zip(need, pool.map(_prep, need)))
     else:
-        lights = {b: smooth_light(*bands[b]) for b in need}
-    out: dict[str, np.ndarray] = {}
-    for b in LONE_BANDS:
-        if b not in lights:
-            continue
-        refs = [lights[rb] for rb in LONE_REFS[b] if rb in lights]
-        if refs:
-            out[b] = lone_light_mask(lights[b], refs)
-    return out
+        prepped = {b: _prep(b) for b in need}
+
+    lights = {b: prepped[b][0] for b in need}
+    sn_cells = {b: prepped[b][1] for b in need}
+
+    targets = [
+        (b, [rb for rb in LONE_REFS[b] if rb in lights])
+        for b in LONE_BANDS
+        if b in lights
+    ]
+    targets = [(b, refs) for b, refs in targets if refs]
+    if not targets:
+        return {}
+
+    if min(bands["r"][0].shape) >= 50 * 2 * LONE_RIDGE_CELL:
+        _get_radon_numba()
+
+    def _mask_band(item: tuple[str, list[str]]) -> tuple[str, np.ndarray]:
+        b, refs = item
+        patch = lone_light_mask(lights[b], [lights[rb] for rb in refs])
+        ridge = _narrow_ridge_mask(
+            sn_cells[b][0],
+            sn_cells[b][1],
+            [sn_cells[rb][0] for rb in refs],
+            [sn_cells[rb][1] for rb in refs],
+            out_shape=patch.shape,
+        )
+        return b, patch | ridge
+
+    if len(targets) > 1 and n_workers > 1:
+        with ThreadPoolExecutor(max_workers=min(n_workers, len(targets))) as pool:
+            return dict(pool.map(_mask_band, targets))
+    return dict(map(_mask_band, targets))
 
 
 def apply_lone_light_mask(
