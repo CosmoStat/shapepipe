@@ -101,7 +101,8 @@ def plan_catalog(run_dir, output, *, tiles_file=None, pixels_file=None):
 _WORKER = {}
 
 
-def _init_worker(index_path, run_dir, tile_list, exp_list, output, sha, meta):
+def _init_worker(index_path, run_dir, tile_list, exp_list, output, sha, meta,
+                 polygon_masks=None):
     _WORKER.update(
         store=ProductStore.open(index_path),
         run_dir=Path(run_dir),
@@ -110,6 +111,7 @@ def _init_worker(index_path, run_dir, tile_list, exp_list, output, sha, meta):
         output=Path(output),
         sha=sha,
         masks=meta,
+        polygon_masks=polygon_masks or {},
     )
 
 
@@ -122,6 +124,7 @@ def _build_galaxy_pixel(pixel):
         path = build_pixel(
             pixel, 'tiles', _WORKER['tile_list'], _WORKER['store'],
             _WORKER['run_dir'], out_dir, _WORKER['sha'], _WORKER['masks'],
+            polygon_masks=_WORKER['polygon_masks'] or None,
         )
     except ValueError as exc:
         if '--schema-from is required for an empty pixel' in str(exc):
@@ -173,7 +176,8 @@ def _build_exposure_row(exp):
     return _exposure_metadata_row(_WORKER['store'], exp)
 
 
-def build_products(plan_dir, output, sha, masks, *, workers=1, part=None, only=None):
+def build_products(plan_dir, output, sha, masks, *, workers=1, part=None, only=None,
+                   polygon_masks=None):
     """Build galaxies, stars, maps, and exposure metadata for the planned pixels."""
     plan = Path(plan_dir)
     out = Path(output)
@@ -190,7 +194,7 @@ def build_products(plan_dir, output, sha, masks, *, workers=1, part=None, only=N
     stages = set(only) if only else {'galaxies', 'stars', 'maps', 'exposures'}
     meta = metadata(sha, masks)
     init_args = (str(index_path), str(run_dir), str(tile_list), str(exp_list),
-                 str(out), sha, meta)
+                 str(out), sha, meta, polygon_masks or {})
     timings = {}
 
     with ProcessPoolExecutor(
@@ -427,6 +431,13 @@ def main(argv=None):
     p_build.add_argument('--workers', type=int, default=1)
     p_build.add_argument('--part', default=None, help='1-indexed K/M slice for job arrays')
     p_build.add_argument(
+        '--polygon-mask',
+        action='append',
+        default=[],
+        metavar='COL=PATH',
+        help='Append boolean sky-polygon mask column COL from CSV PATH to galaxies',
+    )
+    p_build.add_argument(
         '--only',
         action='append',
         choices=('galaxies', 'stars', 'maps', 'exposures'),
@@ -443,9 +454,14 @@ def main(argv=None):
     if args.cmd == 'plan':
         plan_catalog(args.run_dir, args.output, tiles_file=args.tiles, pixels_file=args.pixels)
     elif args.cmd == 'build':
+        poly_masks = {}
+        for spec in args.polygon_mask:
+            col, path = spec.split('=', 1)
+            poly_masks[col] = Path(path)
         build_products(
             args.plan, args.output, args.sha, args.mask,
             workers=args.workers, part=args.part, only=args.only,
+            polygon_masks=poly_masks or None,
         )
     elif args.cmd == 'finalize':
         finalize_catalog(args.plan, args.output, sha=args.sha, masks=args.mask)

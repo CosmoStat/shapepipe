@@ -273,7 +273,8 @@ def _star_rows(products, exp):
 
 
 def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, mask,
-                columns=None, schema_from=None, tile_source_list=None):
+                columns=None, schema_from=None, tile_source_list=None,
+                polygon_masks=None):
     """Build a pixel after all sources have succeeded or been abandoned.
 
     @sc [decision:survey_publication.row_partitioning,decision:survey_publication.pixel_completeness,decision:survey_publication.primary_overlap_flag,label:selection] pixel-rows-exact
@@ -312,6 +313,14 @@ def build_pixel(pixel, kind, source_list, products_dir, run_dir, output, sha, ma
         if kind == 'tiles':
             primary = primary_mask(unit, table[ra].to_numpy(), table[dec].to_numpy())
             table = table.append_column('PRIMARY', pa.array(primary, type=pa.bool_()))
+            if polygon_masks:
+                from shapepipe.utilities.hsc_misplaced import points_in_sky_polygons
+
+                ra_arr = table[ra].to_numpy(zero_copy_only=False)
+                dec_arr = table[dec].to_numpy(zero_copy_only=False)
+                for col_name, csv_path in polygon_masks.items():
+                    flagged = points_in_sky_polygons(ra_arr, dec_arr, csv_path)
+                    table = table.append_column(col_name, pa.array(flagged, type=pa.bool_()))
         pieces.append(table.filter(pa.array((spatial >> 48) == pixel)))
     if pieces:
         result = pa.concat_tables(pieces).sort_by([('_healpix_29', 'ascending')])

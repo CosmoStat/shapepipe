@@ -339,3 +339,32 @@ def test_maps_match_sum_and_provenance(tmp_path, monkeypatch):
     listing.write_text('pixel,exp_id\n100,123\n100,124\n101,124\n')
     with pytest.raises(ValueError, match='123.*101'):
         maps.build_maps(100, listing, products, tmp_path, tmp_path / 'other', 'abc', mask)
+
+
+def test_polygon_mask_flags_rows_in_uncut_pixel(patch):
+    """Uncut galaxy pixels keep every row and flag those inside listed polygons."""
+    root, products, mask, listing, pixels, expected = patch
+    ra0, dec0 = expected[0][1], expected[0][2]
+    d = 0.002
+    csv_path = root / 'misplaced.csv'
+    csv_path.write_text(
+        'band,visit,ccd,offset_mas,mean_east_mas,mean_north_mas,'
+        'ra0,dec0,ra1,dec1,ra2,dec2,ra3,dec3,coadds\n'
+        f'g,322230,28,500.0,100.0,490.0,{ra0 - d},{dec0 - d},{ra0 + d},{dec0 - d},'
+        f'{ra0 + d},{dec0 + d},{ra0 - d},{dec0 + d},189_282\n'
+    )
+    flagged_total = 0
+    rows_total = 0
+    for pixel in pixels:
+        path = builder.build_pixel(
+            pixel, 'tiles', listing, products, root, root / 'poly_hats',
+            'abc123', mask, polygon_masks={'MASK_MISPLACED_SUBARU': csv_path},
+        )
+        tab = pq.ParquetFile(path).read()
+        assert 'MASK_MISPLACED_SUBARU' in tab.schema.names
+        assert str(tab.schema.field('MASK_MISPLACED_SUBARU').type) == 'bool'
+        rows_total += len(tab)
+        flagged_total += int(np.sum(tab['MASK_MISPLACED_SUBARU'].to_numpy()))
+    assert rows_total == len(expected)
+    assert flagged_total >= 1
+

@@ -728,6 +728,7 @@ def prepare_hsc(
             )
             bright_star = g_mag < TRAIL_GMAX
             coadd.mask_star_trails(ra_star[bright_star], dec_star[bright_star])
+        coadd.mask_misplaced_chips(band=band)
         ra_ref, dec_ref = cat["XWIN_WORLD"][ref], cat["YWIN_WORLD"][ref]
         shift = 0.0, 0.0
         if headers_path is not None and len(ra_ref):

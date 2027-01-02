@@ -35,6 +35,7 @@ DEFAULT_BAD_MASK_PLANES = (
     "UNMASKEDNAN",
     "LONE_LIGHT",
     "STAR_TRAIL",
+    "MISPLACED_CHIP",
 )
 
 _KEY_VAL_RE = re.compile(r"^\s*([A-Za-z0-9_]+)\s*=\s*(.+?)\s*$")
@@ -1445,6 +1446,78 @@ class HscCoadd:
                 mask[row[inside], col[inside]] |= np.int32(1 << bit)
         self._mask = mask
         self.mask_bits["STAR_TRAIL"] = bit
+
+    def mask_misplaced_chips(self, chips=None, *, band=None):
+        """Flag, as plane ``MISPLACED_CHIP``, pixels covered by misplaced chips.
+
+        ``chips`` is a sequence of :class:`MisplacedChip` records, a CSV path,
+        or ``None`` to load the packaged survey-wide list for ``band``. When
+        the coadd holds visit/CCD entries, only listed ``(visit, ccd)`` pairs
+        present in the coadd are masked; otherwise sky polygons overlapping the
+        coadd are masked directly.
+        """
+        from shapepipe.utilities.hsc_misplaced import (
+            MISPLACED_MASK_PLANE,
+            read_misplaced_chips,
+        )
+
+        use_band = band or self.band
+        if chips is None:
+            records = read_misplaced_chips(band=use_band)
+        elif isinstance(chips, (str, os.PathLike)):
+            records = read_misplaced_chips(chips, band=use_band)
+        else:
+            records = tuple(chips)
+        if not records:
+            return 0
+
+        if self.has_psf:
+            present = {
+                (e.visit, e.ccd_id)
+                for e in self.psf.entries
+                if e.visit > 0
+            }
+            matched = [
+                r
+                for r in records
+                if (r.visit > 0 and (r.visit, r.ccd) in present)
+                or (chips is not None and r.visit == 0)
+            ]
+        elif chips is not None:
+            matched = list(records)
+        else:
+            return 0
+        if not matched:
+            return 0
+
+        ny, nx = self.shape
+        bit = self.mask_bits.get(
+            MISPLACED_MASK_PLANE, max(self.mask_bits.values(), default=-1) + 1
+        )
+        mask = None
+        n_painted = 0
+        for rec in matched:
+            cx, cy = self.wcs.all_world2pix(rec.ra, rec.dec, 0)
+            if not (np.all(np.isfinite(cx)) and np.all(np.isfinite(cy))):
+                continue
+            c0 = max(0, int(np.floor(np.min(cx))))
+            c1 = min(nx, int(np.ceil(np.max(cx))) + 1)
+            r0 = max(0, int(np.floor(np.min(cy))))
+            r1 = min(ny, int(np.ceil(np.max(cy))) + 1)
+            if c0 >= c1 or r0 >= r1:
+                continue
+            yy, xx = np.mgrid[r0:r1, c0:c1]
+            poly = np.column_stack((cx, cy))
+            inside = _points_in_polygon(xx, yy, poly)
+            if np.any(inside):
+                if mask is None:
+                    mask = np.array(self.mask)
+                mask[r0:r1, c0:c1][inside] |= np.int32(1 << bit)
+                n_painted += 1
+        if mask is not None:
+            self._mask = mask
+            self.mask_bits[MISPLACED_MASK_PLANE] = bit
+        return n_painted
 
     def save_prepared(self, path, offset):
         """Pickle this coadd (without planes, PSF, or WCS) to ``path``, and write
