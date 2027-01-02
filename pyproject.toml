@@ -114,7 +114,7 @@ weightmask = { git = "https://github.com/cailmdaley/weightmask", rev = "eec96b20
 # Photometric redshifts; not on PyPI. Resolve main at lock generation; uv.lock pins the commit.
 frostz = { git = "https://github.com/calumhrmurray/frostz", branch = "main" }
 # Multi-CCD chromatic pixel PSF; pinned to commit until public release.
-tael = { git = "https://github.com/calumhrmurray/tael", rev = "ae13d77648604e9d461804a9d899f909632ba6a2" }
+tael = { git = "https://github.com/calumhrmurray/tael", rev = "24b134b9473b436f97fe466240d2fa79f49e4ac3" }
 # PSF-filtered source detection; pinned to commit until public release.
 sourcier = { git = "https://github.com/calumhrmurray/sourcier", rev = "f983edab3c48501da6bc5b8e99b7f0708a704e78" }
 

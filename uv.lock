@@ -4365,7 +4365,7 @@ requires-dist = [
     { name = "sphinx-book-theme", marker = "extra == 'doc'" },
     { name = "sphinxcontrib-bibtex", marker = "extra == 'doc'" },
     { name = "sqlitedict", specifier = ">=2.0" },
-    { name = "tael", git = "https://github.com/calumhrmurray/tael?rev=ae13d77648604e9d461804a9d899f909632ba6a2" },
+    { name = "tael", git = "https://github.com/calumhrmurray/tael?rev=24b134b9473b436f97fe466240d2fa79f49e4ac3" },
     { name = "termcolor" },
     { name = "tqdm", specifier = ">=4.68.1" },
     { name = "twine", marker = "extra == 'release'" },
@@ -4652,7 +4652,7 @@ wheels = [
 [[package]]
 name = "tael"
 version = "0.1.0"
-source = { git = "https://github.com/calumhrmurray/tael?rev=ae13d77648604e9d461804a9d899f909632ba6a2#ae13d77648604e9d461804a9d899f909632ba6a2" }
+source = { git = "https://github.com/calumhrmurray/tael?rev=24b134b9473b436f97fe466240d2fa79f49e4ac3#24b134b9473b436f97fe466240d2fa79f49e4ac3" }
 dependencies = [
     { name = "astropy" },
     { name = "jax" },
