@@ -669,22 +669,35 @@ def _same_rows(a, b, with_z=False):
     Patches and galaxy stamps are metacalibrated in IEEE float32 in JAX and
     float64 in numba, while PSF moments, shear transforms, and LM fits run in
     float64. A row's stamp centre carries ~10 * EPS32 [arcsec] from the
-    float32 patch FFTs, and high-S/N or blended fits agree within 5e-4 of
-    their errors (matching the real-tile 99th percentile of 2e-4).
+    float32 patch FFTs unless a single fringe pixel lies within float32
+    rounding of the detection threshold (moving ``det_area`` by 1 pixel and
+    the group-mean stamp centre by ~1e-4 arcsec while leaving the fitted
+    ``ra``/``dec`` within 10 * EPS32), and high-S/N or blended fits agree
+    within 5e-4 of their errors (matching the real-tile 99th percentile of
+    2e-4).
     """
+    area_changed = np.zeros(len(a[METACAL_TYPES[0]]), dtype=bool)
+    for t in METACAL_TYPES:
+        diff_area = np.abs(
+            b[t]["det_area"].astype(int) - a[t]["det_area"].astype(int)
+        )
+        assert (diff_area <= 1).all(), (t, "det_area")
+        area_changed |= diff_area > 0
+    assert area_changed.sum() <= 1, "at most one boundary-pixel flip expected"
     for t in METACAL_TYPES:
         one, other = a[t], b[t]
         assert np.sum(one["detected"]) >= len(per_image_cases.FIELD), t
         for key in one.dtype.names:
-            if one[key].dtype.kind != "f":
+            if one[key].dtype.kind != "f" and key != "det_area":
                 assert np.array_equal(one[key], other[key]), (t, key)
         on = one["detected"] == 1
         one, other = one[on], other[on]
         assert np.all(one["flags"] == 0), t
         for key in ("ra", "dec"):
             _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 10 * EPS32)
+        stamp_bound = np.where(area_changed[on], 1e-3, 20 * EPS32)
         for key in ("ra_stamp", "dec_stamp"):
-            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, 20 * EPS32)
+            _within(f"{t} {key} [arcsec]", (other[key] - one[key]) * 3600, stamp_bound)
         fit_bound = 5e-4
         rel_bound = 1e-4
         # A sum in the aperture moves with the fitted centre as well as with the
